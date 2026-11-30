@@ -64,7 +64,7 @@ import { findItemByStyle, findItemByName, getLegacyTypeAndBonus, getProductionBo
 import itemsMapping from '../db/items_mapping.json';
 import { trackDebrisHarvests } from './harvests';
 import { trackCombatReports, trackRawCombatReports, injectTodayCombatSummaryCard } from './combats';
-import { trackEspionageReports, trackRawEspionageReports } from './espionage';
+import { trackEspionageReports, trackRawEspionageReports, enhanceEspionageMessageCards } from './espionage';
 import { renderAnalyticsTab } from './analytics';
 import { initGalaxyView, cleanupGalaxyView } from './galaxy';
 import { initAssistantBar, refreshAssistantBar, debouncedRefreshAssistantBar, isOverseerDisabled } from './assistant/assistantBar';
@@ -3116,6 +3116,14 @@ function processActiveMessages(knownPage?: number) {
         const espionageMessages = document.querySelectorAll('.msg:not([data-og-nexus-processed="true"]) div.rawMessageData[data-raw-hashcode^="sr-"]');
         if (espionageMessages.length > 0) {
           trackEspionageReports(playerId);
+        }
+
+        const isEspionageSubtabActive = !!document.querySelector('div.innerTabItem.active[data-subtab-id="20"]');
+        if (isEspionageSubtabActive) {
+          const unstyledSpyCards = document.querySelectorAll('.msg:not([data-og-nexus-spy-visual="true"]) div.rawMessageData[data-raw-sourceplayerid][data-raw-counterespionagechance]');
+          if (unstyledSpyCards.length > 0) {
+            enhanceEspionageMessageCards(playerId);
+          }
         }
       }
 
