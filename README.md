@@ -1,7 +1,7 @@
 # OGame Nexus
 
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.8-cyan.svg)](https://github.com/uppermosten94/OGNexusExtension)
+[![Version](https://img.shields.io/badge/version-1.3.2-cyan.svg)](https://github.com/uppermosten94/OGNexusExtension)
 [![Platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Firefox%20%7C%20Edge-purple.svg)]()
 [![Built With](https://img.shields.io/badge/built%20with-React%20%7C%20Vite%20%7C%20TypeScript%20%7C%20Three.js-gradient.svg)]()
 
