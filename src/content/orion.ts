@@ -143,7 +143,15 @@ import { openAnomalyWaveSimModal } from './orionWaveSimModal';
 import { isSameUniverse, cleanUniverseId } from '../utils/universe';
 import { getPlanetTechMultiplier } from '../utils/amortizationCalc';
 import { getLfTech } from '../db/lifeformTechData';
-import { fetchGameOnLoad, isPageLoadValid } from '../utils/networkGuard';
+import {
+  getOrionLoca,
+  resolveCanonicalOrionMissionName,
+  parseExactOgameInt,
+  parseShipCountRange,
+  parseLocalizedOgameAmount,
+  parseLocalizedDurationHours,
+  isRewardLineEmpty,
+} from '../i18n/orionMissions';
 
 // Pre-computed map: normalized ship name -> base resource costs & 3:2:1 MSU
 interface ShipCostInfo {
@@ -338,7 +346,7 @@ Object.entries(SHIP_ID_TO_BASE_CARGO).forEach(([idStr, cargo]) => {
  * Handles <technology-icon> attributes, class names, and localized ship names.
  */
 export function getShipBaseCargoFromTooltipRow(row: Element): number {
-  // 1. Check technology-icon attributes
+  // 1. Check technology-icon attributes (language-independent)
   const techIcon = row.querySelector('technology-icon');
   if (techIcon) {
     for (const [attr, shipKey] of Object.entries(ICON_ATTR_TO_SHIP)) {
@@ -351,10 +359,19 @@ export function getShipBaseCargoFromTooltipRow(row: Element): number {
         }
       }
     }
+    const iconClasses = (techIcon.className || '').toLowerCase();
+    for (const [attr, shipKey] of Object.entries(ICON_ATTR_TO_SHIP)) {
+      if (iconClasses.includes(attr)) {
+        return SHIP_BASE_CARGO_MAP[attr] ?? SHIP_BASE_CARGO_MAP[shipKey] ?? 0;
+      }
+    }
+    // If a <technology-icon> is present but isn't a ship (e.g. weapons/shielding/armor tech),
+    // return 0 immediately so localized tech names never fall through to substring text matching.
+    return 0;
   }
 
-  // 2. Check class names on row or icon
-  const classList = (row.className + ' ' + (techIcon?.className || '')).toLowerCase();
+  // 2. Check class names on row
+  const classList = (row.className || '').toLowerCase();
   for (const [attr, shipKey] of Object.entries(ICON_ATTR_TO_SHIP)) {
     if (classList.includes(attr)) {
       return SHIP_BASE_CARGO_MAP[attr] ?? SHIP_BASE_CARGO_MAP[shipKey] ?? 0;
@@ -483,9 +500,15 @@ export function parseWaveNumberFromElement(
     }
   });
 
-  // 4. Check details table rows for explicit wave headers
+  // 4. Check details table rows for explicit wave headers (locale-safe)
+  const locaWave = getOrionLoca('LOCA_ORION_WAVE').trim();
+  const escapedWave = locaWave ? locaWave.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+  const waveHeaderRe = escapedWave
+    ? new RegExp(`^(?:${escapedWave}|wave|welle|vague|fala|oleada|ondata|val|волна|dalga|onda|vlna)\\s*(\\d+)$`, 'i')
+    : /^(?:wave|welle|vague|fala|oleada|ondata|val|волна|dalga|onda|vlna)\s*(\d+)$/i;
+
   el.querySelectorAll<HTMLElement>('.missionDetailsTable .cell').forEach((cell) => {
-    const m = cell.textContent?.trim().match(/^Wave\s*(\d+)$/i);
+    const m = cell.textContent?.trim().match(waveHeaderRe);
     if (m) {
       const w = parseInt(m[1], 10);
       if (!upcomingWaves.includes(w)) {
@@ -505,10 +528,17 @@ export function parseWaveNumberFromElement(
     }
   });
 
-  // 6. Check .nodeWave, route text, and briefing for wave progress (e.g. Wave: 2 / 4 or 2 / 6)
+  // 6. Check .nodeWave, route text, and briefing for wave progress (e.g. "Wave: 2 / 4", "Fala: 2 / 4", "Vague : 2 / 4")
+  const waveProgressRe = escapedWave
+    ? new RegExp(`(?:${escapedWave}|wave|welle|vague|fala|oleada|ondata|val|волна|dalga|onda|vlna)\\s*:?\\s*(\\d+)\\s*\\/\\s*(\\d+)`, 'i')
+    : /(?:wave|welle|vague|fala|oleada|ondata|val|волна|dalga|onda|vlna)\s*:?\s*(\d+)\s*\/\s*(\d+)/i;
+
   const candidateTexts = el.querySelectorAll('.nodeWave, .nodeLabel, .missionRoute, .briefingText');
   candidateTexts.forEach((node) => {
-    const match = node.textContent?.match(/Wave\s*:?\s*(\d+)\s*\/\s*(\d+)/i);
+    const text = node.textContent || '';
+    const match = node.classList.contains('nodeWave')
+      ? text.match(/(\d+)\s*\/\s*(\d+)/)
+      : text.match(waveProgressRe);
     if (match) {
       const wActive = parseInt(match[1], 10);
       const wTotal = parseInt(match[2], 10);
@@ -554,9 +584,15 @@ export function parseCumulativeRewardsFromElement(container: HTMLElement): Cumul
   let artifacts = 0;
   let lifeformXp = 0;
 
+  const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+  const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
+  const locaMetal = getOrionLoca('LOCA_ALL_METAL').toLowerCase();
+  const locaCrystal = getOrionLoca('LOCA_ALL_CRYSTAL').toLowerCase();
+  const locaDeut = getOrionLoca('LOCA_ALL_DEUTERIUM').toLowerCase();
+
   const rewardLines = container.querySelectorAll<HTMLElement>('.rewardLine');
   rewardLines.forEach((line) => {
-    if (line.classList.contains('rewardLineEmpty') || line.textContent?.includes('No rewards')) {
+    if (isRewardLineEmpty(line)) {
       return;
     }
 
@@ -570,9 +606,9 @@ export function parseCumulativeRewardsFromElement(container: HTMLElement): Cumul
     const amount = parseOgameAmount(rawAmountStr);
     if (amount <= 0) return;
 
-    const isMetal = line.querySelector('.metal, [class*="metal"]') !== null || nameText.includes('metal');
-    const isCrystal = line.querySelector('.crystal, [class*="crystal"]') !== null || nameText.includes('crystal');
-    const isDeut = line.querySelector('.deuterium, [class*="deuterium"]') !== null || nameText.includes('deut');
+    const isMetal = line.querySelector('.metal, [class*="metal"]') !== null || nameText.includes('metal') || (!!locaMetal && nameText.includes(locaMetal));
+    const isCrystal = line.querySelector('.crystal, [class*="crystal"]') !== null || nameText.includes('crystal') || (!!locaCrystal && nameText.includes(locaCrystal));
+    const isDeut = line.querySelector('.deuterium, [class*="deuterium"]') !== null || nameText.includes('deut') || (!!locaDeut && nameText.includes(locaDeut));
 
     if (isMetal) {
       rawMetal += amount;
@@ -616,21 +652,23 @@ export function parseCumulativeRewardsFromElement(container: HTMLElement): Cumul
       return;
     }
 
-    const isArtifact = nameText.includes('artefact') ||
-                       nameText.includes('artifact') ||
-                       line.querySelector('.artefact, .artifact, [class*="artefact"], [class*="artifact"]') !== null ||
+    const isArtifact = line.querySelector('.artefact, .artifact, [class*="artefact"], [class*="artifact"]') !== null ||
                        line.querySelector('resource-icon.artifact, resource-icon[class*="artifact"]') !== null ||
+                       (!!locaArtifact && nameText.includes(locaArtifact)) ||
+                       nameText.includes('artefact') ||
+                       nameText.includes('artifact') ||
                        line.querySelector('[data-tooltip-title*="Artifact"], [data-tooltip-title*="Artefact"]') !== null;
     if (isArtifact) {
       artifacts += amount;
       return;
     }
 
-    const isLfXp = nameText.includes('lifeform') ||
+    const isLfXp = line.querySelector('.speciesExperience, .lifeform, .xp, [class*="speciesExperience"], [class*="lifeform"], [class*="xp"]') !== null ||
+                   line.querySelector('resource-icon.speciesExperience, resource-icon[class*="speciesExperience"]') !== null ||
+                   (!!locaXp && nameText.includes(locaXp)) ||
+                   nameText.includes('lifeform') ||
                    nameText.includes('xp') ||
                    nameText.includes('experience') ||
-                   line.querySelector('.speciesExperience, .lifeform, .xp, [class*="speciesExperience"], [class*="lifeform"], [class*="xp"]') !== null ||
-                   line.querySelector('resource-icon.speciesExperience, resource-icon[class*="speciesExperience"]') !== null ||
                    line.querySelector('[data-tooltip-title*="Lifeform"], [data-tooltip-title*="Experience"], [data-tooltip-title*="XP"]') !== null;
     if (isLfXp) {
       lifeformXp += amount;
@@ -715,42 +753,8 @@ export async function getPlayerCargoCapabilities(): Promise<PlayerCargoCapabilit
     }
   }
 
-  // 2. Direct local accountInfo fetch if background hasn't synced yet and PAGE_LOAD window is active
-  if (isPageLoadValid()) {
-    try {
-      const accRes = await fetchGameOnLoad('/game/index.php?page=componentOnly&component=externaldataexport&action=accountInfo&asJson=1', {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-      });
-      if (accRes.ok) {
-        const text = await accRes.text();
-        const trimmed = text ? text.trim() : '';
-        if (trimmed && !trimmed.startsWith('<') && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
-          const data = JSON.parse(trimmed);
-          const researches = data.researches || {};
-          const hsLevel = parseInt(researches['114'] || researches[114] || 0, 10);
-          const isCollector = Number(data.characterClassId || data.playerClass) === 1;
-          const classMultiplier = isCollector ? 1.25 : 1.0;
-          const hsBonus = hsLevel * 0.05;
-
-          const lcCap = Math.floor(25000 * (1 + hsBonus) * classMultiplier);
-          const scCap = Math.floor(5000 * (1 + hsBonus) * classMultiplier);
-
-          cachedCargoCaps = {
-            hyperspaceTech: hsLevel,
-            isCollector,
-            totalLcBonusPct: Math.round(((lcCap / 25000) - 1) * 100),
-            totalScBonusPct: Math.round(((scCap / 5000) - 1) * 100),
-            lcCapacity: lcCap,
-            scCapacity: scCap
-          };
-          return cachedCargoCaps;
-        }
-      }
-    } catch (err: any) {
-      console.debug('OGame Nexus Orion: accountInfo fetch skipped via guard:', err?.message || err);
-    }
-  }
-
+  // 2. Fallback to default base capacities until login bootstrap syncs accountInfo into DB
+  // (No redundant accountInfo fetch here — login bootstrap owns all startup endpoint calls.)
   return {
     hyperspaceTech: 0,
     isCollector: false,
@@ -765,35 +769,12 @@ export async function getPlayerCargoCapabilities(): Promise<PlayerCargoCapabilit
  * Parses raw text or attribute values into standard numeric amounts.
  */
 /**
- * Accurately parses OGame resource/cost amounts handling commas, periods,
- * and standard Gameforge suffixes ('k', 'M', 'Mn', 'B').
+ * Accurately parses OGame resource/cost amounts across all OGame locales,
+ * handling thousands separators (comma/dot/space) and localized abbreviations
+ * (Mrd/Mld/Bn/B, Mio/Mn/Mln/M, Tsd/Tys/k) via window.LocalizationStrings.
  */
 function parseOgameAmount(str: string | null | undefined): number {
-  if (!str) return 0;
-  // Clean special characters: ≈ (U+2248), ~, +, &nbsp;, extra spaces
-  const cleaned = str.replace(/&nbsp;/g, ' ').replace(/[≈~+]/g, '').trim();
-  if (!cleaned) return 0;
-
-  // 1. Suffix pattern: e.g. "12.652Mn", "12.65M", "450k", "1.2B", even if followed by extra words like "Lithium"
-  const suffixMatch = cleaned.match(/([\d,.]+)\s*([kKmMbB][nN]?)/);
-  if (suffixMatch) {
-    const numPart = suffixMatch[1].replace(',', '.');
-    const parts = numPart.split('.');
-    let normalized = parts[0];
-    if (parts.length > 1) {
-      normalized = parts.slice(0, -1).join('') + '.' + parts[parts.length - 1];
-    }
-    const val = parseFloat(normalized);
-    const unit = suffixMatch[2].toLowerCase();
-    if (unit.startsWith('b')) return Math.round(val * 1_000_000_000);
-    if (unit.startsWith('m')) return Math.round(val * 1_000_000);
-    if (unit.startsWith('k')) return Math.round(val * 1_000);
-    return Math.round(val);
-  }
-
-  // 2. Full integer with commas or periods: e.g. "12,652,854" or "12.652.854"
-  const digitsOnly = cleaned.replace(/[^\d]/g, '');
-  return digitsOnly ? parseInt(digitsOnly, 10) : 0;
+  return parseLocalizedOgameAmount(str);
 }
 
 /**
@@ -918,9 +899,7 @@ function parseMissionRewards(el: HTMLElement): ParsedRewards {
     const hasActiveWonRewards =
       wonList &&
       wonList.length > 0 &&
-      Array.from(wonList).some(
-        (l) => !l.classList.contains('rewardLineEmpty') && !l.textContent?.includes('No rewards')
-      );
+      Array.from(wonList).some((l) => !isRewardLineEmpty(l));
 
     if (hasActiveWonRewards && wonCell) {
       rewardLines = wonCell.querySelectorAll<HTMLElement>('.rewardLine');
@@ -932,7 +911,7 @@ function parseMissionRewards(el: HTMLElement): ParsedRewards {
   }
 
   rewardLines.forEach((line) => {
-    if (line.classList.contains('rewardLineEmpty') || line.textContent?.includes('No rewards')) {
+    if (isRewardLineEmpty(line)) {
       return;
     }
 
@@ -986,6 +965,7 @@ function parseMissionLithiumCost(el: HTMLElement): number {
   const costEl = el.querySelector('.rewardCostsValue');
   if (costEl) {
     const raw = costEl.getAttribute('data-tooltip-title') ||
+                costEl.querySelector('[data-tooltip-title]')?.getAttribute('data-tooltip-title') ||
                 costEl.getAttribute('title') ||
                 costEl.textContent?.trim();
     const val = parseOgameAmount(raw);
@@ -994,20 +974,22 @@ function parseMissionLithiumCost(el: HTMLElement): number {
 
   const completedCost = el.querySelector('.missionCompletedCost');
   if (completedCost) {
-    const match = completedCost.textContent?.match(/costs:\s*([\d,.]+)/i) || completedCost.textContent?.match(/([\d,.]+)/);
-    if (match) {
-      const val = parseOgameAmount(match[1]);
-      if (val > 0) return val;
-    }
+    const raw = completedCost.getAttribute('data-tooltip-title') ||
+                completedCost.querySelector('[data-tooltip-title]')?.getAttribute('data-tooltip-title') ||
+                completedCost.getAttribute('title') ||
+                completedCost.textContent?.trim();
+    const val = parseOgameAmount(raw);
+    if (val > 0) return val;
   }
 
   const collectSub = el.querySelector('.collectRewards .btnSub, .actionCenter .btnSub');
   if (collectSub) {
-    const match = collectSub.textContent?.match(/[\d,.]+/);
-    if (match) {
-      const val = parseOgameAmount(match[0]);
-      if (val > 0) return val;
-    }
+    const raw = collectSub.getAttribute('data-tooltip-title') ||
+                collectSub.querySelector('[data-tooltip-title]')?.getAttribute('data-tooltip-title') ||
+                collectSub.getAttribute('title') ||
+                collectSub.textContent?.trim();
+    const val = parseOgameAmount(raw);
+    if (val > 0) return val;
   }
 
   return 0;
@@ -1016,38 +998,54 @@ function parseMissionLithiumCost(el: HTMLElement): number {
 /**
  * Accurately extracts the Lithium cost from a collect modal wave row (.cwCost).
  * Strips any injected Nexus badges or DOM decorations before reading to prevent regex pollution.
- * Requires an explicit cost keyword (e.g. "costs:", "kosten:", "lithium", "coût", "coste", "costo")
- * or a structured numeric amount typical of Lithium costs (> 1,000) to prevent false positives
- * from wave numbers or injected MSU badge amounts.
+ * Works across all OGame locales via tooltip attributes, OGame loca keywords, and localized numbers.
  */
 function extractWaveLithiumCost(el: HTMLElement | null | undefined): number {
   if (!el) return 0;
   // Clone element so we don't mutate the live DOM, and strip any injected Nexus badges/decorations
   const clone = el.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('.nexus-wave-msu-badge, .nexus-yield-accent, [class*="nexus-"]').forEach((b) => b.remove());
+
+  // 0. Exact tooltip value if present on element or inner span
+  const tipRaw = clone.getAttribute('data-tooltip-title') ||
+                 clone.querySelector('[data-tooltip-title]')?.getAttribute('data-tooltip-title') ||
+                 clone.getAttribute('title');
+  if (tipRaw) {
+    const tipVal = parseOgameAmount(tipRaw);
+    if (tipVal > 0) return tipVal;
+  }
+
   const rawText = clone.textContent?.trim() || '';
   if (!rawText) return 0;
 
-  // 1. Multilingual explicit cost label: "Lithium costs: 507,791", "Lithiumkosten: 507.791", "Coût en lithium : 507 791"
-  const explicitMatch = rawText.match(/(?:cost[s]?|kosten|coût[s]?|coste[s]?|costo[s]?|lithium)\D*([\d,.]+)/i);
+  // 1. Multilingual explicit cost label (including dynamic OGame LOCA_ALL_COST / LOCA_ALL_LITHIUM)
+  const locaCost = getOrionLoca('LOCA_ALL_COST').trim();
+  const locaLith = getOrionLoca('LOCA_ALL_LITHIUM').trim();
+  const extraKeys = [locaCost, locaLith]
+    .filter(Boolean)
+    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const kwPattern = [
+    ...extraKeys,
+    'cost[s]?', 'kosten', 'coût[s]?', 'cout[s]?', 'coste[s]?', 'costo[s]?',
+    'koszt[y]?', 'maliyet', 'стоимость', 'lithium', 'lit(?:u|io)?'
+  ].join('|');
+  const explicitRe = new RegExp(`(?:${kwPattern})\\D*(\\d[\\d.,'\\u00A0\\u202F ]*(?:\\s*(?:mrd|mld|bln|bn|mio|mln|mn|tsd|tys|млрд|млн|тыс|[kmb])\\.?)?)`, 'i');
+  const explicitMatch = rawText.match(explicitRe);
   if (explicitMatch) {
     const val = parseOgameAmount(explicitMatch[1]);
     if (val > 0) return val;
   }
 
-  // 2. Structured numeric amounts with thousands separators (e.g. "507,791" or "1.103.755")
-  const structuredMatch = rawText.match(/\b\d{1,3}(?:[.,]\d{3})+\b/);
+  // 2. Structured numeric amounts with thousands separators (e.g. "507,791", "1.103.755", "507 791")
+  const structuredMatch = rawText.match(/\b\d{1,3}(?:[.,\u00A0\u202F ]\d{3})+\b/);
   if (structuredMatch) {
-    const val = parseOgameAmount(structuredMatch[0]);
+    const val = parseExactOgameInt(structuredMatch[0]);
     if (val > 1000) return val;
   }
 
-  // 3. Compact units (e.g. "508k", "1.1M")
-  const unitMatch = rawText.match(/\b\d+(?:[.,]\d+)?\s*[kKmMbB][nN]?\b/);
-  if (unitMatch) {
-    const val = parseOgameAmount(unitMatch[0]);
-    if (val > 1000) return val;
-  }
+  // 3. Localized compact units (e.g. "508k", "1.1M", "4,04m", "2.596Mn", "1,2Mrd")
+  const unitVal = parseOgameAmount(rawText);
+  if (unitVal > 1000) return unitVal;
 
   return 0;
 }
@@ -1084,7 +1082,12 @@ function parseWaveAndFleetDetails(
       waveNum = parseInt(waveMatch[1], 10);
     } else {
       const h1Text = tt.querySelector('h1')?.textContent || '';
-      const h1Match = h1Text.match(/Wave\s*(\d+)/i);
+      const locaWave = getOrionLoca('LOCA_ORION_WAVE').trim();
+      const escapedWave = locaWave ? locaWave.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+      const waveH1Re = escapedWave
+        ? new RegExp(`(?:${escapedWave}|wave|welle|vague|fala|oleada|ondata|val|волна|dalga|onda|vlna)\\s*(\\d+)`, 'i')
+        : /(?:wave|welle|vague|fala|oleada|ondata|val|волна|dalga|onda|vlna)\s*(\d+)/i;
+      const h1Match = h1Text.match(waveH1Re) || h1Text.match(/(\d+)/);
       if (h1Match) {
         waveNum = parseInt(h1Match[1], 10);
       }
@@ -1429,36 +1432,49 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
 
   // 2. Subtitle Tag Inspection (PvE vs PvP, Combat vs Delivery)
   // Gameforge renders text in subtitle icons: <span class="scannerResultTypeIcon pve titleTypeIcon">PvE</span>
-  // Note: Gameforge often reuses .pvp class on Combat tags just to make them red, so we MUST check textContent!
+  // Note: Gameforge reuses .pvp class on Combat tags for red styling, so we check PvP/PvE first,
+  // then treat .delivery as Delivery and any non-PvP/PvE .pvp/.combat badge as Combat (works in all languages!).
   const subtitleSpans = el.querySelectorAll<HTMLElement>('.missionDetailsSubtitle .titleTypeIcon, .missionDetailsSubtitle .scannerResultTypeIcon');
   let environment: 'pve' | 'pvp' = 'pve';
   let category: 'combat' | 'delivery' = 'delivery';
   let foundCategoryInSubtitle = false;
   let foundEnvInSubtitle = false;
 
+  const locaPvp = getOrionLoca('LOCA_ALL_PVP').toLowerCase();
+  const locaPve = getOrionLoca('LOCA_ALL_PVE').toLowerCase();
+  const locaDelivery = getOrionLoca('LOCA_ORION_DELIVERY').toLowerCase();
+  const locaCombat = (getOrionLoca('LOCA_ORION_COMBAT') || getOrionLoca('LOCA_ALL_COMBAT')).toLowerCase();
+
   subtitleSpans.forEach((span) => {
     if (span.classList.contains('nexus-tag')) return;
 
     const txt = span.textContent?.trim().toLowerCase() || '';
-    if (txt === 'pvp') {
+    const isPvpText = txt === 'pvp' || (!!locaPvp && txt === locaPvp);
+    const isPveText = txt === 'pve' || (!!locaPve && txt === locaPve);
+
+    if (isPvpText) {
       environment = 'pvp';
       foundEnvInSubtitle = true;
-    } else if (txt === 'pve') {
+    } else if (isPveText || span.classList.contains('pve')) {
       environment = 'pve';
       foundEnvInSubtitle = true;
-    } else if (txt === 'combat') {
-      category = 'combat';
-      foundCategoryInSubtitle = true;
-    } else if (txt === 'delivery') {
+    } else if (span.classList.contains('delivery') || txt === 'delivery' || (!!locaDelivery && txt === locaDelivery)) {
       category = 'delivery';
+      foundCategoryInSubtitle = true;
+    } else if (span.classList.contains('combat') || span.classList.contains('pvp') || txt === 'combat' || (!!locaCombat && txt === locaCombat)) {
+      category = 'combat';
       foundCategoryInSubtitle = true;
     }
   });
 
-  // Fallbacks if not explicitly found in subtitle text
+  // Fallbacks if not explicitly found in subtitle badges
   if (!foundCategoryInSubtitle) {
+    const canonicalFromName = resolveCanonicalOrionMissionName(rawName);
+    const canonMeta = canonicalFromName ? ORION_MISSION_MULTIPLIERS[canonicalFromName] : undefined;
     const lowerName = rawName.toLowerCase();
-    if (lowerName.includes('delivery')) {
+    if (canonMeta) {
+      category = canonMeta.isDelivery ? 'delivery' : 'combat';
+    } else if (lowerName.includes('delivery') || (!!locaDelivery && lowerName.includes(locaDelivery))) {
       category = 'delivery';
     } else if (
       lowerName.includes('rescue') ||
@@ -1485,10 +1501,9 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
     }
   }
 
-  // Level
+  // Level (locale-safe: works for "Level 367", "Poziom 629", "Niveau 667", "Stufe 500", etc.)
   const levelEl = el.querySelector('.missionLevel');
-  const levelMatch = levelEl?.textContent?.match(/Level\s*(\d+)/i);
-  const level = levelMatch ? parseInt(levelMatch[1], 10) : 0;
+  const level = parseExactOgameInt(levelEl?.textContent);
 
   // Star Rating
   const starsCount = el.querySelectorAll('.missionDifficultyStars img').length;
@@ -1501,7 +1516,11 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
   // Lithium Cost & Yield calculation
   const totalLithiumCost = parseMissionLithiumCost(el);
   const collectSub = el.querySelector('.collectRewards .btnSub, .actionCenter .btnSub');
-  const collectCost = parseOgameAmount(collectSub?.textContent);
+  const collectCost = parseOgameAmount(
+    collectSub?.getAttribute('data-tooltip-title') ||
+    collectSub?.getAttribute('title') ||
+    collectSub?.textContent
+  );
 
   // Rewards & MSU conversion
   const wonCell = el.querySelector<HTMLElement>('.rewardsCell');
@@ -1509,9 +1528,7 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
   const hasActiveWonRewards =
     wonList &&
     wonList.length > 0 &&
-    Array.from(wonList).some(
-      (l) => !l.classList.contains('rewardLineEmpty') && !l.textContent?.includes('No rewards')
-    );
+    Array.from(wonList).some((l) => !isRewardLineEmpty(l));
 
   const rewards = parseMissionRewards(el);
 
@@ -1543,6 +1560,7 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
     hasShips: extras.hasShips || !!shipsText,
     hasArtifacts: extras.hasArtifacts,
     hasExperience: extras.hasExperience,
+    hasPremiumItem: extras.hasPremiumItem,
   });
 
   const totalPossibleMsu = budget.totalEffectiveMsu;
@@ -1928,14 +1946,29 @@ async function showClaimedRewardsTooltip(e: MouseEvent, el: HTMLElement, mission
 export function hasActiveCollectRewardsButton(el: HTMLElement): boolean {
   if (!el) return false;
 
-  // 1. Check for any non-disabled button or link in .actionCenter or el
+  const locaCollect = getOrionLoca('LOCA_ORION_COLLECT_REWARDS').toLowerCase();
+  const locaNoRewards = getOrionLoca('LOCA_ORION_NO_REWARDS').toLowerCase();
+  const locaNoRewardsAvail = getOrionLoca('LOCA_ORION_NO_REWARDS_AVAILABLE').toLowerCase();
+
+  // 1. Check for any non-disabled collect button or link (CSS class & data-ipi-hint first, then localized text)
   const candidateBtns = el.querySelectorAll<HTMLElement>(
     '.actionCenter button, .actionCenter a, .collectRewards, [class*="collect"], button[data-ipi-hint*="Collect"], .actionCenter .btn'
   );
   for (const btn of Array.from(candidateBtns)) {
     if (btn.hasAttribute('disabled') || btn.classList.contains('disabled')) continue;
     const txt = btn.textContent?.toLowerCase() || '';
-    if (txt.includes('collect') && !txt.includes('no rewards')) {
+    const isEmptyPlaceholder =
+      btn.classList.contains('rewardLineEmpty') ||
+      txt.includes('no rewards') ||
+      (!!locaNoRewards && txt.includes(locaNoRewards)) ||
+      (!!locaNoRewardsAvail && txt.includes(locaNoRewardsAvail));
+    if (isEmptyPlaceholder) continue;
+
+    const isCollectClass =
+      btn.classList.contains('collectRewards') ||
+      (btn.getAttribute('data-ipi-hint') || '').toLowerCase().includes('collect') ||
+      (btn.getAttribute('onclick') || '').toLowerCase().includes('collect');
+    if (isCollectClass || txt.includes('collect') || (!!locaCollect && txt.includes(locaCollect))) {
       return true;
     }
   }
@@ -1943,7 +1976,11 @@ export function hasActiveCollectRewardsButton(el: HTMLElement): boolean {
   // 2. Check for Lithium cost subtitle (.btnSub) in .actionCenter or .collectRewards
   const collectSub = el.querySelector('.collectRewards .btnSub, .actionCenter .btnSub, [class*="collect"] .btnSub');
   if (collectSub) {
-    const cost = parseOgameAmount(collectSub.textContent);
+    const cost = parseOgameAmount(
+      collectSub.getAttribute('data-tooltip-title') ||
+      collectSub.getAttribute('title') ||
+      collectSub.textContent
+    );
     if (cost > 0) {
       const parent = collectSub.closest('button, a, .actionCenter');
       if (parent && !parent.hasAttribute('disabled') && !parent.classList.contains('disabled')) {
@@ -2025,10 +2062,12 @@ async function extractClaimedRewardData(el: HTMLElement, mission: OrionMissionDa
       }
     }
 
+    const locaMissionRewards = getOrionLoca('LOCA_ORION_MISSION_REWARDS').toLowerCase();
     const sectionTitles = el.querySelectorAll<HTMLElement>('.missionDetailsSectionTitle');
     let rewardsTitleEl: HTMLElement | null = null;
     for (const title of Array.from(sectionTitles)) {
-      if (title.textContent?.trim().toLowerCase().includes('mission rewards')) {
+      const t = title.textContent?.trim().toLowerCase() || '';
+      if (t.includes('mission rewards') || (!!locaMissionRewards && t.includes(locaMissionRewards))) {
         rewardsTitleEl = title;
         break;
       }
@@ -2039,7 +2078,10 @@ async function extractClaimedRewardData(el: HTMLElement, mission: OrionMissionDa
       rewardsTable = rewardsTable.nextElementSibling as HTMLElement | null;
     }
 
-    const container = rewardsTable || el.querySelector<HTMLElement>('.rewardsCell');
+    const container =
+      rewardsTable ||
+      el.querySelector<HTMLElement>('.rewardsCell')?.closest<HTMLElement>('.missionDetailsTable') ||
+      el.querySelector<HTMLElement>('.rewardsCell');
     if (container) {
       const domParsed = parseCumulativeRewardsFromElement(container);
       rawMetal = Math.max(rawMetal, domParsed.rawMetal);
@@ -2183,9 +2225,7 @@ function extractMissionRewardDetails(el: HTMLElement, mission: OrionMissionData,
     const hasActiveWonRewards =
       wonList &&
       wonList.length > 0 &&
-      Array.from(wonList).some(
-        (l) => !l.classList.contains('rewardLineEmpty') && !l.textContent?.includes('No rewards')
-      );
+      Array.from(wonList).some((l) => !isRewardLineEmpty(l));
 
     if (hasActiveWonRewards && wonCell) {
       candidateLines = wonCell.querySelectorAll<HTMLElement>('.rewardLine');
@@ -2196,8 +2236,12 @@ function extractMissionRewardDetails(el: HTMLElement, mission: OrionMissionData,
     }
   }
 
+  const locaRandomShips = getOrionLoca('LOCA_ORION_RANDOM_SHIPS').toLowerCase();
+  const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+  const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
+
   candidateLines.forEach((line) => {
-    if (line.classList.contains('rewardLineEmpty') || line.textContent?.includes('No rewards')) return;
+    if (isRewardLineEmpty(line)) return;
 
     const nameEl = line.querySelector('.rewardName');
     const rawName = nameEl?.textContent?.trim() ||
@@ -2213,7 +2257,12 @@ function extractMissionRewardDetails(el: HTMLElement, mission: OrionMissionData,
     rawAmount = rawAmount.replace(/&nbsp;/g, ' ').trim();
 
     // Random Ships (user requirement: Battlecruiser icon followed by "Random ships" text)
-    if (line.querySelector('.randomShips') || lowerName.includes('random ship') || lowerName.includes('random ships')) {
+    if (
+      line.querySelector('.randomShips') ||
+      (!!locaRandomShips && lowerName.includes(locaRandomShips)) ||
+      lowerName.includes('random ship') ||
+      lowerName.includes('random ships')
+    ) {
       const key = 'random_ships';
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
@@ -2302,7 +2351,12 @@ function extractMissionRewardDetails(el: HTMLElement, mission: OrionMissionData,
     }
 
     // Artifacts
-    if (line.querySelector('.artifact, .artefact, [class*="artifact"]') || lowerName.includes('artifact') || lowerName.includes('artefact')) {
+    if (
+      line.querySelector('.artifact, .artefact, [class*="artifact"]') ||
+      (!!locaArtifact && lowerName.includes(locaArtifact)) ||
+      lowerName.includes('artifact') ||
+      lowerName.includes('artefact')
+    ) {
       const key = 'artifact';
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
@@ -2317,7 +2371,13 @@ function extractMissionRewardDetails(el: HTMLElement, mission: OrionMissionData,
     }
 
     // Lifeform Experience
-    if (line.querySelector('.speciesExperience, [class*="experience"], [class*="Experience"]') || lowerName.includes('experience') || lowerName.includes('lifeform') || lowerName.includes('xp')) {
+    if (
+      line.querySelector('.speciesExperience, [class*="experience"], [class*="Experience"]') ||
+      (!!locaXp && lowerName.includes(locaXp)) ||
+      lowerName.includes('experience') ||
+      lowerName.includes('lifeform') ||
+      lowerName.includes('xp')
+    ) {
       const key = 'xp';
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
@@ -2777,21 +2837,42 @@ function injectNativeAdvisorySection(
  * - Lifeform XP found
  */
 function injectMissionRewardsSummary(el: HTMLElement, mission?: OrionMissionData): void {
-  // Find the "Mission Rewards" section title
+  // Find the "Mission Rewards" section title (localized or English, with structural .rewardsCell fallback)
+  const locaMissionRewards = getOrionLoca('LOCA_ORION_MISSION_REWARDS').toLowerCase();
+  const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+  const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
   const sectionTitles = el.querySelectorAll<HTMLElement>('.missionDetailsSectionTitle');
   let rewardsTitleEl: HTMLElement | null = null;
   for (const title of Array.from(sectionTitles)) {
-    if (title.textContent?.trim().toLowerCase().includes('mission rewards')) {
+    const t = title.textContent?.trim().toLowerCase() || '';
+    if (t.includes('mission rewards') || (!!locaMissionRewards && t.includes(locaMissionRewards))) {
       rewardsTitleEl = title;
       break;
     }
   }
-  if (!rewardsTitleEl) return;
 
-  let rewardsTable = rewardsTitleEl.nextElementSibling;
+  let rewardsTable: Element | null = rewardsTitleEl ? rewardsTitleEl.nextElementSibling : null;
   while (rewardsTable && !rewardsTable.classList.contains('missionDetailsTable')) {
     rewardsTable = rewardsTable.nextElementSibling;
   }
+
+  // Structural fallback for any locale if section title text wasn't matched
+  if (!rewardsTable) {
+    const rewardsCellTable = el.querySelector('.rewardsCell')?.closest('.missionDetailsTable') || null;
+    if (rewardsCellTable) {
+      rewardsTable = rewardsCellTable;
+      let prev = rewardsCellTable.previousElementSibling;
+      while (prev && !prev.classList.contains('missionDetailsSectionTitle')) {
+        prev = prev.previousElementSibling;
+      }
+      if (prev && prev.classList.contains('missionDetailsSectionTitle')) {
+        rewardsTitleEl = prev as HTMLElement;
+      }
+    }
+  }
+
+  if (!rewardsTitleEl && !rewardsTable) return;
+
   const rewardLines = rewardsTable
     ? rewardsTable.querySelectorAll<HTMLElement>('.rewardLine')
     : el.querySelectorAll<HTMLElement>('.rewardsCell .rewardLine');
@@ -2812,7 +2893,7 @@ function injectMissionRewardsSummary(el: HTMLElement, mission?: OrionMissionData
   let lifeformXp = 0;
 
   rewardLines.forEach((line) => {
-    if (line.classList.contains('rewardLineEmpty') || line.textContent?.includes('No rewards')) {
+    if (isRewardLineEmpty(line)) {
       return;
     }
 
@@ -2874,10 +2955,11 @@ function injectMissionRewardsSummary(el: HTMLElement, mission?: OrionMissionData
     }
 
     // 3. Artifacts
-    const isArtifact = nameText.includes('artefact') ||
-                       nameText.includes('artifact') ||
-                       line.querySelector('.artefact, .artifact, [class*="artefact"], [class*="artifact"]') !== null ||
+    const isArtifact = line.querySelector('.artefact, .artifact, [class*="artefact"], [class*="artifact"]') !== null ||
                        line.querySelector('resource-icon.artifact, resource-icon[class*="artifact"]') !== null ||
+                       (!!locaArtifact && nameText.includes(locaArtifact)) ||
+                       nameText.includes('artefact') ||
+                       nameText.includes('artifact') ||
                        line.querySelector('[data-tooltip-title*="Artifact"], [data-tooltip-title*="Artefact"]') !== null;
     if (isArtifact) {
       artifacts += amount;
@@ -2885,11 +2967,12 @@ function injectMissionRewardsSummary(el: HTMLElement, mission?: OrionMissionData
     }
 
     // 4. Lifeform XP
-    const isLfXp = nameText.includes('lifeform') ||
+    const isLfXp = line.querySelector('.speciesExperience, .lifeform, .xp, [class*="speciesExperience"], [class*="lifeform"], [class*="xp"]') !== null ||
+                   line.querySelector('resource-icon.speciesExperience, resource-icon[class*="speciesExperience"]') !== null ||
+                   (!!locaXp && nameText.includes(locaXp)) ||
+                   nameText.includes('lifeform') ||
                    nameText.includes('xp') ||
                    nameText.includes('experience') ||
-                   line.querySelector('.speciesExperience, .lifeform, .xp, [class*="speciesExperience"], [class*="lifeform"], [class*="xp"]') !== null ||
-                   line.querySelector('resource-icon.speciesExperience, resource-icon[class*="speciesExperience"]') !== null ||
                    line.querySelector('[data-tooltip-title*="Lifeform"], [data-tooltip-title*="Experience"], [data-tooltip-title*="XP"]') !== null;
     if (isLfXp) {
       lifeformXp += amount;
@@ -2911,7 +2994,11 @@ function injectMissionRewardsSummary(el: HTMLElement, mission?: OrionMissionData
   if (!summaryBar) {
     summaryBar = document.createElement('div');
     summaryBar.className = 'nexus-mission-rewards-summary';
-    rewardsTitleEl.insertAdjacentElement('afterend', summaryBar);
+    if (rewardsTitleEl) {
+      rewardsTitleEl.insertAdjacentElement('afterend', summaryBar);
+    } else if (rewardsTable) {
+      rewardsTable.insertAdjacentElement('beforebegin', summaryBar);
+    }
   }
 
   // Format numbers cleanly
@@ -3045,7 +3132,11 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
     const hasCollectAction = hasActiveCollectRewardsButton(el);
     const hasUpcomingWaves = upcomingWaves.length > 0;
     const hasUnreachedWaves = activeWave < resolvedTotalWaves;
-    const hasNoMoreWavesText = !!el.querySelector('.missionDetailsTable')?.textContent?.includes('No more waves');
+    const detailsTableText = (el.querySelector('.missionDetailsTable')?.textContent || '').toLowerCase();
+    const locaNoFurtherWaves = getOrionLoca('LOCA_ORION_NO_FURTHER_WAVES').toLowerCase();
+    const hasNoMoreWavesText =
+      detailsTableText.includes('no more waves') ||
+      (!!locaNoFurtherWaves && detailsTableText.includes(locaNoFurtherWaves));
 
     // Despawn / Absolute End extraction from both top route bar (#missionTimer_) and expanded details (#despawn_)
     const despawnEl = el.querySelector(`#missionTimer_${missionId}`) ||
@@ -3304,13 +3395,18 @@ function notifyBackgroundMissionSync(mission: AnomalyMission): void {
  * Attaches click listener to Collect Rewards Accept button to record claimed wave receipts.
  */
 function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string): void {
+  const locaCollect = getOrionLoca('LOCA_ORION_COLLECT_REWARDS').toLowerCase();
   const confirmBtn = overlay.querySelector<HTMLButtonElement>(
     '.orionCollectConfirm, button[data-ipi-hint*="Confirm"], button.btn_primary, button.primaryAction, .collectRewardsFooter button:last-child, button.accept'
-  ) || Array.from(overlay.querySelectorAll<HTMLButtonElement>('button')).find(
-    (b) => b.textContent?.trim().toLowerCase() === 'accept' || b.textContent?.trim().toLowerCase() === 'collect'
-  );
+  ) || Array.from(overlay.querySelectorAll<HTMLButtonElement>('button')).find((b) => {
+    const t = b.textContent?.trim().toLowerCase() || '';
+    return t === 'accept' || t === 'collect' || (!!locaCollect && t.includes(locaCollect));
+  });
   if (!confirmBtn || confirmBtn.hasAttribute('data-nexus-hooked')) return;
   confirmBtn.setAttribute('data-nexus-hooked', 'true');
+
+  const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+  const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
 
   confirmBtn.addEventListener('click', async () => {
     try {
@@ -3332,6 +3428,7 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
 
         const rewardLines = row.querySelectorAll<HTMLElement>('.cwRewards .rewardLine');
         rewardLines.forEach((line) => {
+          if (isRewardLineEmpty(line)) return;
           const res = calculateRewardItemMsu(line);
           waveMsu += res.msu;
           if (res.isResource) {
@@ -3361,18 +3458,20 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
               itemAmount = parseOgameAmount(rawAmountStr);
             }
 
-            const isArtifact = nameText.includes('artefact') ||
-                               nameText.includes('artifact') ||
-                               line.querySelector('.artefact, .artifact, [class*="artefact"], [class*="artifact"]') !== null ||
+            const isArtifact = line.querySelector('.artefact, .artifact, [class*="artefact"], [class*="artifact"]') !== null ||
                                line.querySelector('resource-icon.artifact, resource-icon[class*="artifact"]') !== null ||
+                               (!!locaArtifact && (nameText.includes(locaArtifact) || tooltip.includes(locaArtifact) || txt.includes(locaArtifact))) ||
+                               nameText.includes('artefact') ||
+                               nameText.includes('artifact') ||
                                tooltip.includes('artifact') || tooltip.includes('artefact') ||
                                txt.includes('artifact') || txt.includes('artefact');
 
-            const isLfXp = nameText.includes('lifeform') ||
+            const isLfXp = line.querySelector('.speciesExperience, .lifeform, .xp, [class*="speciesExperience"], [class*="lifeform"], [class*="xp"]') !== null ||
+                           line.querySelector('resource-icon.speciesExperience, resource-icon[class*="speciesExperience"]') !== null ||
+                           (!!locaXp && (nameText.includes(locaXp) || tooltip.includes(locaXp) || txt.includes(locaXp))) ||
+                           nameText.includes('lifeform') ||
                            nameText.includes('xp') ||
                            nameText.includes('experience') ||
-                           line.querySelector('.speciesExperience, .lifeform, .xp, [class*="speciesExperience"], [class*="lifeform"], [class*="xp"]') !== null ||
-                           line.querySelector('resource-icon.speciesExperience, resource-icon[class*="speciesExperience"]') !== null ||
                            tooltip.includes('lifeform') || tooltip.includes('experience') || tooltip.includes('xp') ||
                            txt.includes('lifeform') || txt.includes('experience') || txt.includes('xp');
 
@@ -3877,14 +3976,15 @@ function getInitialPlayerClassIntel(): PlayerClassIntel {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.t18BonusPct === 'number') {
-        // Sanity guard: Real Mechan T18 tech bonus is 0.2% per level, rarely exceeding 10-15%.
-        // Discard any inflated/stale cache values from previous sandbox runs (>20%).
-        if (parsed.t18BonusPct > 20) {
+        // Sanity guard: High-end Mechan accounts (15+ planets with leveled T18 & lifeform bonuses)
+        // can legitimately exceed 20%–100%+, so only discard obviously corrupt values (>500%).
+        if (parsed.t18BonusPct > 500 || parsed.t18BonusPct < 0) {
+          const isGeneral = parsed.isGeneral ?? (parsed.playerClass === 2);
           parsed.t18BonusPct = 0;
-          parsed.pvpMultiplier = 4.0;
-          parsed.pveMultiplier = 1.5;
-          parsed.pvpBoostPct = 100;
-          parsed.pveBoostPct = 50;
+          parsed.pvpMultiplier = isGeneral ? 4.0 : 2.0;
+          parsed.pveMultiplier = isGeneral ? 1.5 : 1.0;
+          parsed.pvpBoostPct = isGeneral ? 100 : 0;
+          parsed.pveBoostPct = isGeneral ? 50 : 0;
         }
         return parsed;
       }
@@ -3938,7 +4038,7 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
   const domClass = detectPlayerClassFromDom();
   let playerClass = domClass;
   let t18BonusPct = cachedPlayerClassIntel.t18BonusPct || 0;
-  if (t18BonusPct > 20) t18BonusPct = 0;
+  if (t18BonusPct > 500 || t18BonusPct < 0) t18BonusPct = 0;
 
   try {
     const metaPlayerId = document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content') || '';
@@ -4280,44 +4380,59 @@ export function getMissionPossibleRewards(c: ScannedAnomalyData, card: HTMLEleme
   const rewardsHtml = (rewardsEl?.innerHTML || '').toLowerCase();
   const rewardsText = (rewardsEl?.textContent || '').toLowerCase();
   const rewardItems = c.rewards.items || [];
+  const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+  const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
+  const locaMetal = getOrionLoca('LOCA_ALL_METAL').toLowerCase();
+  const locaCrystal = getOrionLoca('LOCA_ALL_CRYSTAL').toLowerCase();
+  const locaDeut = getOrionLoca('LOCA_ALL_DEUTERIUM').toLowerCase();
 
   const hasMetal = c.rewards.metal > 0 ||
+    !!rewardsEl?.querySelector('.metal, [class*="metal"]') ||
     rewardsHtml.includes('metal') ||
     rewardsText.includes('metal') ||
+    (!!locaMetal && rewardsText.includes(locaMetal)) ||
     rewardItems.some((i) => /metal/i.test(i));
 
   const hasCrystal = c.rewards.crystal > 0 ||
+    !!rewardsEl?.querySelector('.crystal, [class*="crystal"]') ||
     rewardsHtml.includes('crystal') ||
     rewardsText.includes('crystal') ||
+    (!!locaCrystal && rewardsText.includes(locaCrystal)) ||
     rewardItems.some((i) => /crystal/i.test(i));
 
   const hasDeut = c.rewards.deut > 0 ||
+    !!rewardsEl?.querySelector('.deuterium, [class*="deuterium"]') ||
     rewardsHtml.includes('deuterium') ||
     rewardsHtml.includes('deut') ||
     rewardsText.includes('deuterium') ||
     rewardsText.includes('deut') ||
+    (!!locaDeut && rewardsText.includes(locaDeut)) ||
     rewardItems.some((i) => /deut/i.test(i));
 
   const hasShips = extras.hasShips ||
     (c.rewards.shipsMsu !== undefined && c.rewards.shipsMsu > 0) ||
     (c.fleetDeduction && c.fleetDeduction.maxShips > 0) ||
-    !!rewardsEl?.querySelector('technology-icon') ||
+    !!rewardsEl?.querySelector('.randomShips, [class*="randomShips"], technology-icon') ||
     rewardsHtml.includes('ship') ||
     rewardsHtml.includes('vessel') ||
     rewardItems.some((i) => /ship|vessel|fighter|cruiser|battleship|battlecruiser|bomber|destroyer|deathstar|reaper|pathfinder/i.test(i));
 
   const hasArtifacts = extras.hasArtifacts ||
+    !!rewardsEl?.querySelector('.artifact, .artefact, [class*="artifact"], [class*="artefact"]') ||
     rewardsHtml.includes('artifact') ||
     rewardsHtml.includes('artefact') ||
     rewardsText.includes('artifact') ||
     rewardsText.includes('artefact') ||
+    (!!locaArtifact && rewardsText.includes(locaArtifact)) ||
     rewardItems.some((i) => /artifact|artefact/i.test(i));
 
   const hasExperience = extras.hasExperience ||
+    !!rewardsEl?.querySelector('.speciesExperience, [class*="speciesExperience"]') ||
     rewardsHtml.includes('experience') ||
     rewardsHtml.includes('speciesexperience') ||
     rewardsText.includes('experience') ||
     rewardsText.includes('xp') ||
+    (!!locaXp && rewardsText.includes(locaXp)) ||
     rewardItems.some((i) => /experience|xp/i.test(i));
 
   return { hasMetal, hasCrystal, hasDeut, hasShips, hasArtifacts, hasExperience };
@@ -4458,6 +4573,8 @@ export function buildAnomalyBonusTooltipHtml(applicableBonuses: AnomalyBonusItem
 }
 
 export const ORION_MISSION_MULTIPLIERS: Record<string, { multiplier: number; tier: 'S+' | 'S' | 'A' | 'B' | 'U'; isDelivery: boolean }> = {
+  'Fighter Armada': { multiplier: 26.0, tier: 'S+', isDelivery: false },
+  'Chaos Mission': { multiplier: 25.0, tier: 'S+', isDelivery: false },
   'Pirate Hideout': { multiplier: 20.0, tier: 'S', isDelivery: false },
   'Pirate Ambush': { multiplier: 20.0, tier: 'S', isDelivery: false },
   'Alien Flagship': { multiplier: 20.0, tier: 'S', isDelivery: false },
@@ -4477,7 +4594,6 @@ export const ORION_MISSION_MULTIPLIERS: Record<string, { multiplier: number; tie
   'Resource: Metal': { multiplier: 13.0, tier: 'A', isDelivery: false },
   'Resource: Crystal': { multiplier: 13.0, tier: 'A', isDelivery: false },
   'Resource: Deuterium': { multiplier: 13.0, tier: 'A', isDelivery: false },
-  'Chaos Mission': { multiplier: 32.0, tier: 'S+', isDelivery: false },
   'Small Alien Encounter': { multiplier: 12.0, tier: 'A', isDelivery: false },
   'Valuable Delivery': { multiplier: 11.0, tier: 'A', isDelivery: true },
   'Defend': { multiplier: 9.0, tier: 'B', isDelivery: false },
@@ -4498,7 +4614,7 @@ export function deduceFleetFromBudget(
 ): OrionFleetDeduction | null {
   if (!shipsText || shipBudgetMsu <= 0) return null;
 
-  const parts = shipsText.replace(/,/g, '').split('-').map(p => parseInt(p.trim(), 10)).filter(n => !isNaN(n));
+  const parts = parseShipCountRange(shipsText);
   if (parts.length === 0) return null;
   const minShips = parts[0];
   const maxShips = parts[parts.length - 1];
@@ -4675,7 +4791,11 @@ export function deduceFleetFromBudget(
 }
 
 export function buildFleetFindsTooltipHtml(c: ScannedAnomalyData, deduction: OrionFleetDeduction | null): string {
-  const isDelivery = c.category === 'delivery' || c.name.toLowerCase().includes('delivery') || c.name.toLowerCase().includes('deliveries');
+  const canonicalName = resolveCanonicalOrionMissionName(c.name, { isDelivery: c.category === 'delivery' });
+  const isDelivery = c.category === 'delivery' ||
+    (canonicalName ? !!ORION_MISSION_MULTIPLIERS[canonicalName]?.isDelivery : false) ||
+    c.name.toLowerCase().includes('delivery') ||
+    c.name.toLowerCase().includes('deliveries');
   const activeDeduction = (deduction && deduction.ships && deduction.ships.length > 0)
     ? deduction
     : deduceFleetFromBudget(c.shipBudgetMsu || c.rewards?.shipsMsu || 0, parseScannedExtras(c.element).shipAmount, isDelivery, c.waves || 1);
@@ -4770,20 +4890,10 @@ export interface ScannedAnomalyData {
 }
 
 /**
- * Parses time strings like "3h 31m", "5h 35m", "51m 1s" into decimal hours.
+ * Parses localized time strings ("3h 31m", "2T 4Std 15Min", "1j 2h", "2ч 15м", "1sa 30dk") into decimal hours.
  */
 function parseDurationHours(text: string): number {
-  if (!text) return 1;
-  let hours = 0;
-  const dMatch = text.match(/(\d+)\s*d/i);
-  const hMatch = text.match(/(\d+)\s*h/i);
-  const mMatch = text.match(/(\d+)\s*m/i);
-  const sMatch = text.match(/(\d+)\s*s/i);
-  if (dMatch) hours += parseInt(dMatch[1], 10) * 24;
-  if (hMatch) hours += parseInt(hMatch[1], 10);
-  if (mMatch) hours += parseInt(mMatch[1], 10) / 60;
-  if (sMatch) hours += parseInt(sMatch[1], 10) / 3600;
-  return hours > 0 ? hours : 1;
+  return parseLocalizedDurationHours(text);
 }
 
 export interface AnomalyShipBudgetParams {
@@ -4799,6 +4909,7 @@ export interface AnomalyShipBudgetParams {
   hasShips?: boolean;
   hasArtifacts?: boolean;
   hasExperience?: boolean;
+  hasPremiumItem?: boolean;
 }
 
 export interface AnomalyShipBudgetResult {
@@ -4826,16 +4937,34 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
   const waveBonusPct = Math.round((waveFactor - 1) * 1000) / 10;
 
   const name = params.name || 'Unknown Anomaly';
+  const shipsText = cleanRewardString(params.shipsText || '');
+  const hasShips = params.hasShips || !!shipsText;
+
   const isDelivery = params.category === 'delivery' || name.toLowerCase().includes('delivery');
-  const missionMeta = ORION_MISSION_MULTIPLIERS[name];
+  const hasResources = params.rewards.metal > 0 || params.rewards.crystal > 0 || params.rewards.deut > 0;
+  const canonicalName = resolveCanonicalOrionMissionName(name, {
+    isDelivery,
+    hasShips,
+    hasResources,
+    hasArtifacts: params.hasArtifacts,
+    hasExperience: params.hasExperience,
+    hasPremiumItem: params.hasPremiumItem,
+  });
+  const missionMeta = canonicalName ? ORION_MISSION_MULTIPLIERS[canonicalName] : ORION_MISSION_MULTIPLIERS[name];
   const archetypeMultiplier = missionMeta?.multiplier || (isDelivery ? 13.0 : 12.0);
 
   let archetypeTier: 'S+' | 'S' | 'A' | 'B' | 'U';
   if (missionMeta) {
     archetypeTier = missionMeta.tier;
-  } else if (name.toLowerCase().includes('lifeform') || name.toLowerCase().includes('artifact')) {
+  } else if (params.hasArtifacts || params.hasExperience || name.toLowerCase().includes('lifeform') || name.toLowerCase().includes('artifact')) {
     archetypeTier = 'U';
-  } else if (name === 'Chaos Mission' || archetypeMultiplier >= 30.0) {
+  } else if (
+    canonicalName === 'Chaos Mission' ||
+    canonicalName === 'Fighter Armada' ||
+    name === 'Chaos Mission' ||
+    name === 'Fighter Armada' ||
+    archetypeMultiplier >= 25.0
+  ) {
     archetypeTier = 'S+';
   } else if (archetypeMultiplier >= 14.0) {
     archetypeTier = 'S';
@@ -4851,9 +4980,6 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
 
   const highTierBaseBudget = params.lithiumCost * 0.306 * waveFactor * archetypeMultiplier * envMult;
   const lowTierBaseBudget = highTierBaseBudget * 0.375;
-
-  const shipsText = cleanRewardString(params.shipsText || '');
-  const hasShips = params.hasShips || !!shipsText;
 
   let rollStatus: 'high_roll' | 'low_roll' | 'guaranteed' | 'utility' = 'high_roll';
   let rollTierLabel = 'High Roll';
@@ -4875,7 +5001,13 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
     ? (params.rewards.msu / rawResourceBudgetMsu)
     : (metalMult || 1.0);
 
-  const hasLifeformRewards = params.hasArtifacts || params.hasExperience || name.toLowerCase().includes('lifeform');
+  const hasLifeformRewards =
+    params.hasArtifacts ||
+    params.hasExperience ||
+    canonicalName === 'Lifeform Rescue' ||
+    canonicalName === 'Lifeform Discovery' ||
+    canonicalName === 'Lifeform Encounter' ||
+    name.toLowerCase().includes('lifeform');
 
   if (hasLifeformRewards && !hasShips) {
     rollStatus = 'utility';
@@ -4898,7 +5030,7 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
         if (remainingBudgetRaw > 0) {
           shipBudgetMsu = Math.round(remainingBudgetRaw * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
         } else {
-          const parts = shipsText.replace(/,/g, '').split('-').map(p => parseInt(p.trim(), 10)).filter(n => !isNaN(n));
+          const parts = parseShipCountRange(shipsText);
           const avgShips = parts.length > 0 ? (parts[0] + parts[parts.length - 1]) / 2 : 0;
           // In delivery missions, cargo fleet average is ~5,000 - 6,000 MSU (Small Cargo 5k, Large Cargo 15k)
           shipBudgetMsu = Math.round(avgShips * 5000 * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
@@ -4909,7 +5041,7 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
       shipBudgetMsu = 0;
     }
   } else if (hasShips && params.rewards.msu === 0) {
-    const parts = shipsText.replace(/,/g, '').split('-').map(p => parseInt(p.trim(), 10)).filter(n => !isNaN(n));
+    const parts = parseShipCountRange(shipsText);
     const maxShips = parts.length > 0 ? parts[parts.length - 1] : 0;
     const scale = params.level * params.stars * waves;
     const lowTierEffectiveShips = lowTierBaseBudget * shipsMult * ORION_SHIP_CONVERSION_FACTOR;
@@ -4940,7 +5072,7 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
       if (remainingBudgetRaw > 0) {
         shipBudgetMsu = Math.round(remainingBudgetRaw * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
       } else {
-        const parts = shipsText.replace(/,/g, '').split('-').map(p => parseInt(p.trim(), 10)).filter(n => !isNaN(n));
+        const parts = parseShipCountRange(shipsText);
         const avgShips = parts.length > 0 ? (parts[0] + parts[parts.length - 1]) / 2 : 0;
         shipBudgetMsu = Math.round(avgShips * 6000 * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
       }
@@ -4952,7 +5084,7 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
       if (remainingBudgetRaw > 0) {
         shipBudgetMsu = Math.round(remainingBudgetRaw * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
       } else {
-        const parts = shipsText.replace(/,/g, '').split('-').map(p => parseInt(p.trim(), 10)).filter(n => !isNaN(n));
+        const parts = parseShipCountRange(shipsText);
         const avgShips = parts.length > 0 ? (parts[0] + parts[parts.length - 1]) / 2 : 0;
         shipBudgetMsu = Math.round(avgShips * 4500 * 0.375 * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
       }
@@ -5008,7 +5140,7 @@ function parseScannedAnomalyCard(card: HTMLElement): ScannedAnomalyData | null {
 
   const titleEnvBadge = card.querySelector('.scannerResultTitle .scannerResultTypeIcon, .scannerResultTypeIcon:not(.titleTypeIcon)');
   const envText = titleEnvBadge?.textContent?.trim().toLowerCase() || '';
-  const isPvp = envText === 'pvp' || (!!titleEnvBadge?.classList.contains('pvp') && !titleEnvBadge?.classList.contains('pve'));
+  const isPvp = (!!titleEnvBadge?.classList.contains('pvp') && !titleEnvBadge?.classList.contains('pve')) || envText === 'pvp';
   const environment: 'pvp' | 'pve' = isPvp ? 'pvp' : 'pve';
 
   const row = card.querySelector('.scannerResultTable .scannerResultRow:not(.header)');
@@ -5017,7 +5149,7 @@ function parseScannedAnomalyCard(card: HTMLElement): ScannedAnomalyData | null {
   const cells = row.querySelectorAll('.cell');
   if (cells.length < 7) return null;
 
-  const level = parseOgameAmount(cells[0].textContent);
+  const level = parseExactOgameInt(cells[0].textContent);
 
   const targetLink = cells[1].querySelector('a');
   const targetCoords = targetLink?.textContent?.trim() || cells[1].textContent?.trim() || '';
@@ -5029,17 +5161,38 @@ function parseScannedAnomalyCard(card: HTMLElement): ScannedAnomalyData | null {
   const durationText = cells[2].textContent?.trim() || '';
   const durationHours = parseDurationHours(durationText);
 
-  const waves = parseOgameAmount(cells[3].textContent);
-  const distance = parseOgameAmount(cells[4].textContent);
+  const waves = parseExactOgameInt(cells[3].textContent);
+  const distance = parseExactOgameInt(cells[4].textContent);
 
-  const typeText = cells[5].textContent?.trim().toLowerCase() || '';
-  const isDelivery = typeText.includes('delivery') || name.toLowerCase().includes('delivery');
-  const isCombat = typeText.includes('combat') || name.toLowerCase().includes('encounter') || name.toLowerCase().includes('chaos');
+  // Language-independent category detection: check Gameforge CSS classes on cells[5] FIRST
+  // (Gameforge renders .scannerResultTypeIcon.delivery for Delivery and .scannerResultTypeIcon.pvp/.combat for Combat)
+  const typeCell = cells[5];
+  const hasDeliveryClass = typeCell.classList.contains('delivery') || typeCell.querySelector('.delivery') !== null;
+  const hasCombatClass = typeCell.classList.contains('combat') || typeCell.querySelector('.combat, .pvp') !== null;
+  const typeText = typeCell.textContent?.trim().toLowerCase() || '';
+  const locaDelivery = getOrionLoca('LOCA_ORION_DELIVERY').toLowerCase();
+  const locaCombat = (getOrionLoca('LOCA_ORION_COMBAT') || getOrionLoca('LOCA_ALL_COMBAT')).toLowerCase();
+  const isDelivery = hasDeliveryClass ||
+    (!hasCombatClass && (
+      (!!locaDelivery && typeText.includes(locaDelivery)) ||
+      typeText.includes('delivery') ||
+      name.toLowerCase().includes('delivery')
+    ));
+  const isCombat = !isDelivery && (
+    hasCombatClass ||
+    (!!locaCombat && typeText.includes(locaCombat)) ||
+    typeText.includes('combat') ||
+    name.toLowerCase().includes('encounter') ||
+    name.toLowerCase().includes('chaos')
+  );
   const category = isDelivery ? 'delivery' : isCombat ? 'combat' : 'other';
 
-  const costTooltip = cells[6].getAttribute('data-tooltip-title') ||
-                      cells[6].getAttribute('title') ||
-                      cells[6].textContent?.trim();
+  const costCell = cells[6];
+  const costTooltip = costCell.getAttribute('data-tooltip-title') ||
+                      costCell.querySelector('[data-tooltip-title]')?.getAttribute('data-tooltip-title') ||
+                      costCell.getAttribute('title') ||
+                      costCell.querySelector('[title]')?.getAttribute('title') ||
+                      costCell.textContent?.trim();
   const lithiumCost = parseOgameAmount(costTooltip);
 
   const rewards = parseMissionRewards(card);
@@ -5062,6 +5215,7 @@ function parseScannedAnomalyCard(card: HTMLElement): ScannedAnomalyData | null {
     hasShips: extras.hasShips || !!shipsText,
     hasArtifacts: extras.hasArtifacts,
     hasExperience: extras.hasExperience,
+    hasPremiumItem: extras.hasPremiumItem,
   });
 
   const totalEffectiveMsu = budget.totalEffectiveMsu;
@@ -5212,7 +5366,7 @@ function injectScannerRankingSwitcher(
               `<div style="font-size: 11px; line-height: 1.45; color: #cbd5e1; margin-bottom: 6px;">Ranks missions by the optimal balance between fuel efficiency (MSU / Lith) and progression speed (MSU / h).</div>` +
               `<div style="font-weight: 700; color: #38bdf8; margin-bottom: 4px; text-transform: uppercase; font-size: 9px; letter-spacing: 0.04em;">Key Ranking Factors:</div>` +
               `<div style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #94a3b8; line-height: 1.35;">` +
-              `<div>• <strong style="color: #f1f5f9;">Mission Multiplier:</strong> S+ Chaos (32x) and S-Tier (20x) missions have the highest base payouts.</div>` +
+              `<div>• <strong style="color: #f1f5f9;">Mission Multiplier:</strong> S+ Fighter Armada (26x) / Chaos (25x) and S-Tier (20x) missions have the highest base payouts.</div>` +
               `<div>• <strong style="color: #f1f5f9;">Wave Count:</strong> Multi-wave missions yield up to +17.6% compound bonus loot in a single flight.</div>` +
               `<div>• <strong style="color: #f1f5f9;">Loot Roll:</strong> 100% High Rolls beat cut Low Rolls (37.5%).</div>` +
               `<div>• <strong style="color: #f1f5f9;">Combat Sector:</strong> PvP sectors grant 4.0x loot for Generals vs 1.5x in PvE.</div>` +
@@ -5273,40 +5427,40 @@ interface ScannedExtras {
   artifactAmount: string;
   hasExperience: boolean;
   experienceAmount: string;
+  hasPremiumItem: boolean;
 }
 
 /**
- * Formats a reward interval string (e.g. "102 - 1,020" or "5000 - 5000" or "5000")
- * into a clean, human-readable format. Collapses identical min/max into a single number.
+ * Formats a reward interval string (e.g. "102 - 1,020", "16.590 – 79.010", "5000")
+ * into a clean, human-readable format across all OGame locales. Collapses identical min/max.
  */
 function formatRewardInterval(raw: string | number | undefined, defaultUnit: string = ''): string {
   if (raw === undefined || raw === null || raw === '') {
     return defaultUnit ? `Drop (${defaultUnit})` : 'Drop';
   }
   let str = String(raw).trim();
-  // Strip units if already present in text
+  // Strip English or localized unit labels if already present in text
   str = str.replace(/(artefacts?|artifacts?|species\s*experience|experience|xp|ships?|vessels?)/gi, '').trim();
 
-  // Match range: two numbers separated by dash, hyphen, en-dash, or tilde
-  const parts = str.split(/\s*[-–—~]\s*/);
-  if (parts.length === 2) {
-    const minClean = parts[0].replace(/[^\d.]/g, '');
-    const maxClean = parts[1].replace(/[^\d.]/g, '');
-    const minVal = parseFloat(minClean);
-    const maxVal = parseFloat(maxClean);
-    if (!isNaN(minVal) && !isNaN(maxVal)) {
-      if (minVal === maxVal) {
-        return defaultUnit ? `${minVal.toLocaleString()} ${defaultUnit}` : minVal.toLocaleString();
-      }
-      const range = `${minVal.toLocaleString()} – ${maxVal.toLocaleString()}`;
-      return defaultUnit ? `${range} ${defaultUnit}` : range;
+  // Locale-safe range parsing (handles ".", ",", and spaces as thousands separators)
+  const parts = parseShipCountRange(str);
+  if (parts.length >= 2) {
+    const minVal = parts[0];
+    const maxVal = parts[parts.length - 1];
+    if (minVal === maxVal) {
+      return defaultUnit ? `${minVal.toLocaleString()} ${defaultUnit}` : minVal.toLocaleString();
     }
+    const range = `${minVal.toLocaleString()} – ${maxVal.toLocaleString()}`;
+    return defaultUnit ? `${range} ${defaultUnit}` : range;
   }
 
-  // Single number
-  const singleClean = str.replace(/[^\d.]/g, '');
-  const singleVal = parseFloat(singleClean);
-  if (!isNaN(singleVal)) {
+  if (parts.length === 1 && parts[0] > 0) {
+    return defaultUnit ? `${parts[0].toLocaleString()} ${defaultUnit}` : parts[0].toLocaleString();
+  }
+
+  // Fallback for abbreviated amounts or plain text
+  const singleVal = parseLocalizedOgameAmount(str);
+  if (singleVal > 0) {
     return defaultUnit ? `${singleVal.toLocaleString()} ${defaultUnit}` : singleVal.toLocaleString();
   }
 
@@ -5321,49 +5475,72 @@ function parseScannedExtras(card: HTMLElement): ScannedExtras {
     artifactAmount: '',
     hasExperience: false,
     experienceAmount: '',
+    hasPremiumItem: false,
   };
+
+  const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+  const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
+  const locaRandomShips = getOrionLoca('LOCA_ORION_RANDOM_SHIPS').toLowerCase();
 
   const lines = card.querySelectorAll<HTMLElement>('.scannerResultRewards .rewardLine, .rewardLine');
   lines.forEach((line) => {
+    if (isRewardLineEmpty(line)) return;
+
     const text = (line.textContent || '').toLowerCase();
     const tooltip = (line.getAttribute('data-tooltip-title') || line.getAttribute('title') || '').toLowerCase();
     const rawAmt = cleanRewardString(line.querySelector('.rewardAmount')?.textContent || '');
 
-    // 1. Random Ships (look for .randomShips or technology-icon or ship text, excluding pure resources)
+    // 1. Resources (CSS icon classes are language-independent)
     const isResource = line.querySelector('.metal, .crystal, .deuterium, [class*="metal"], [class*="crystal"], [class*="deuterium"]') !== null;
-    const isShip = line.querySelector('.randomShips, [class*="randomShips"]') !== null ||
-                   line.querySelector('technology-icon') !== null ||
-                   text.includes('random ship') ||
-                   text.includes('ship') ||
-                   tooltip.includes('random ship') ||
-                   tooltip.includes('ship');
 
-    if (isShip && !isResource && !result.hasShips) {
+    // 2. Random Ships / Fleet (CSS icon classes first, then localized/English text)
+    const isShip = !isResource && (
+      line.querySelector('.randomShips, [class*="randomShips"]') !== null ||
+      line.querySelector('technology-icon') !== null ||
+      (!!locaRandomShips && (text.includes(locaRandomShips) || tooltip.includes(locaRandomShips))) ||
+      text.includes('random ship') ||
+      text.includes('ship') ||
+      tooltip.includes('random ship') ||
+      tooltip.includes('ship')
+    );
+
+    if (isShip && !result.hasShips) {
       result.hasShips = true;
       result.shipAmount = rawAmt;
     }
 
-    // 2. Artifacts
-    const isArtifact = line.querySelector('.artifact, .artefact, [class*="artifact"], [class*="artefact"]') !== null ||
-                       text.includes('artifact') ||
-                       text.includes('artefact') ||
-                       tooltip.includes('artifact') ||
-                       tooltip.includes('artefact');
+    // 3. Artifacts (CSS icon classes first, then OGame loca, then English text)
+    const isArtifact = !isResource && !isShip && (
+      line.querySelector('.artifact, .artefact, [class*="artifact"], [class*="artefact"]') !== null ||
+      (!!locaArtifact && (text.includes(locaArtifact) || tooltip.includes(locaArtifact))) ||
+      text.includes('artifact') ||
+      text.includes('artefact') ||
+      tooltip.includes('artifact') ||
+      tooltip.includes('artefact')
+    );
     if (isArtifact && !result.hasArtifacts) {
       result.hasArtifacts = true;
       result.artifactAmount = rawAmt;
     }
 
-    // 3. Lifeform Experience
-    const isXp = line.querySelector('.speciesExperience, [class*="speciesExperience"], [class*="Experience"], [class*="experience"]') !== null ||
-                 text.includes('experience') ||
-                 text.includes('lifeform') ||
-                 text.includes('xp') ||
-                 tooltip.includes('experience') ||
-                 tooltip.includes('lifeform');
+    // 4. Lifeform Experience (CSS icon classes first, then OGame loca, then English text)
+    const isXp = !isResource && !isShip && !isArtifact && (
+      line.querySelector('.speciesExperience, [class*="speciesExperience"], [class*="Experience"], [class*="experience"]') !== null ||
+      (!!locaXp && (text.includes(locaXp) || tooltip.includes(locaXp))) ||
+      text.includes('experience') ||
+      text.includes('lifeform') ||
+      text.includes('xp') ||
+      tooltip.includes('experience') ||
+      tooltip.includes('lifeform')
+    );
     if (isXp && !result.hasExperience) {
       result.hasExperience = true;
       result.experienceAmount = rawAmt;
+    }
+
+    // 5. Premium / Shop Item (e.g. Kraken/Detroid/Newtron/Item on Alien Flagship & Special Merchant)
+    if (!isResource && !isShip && !isArtifact && !isXp) {
+      result.hasPremiumItem = true;
     }
   });
 
@@ -5371,7 +5548,8 @@ function parseScannedExtras(card: HTMLElement): ScannedExtras {
 }
 
 /**
- * Extracts current scan parameters from the top scanner bar.
+ * Extracts current scan parameters from the top scanner bar using verified v13.2.0
+ * language-independent DOM selectors (with fallbacks for older layouts).
  */
 function parseCurrentScannerSettings(): {
   scanLevelSetting?: number;
@@ -5383,54 +5561,66 @@ function parseCurrentScannerSettings(): {
     const scanner = document.querySelector<HTMLElement>('#scanner, #orionscanner, .scannerHolder, #scannerWrapper, #content');
     if (!scanner) return {};
 
-    // 1. Scan level setting
+    // 1. Scan level setting (v13.2.0: input#anomalyLevelInput)
     let scanLevelSetting: number | undefined;
     const levelInput = scanner.querySelector<HTMLInputElement>(
-      'input[name*="level"], input#level, input#anomalyLevel, .anomalyLevel input, .scannerInputLevel input'
+      'input#anomalyLevelInput, input[name*="level"], input#level, input#anomalyLevel, .anomalyLevel input, .scannerInputLevel input'
     );
     if (levelInput && levelInput.value) {
-      const val = parseInt(levelInput.value, 10);
-      if (!isNaN(val) && val > 0) scanLevelSetting = val;
+      const val = parseExactOgameInt(levelInput.value);
+      if (val > 0) scanLevelSetting = val;
     }
     if (!scanLevelSetting) {
       const levelEl = scanner.querySelector('.anomalyLevel, .levelHolder, [class*="level"]');
-      const lvlMatch = levelEl?.textContent?.match(/(\d{2,4})/);
+      const lvlMatch = levelEl?.textContent?.match(/(\d{1,4})/);
       if (lvlMatch) {
         const val = parseInt(lvlMatch[1], 10);
         if (!isNaN(val) && val > 0) scanLevelSetting = val;
       }
     }
 
-    // 2. Scan range systems
+    // 2. Scan range systems (v13.2.0: .scannerRangeSelected[data-value="10"])
     let scanRangeSystems: number | undefined;
-    const rangeSelect = scanner.querySelector<HTMLSelectElement>(
-      'select[name*="range"], select#range, .rangeSelect'
-    );
-    if (rangeSelect && rangeSelect.value) {
-      const val = parseInt(rangeSelect.value, 10);
-      if (!isNaN(val) && val > 0) scanRangeSystems = val;
+    const rangeSelected = scanner.querySelector<HTMLElement>('.scannerRangeSelected[data-value], [data-value].scannerRangeSelected');
+    if (rangeSelected) {
+      const val = parseExactOgameInt(rangeSelected.getAttribute('data-value'));
+      if (val > 0) scanRangeSystems = val;
     }
     if (!scanRangeSystems) {
-      const rangeEl = scanner.querySelector('.range, .scannerRange, [class*="range"]');
-      const rangeMatch = rangeEl?.textContent?.match(/(\d+)\s*(?:systems?|sys)?/i);
+      const rangeSelect = scanner.querySelector<HTMLSelectElement>(
+        'select[name*="range"], select#range, .rangeSelect'
+      );
+      if (rangeSelect && rangeSelect.value) {
+        const val = parseExactOgameInt(rangeSelect.value);
+        if (val > 0) scanRangeSystems = val;
+      }
+    }
+    if (!scanRangeSystems) {
+      const rangeEl = scanner.querySelector('.scannerRangeSelected, .scannerRange, .range, [class*="range"]');
+      const rangeMatch = rangeEl?.textContent?.match(/(\d+)/);
       if (rangeMatch) {
         const val = parseInt(rangeMatch[1], 10);
         if (!isNaN(val) && val > 0) scanRangeSystems = val;
       }
     }
 
-    // 3. Scan cost in Lithium
+    // 3. Scan cost in Lithium (v13.2.0: #scanCostValue[data-tooltip-title])
     let scanCostLithium: number | undefined;
-    const scanCostEl = scanner.querySelector('.scanCosts, .scannerCosts, [class*="scanCost"], [class*="Costs"]');
+    const scanCostEl = scanner.querySelector<HTMLElement>(
+      '#scanCostValue, .scanCosts, .scannerCosts, [class*="scanCost"], [class*="Costs"]'
+    );
     if (scanCostEl) {
-      const tip = scanCostEl.getAttribute('data-tooltip-title') || scanCostEl.getAttribute('title') || scanCostEl.textContent;
+      const tip = scanCostEl.getAttribute('data-tooltip-title') ||
+                  scanCostEl.querySelector('[data-tooltip-title]')?.getAttribute('data-tooltip-title') ||
+                  scanCostEl.getAttribute('title') ||
+                  scanCostEl.textContent;
       const parsedCost = parseOgameAmount(tip);
       if (parsedCost > 0) scanCostLithium = parsedCost;
     }
 
-    // 4. Origin Coords (From)
+    // 4. Origin Coords (From) (v13.2.0: .fromRange)
     let originCoords: string | undefined;
-    const fromEl = scanner.querySelector('.from, .scannerFrom, [class*="fromSystem"], [class*="fromCoords"]');
+    const fromEl = scanner.querySelector('.fromRange, .from, .scannerFrom, [class*="fromSystem"], [class*="fromCoords"]');
     const fromMatch = fromEl?.textContent?.match(/(\d+:\d+(?::\d+)?)/);
     if (fromMatch) {
       originCoords = fromMatch[1];
@@ -5452,12 +5642,12 @@ function parseCurrentScannerSettings(): {
 
 /**
  * Validates whether a mission yields exclusively pure resources (Metal, Crystal, Deuterium),
- * rigorously excluding missions containing random ships, artifacts, or lifeform experience
+ * rigorously excluding missions containing random ships, artifacts, lifeform experience, or items
  * so reverse-engineering datasets remain mathematically clean.
  */
 function isPureResourceMission(c: ScannedAnomalyData, card: HTMLElement): boolean {
   const extras = parseScannedExtras(card);
-  if (extras.hasShips || extras.hasArtifacts || extras.hasExperience) {
+  if (extras.hasShips || extras.hasArtifacts || extras.hasExperience || extras.hasPremiumItem) {
     return false;
   }
   if (c.rewards.items && c.rewards.items.length > 0) {
@@ -5477,16 +5667,23 @@ function isPureResourceMission(c: ScannedAnomalyData, card: HTMLElement): boolea
     return false;
   }
 
-  // Extra check on reward text/tooltips
+  // Extra check on reward icons and localized/English text
   const rewardsEl = card.querySelector('.scannerResultRewards, .possibleRewardsList, .rewardsCell');
   if (rewardsEl) {
+    if (rewardsEl.querySelector('.randomShips, .artifact, .artefact, .speciesExperience, technology-icon')) {
+      return false;
+    }
     const rawText = (rewardsEl.textContent || '').toLowerCase();
+    const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+    const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
     if (
       rawText.includes('artifact') ||
       rawText.includes('artefact') ||
       rawText.includes('experience') ||
       rawText.includes('vessel') ||
-      rawText.includes('ship')
+      rawText.includes('ship') ||
+      (!!locaArtifact && rawText.includes(locaArtifact)) ||
+      (!!locaXp && rawText.includes(locaXp))
     ) {
       return false;
     }
@@ -5739,7 +5936,7 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
       },
       verdict: {
         text: isSPlus
-          ? 'Top jackpot in the galaxy! Massive 32.0x multiplier unlocks supreme loot.'
+          ? `Top jackpot in the galaxy! Massive ${m.toFixed(1)}x multiplier unlocks supreme loot.`
           : m >= 20.0
           ? 'Top-tier jackpot mission! Highest loot multiplier in the catalog.'
           : m >= 14.0
@@ -5750,7 +5947,9 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
         type: m >= 14.0 ? 'success' : 'info',
       },
       description: isSPlus
-        ? 'Chaos Mission is the singular S+ anomaly with the highest reward multiplier discovered in Project Orion.'
+        ? (c.name === 'Fighter Armada'
+            ? 'Fighter Armada is the highest-multiplier S+ anomaly discovered in Project Orion.'
+            : 'Mythic S+ anomaly with one of the highest reward multipliers discovered in Project Orion.')
         : 'Determined by the mission name catalog. Higher multiplier missions produce significantly more loot.',
     });
 
@@ -5917,13 +6116,22 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
   const hasExperience = extras.hasExperience;
   const experienceAmount = cleanRewardString(extras.experienceAmount);
 
-  // Filter out redundant artifacts, experience, and ships from generic items column
+  // Filter out redundant artifacts, experience, and ships from generic items column (locale-safe)
+  const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
+  const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
+  const locaRandomShips = getOrionLoca('LOCA_ORION_RANDOM_SHIPS').toLowerCase();
   const nonResourceItems = (c.rewards.items || []).filter((it) => {
     const lower = it.toLowerCase();
     return !lower.includes('experience') &&
            !lower.includes('lifeform') &&
            !lower.includes('artifact') &&
            !lower.includes('artefact') &&
+           (!locaArtifact || !lower.includes(locaArtifact)) &&
+           (!locaXp || !lower.includes(locaXp)) &&
+           (!locaRandomShips || !lower.includes(locaRandomShips)) &&
+           (!extras.shipAmount || !it.includes(extras.shipAmount)) &&
+           (!extras.artifactAmount || !it.includes(extras.artifactAmount)) &&
+           (!extras.experienceAmount || !it.includes(extras.experienceAmount)) &&
            !/ship|vessel|fighter|cruiser|battleship|battlecruiser|bomber|destroyer|deathstar|reaper|pathfinder/i.test(it);
   });
   const items = cleanRewardString(nonResourceItems.join('; '));

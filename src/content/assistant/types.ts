@@ -190,6 +190,13 @@ export const OVERSEER_TAXONOMY: TaxonomyDomainDef[] = [
             desc: 'Alerts when a planet has fewer crawlers than its maximum mine saturation cap',
             icon: 'icons/ships/crawler-large.jpg',
             defaultSeverity: 'warning'
+          },
+          {
+            id: 'inventory_stale',
+            name: 'Inventory Refresh Reminder',
+            desc: 'Unobtrusive reminder to visit Shop -> Inventory when new items were found or inventory cache is >12h old',
+            icon: 'icons/misc/discoverer_resource_bonus.png',
+            defaultSeverity: 'info'
           }
         ]
       },

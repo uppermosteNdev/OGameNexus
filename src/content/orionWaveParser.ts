@@ -7,7 +7,6 @@ import { db } from '../db';
 import { UNITS } from '../utils/combatSim/constants';
 import { getPlanetTechMultiplier } from '../utils/amortizationCalc';
 import { getLfTech } from '../db/lifeformTechData';
-import { fetchGameOnLoad, isPageLoadValid } from '../utils/networkGuard';
 
 export interface AnomalyCombatWave {
   waveNumber: number;
@@ -1000,128 +999,11 @@ export async function loadPlayerPlanetsList(fallbackCurrentShips?: Record<Canoni
     } catch {}
   }
 
-  // 3. ZERO-CALL GUARANTEE: If cache is warm and not forceRefresh, DO NOT make any network request on modal open!
-  // If performBackgroundEmpireSync just ran (cacheTimestamp < 5s), reuse its freshly enriched data directly without redundant secondary fetch.
-  const isFreshlySynced = (Date.now() - cacheTimestamp) < 5000;
-  const hasWarmCache = !forceRefresh && (Object.keys(liveShipsByCoords).length > 0 || Object.keys(liveShipsByPlanetId).length > 0 || accountInfoEntities.length > 0);
-  const canFetch = !isFreshlySynced && isPageLoadValid() && (forceRefresh || (Date.now() - lastSyncTime) >= 30000);
-
-  if (!hasWarmCache && canFetch) {
-    try {
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ 'last_empire_sync_time': Date.now() });
-      }
-      const accRes = await fetchGameOnLoad('/game/index.php?page=componentOnly&component=externaldataexport&action=accountInfo&asJson=1', {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        cache: 'no-store'
-      });
-    if (accRes.ok) {
-      const accText = await accRes.text();
-      const trimmed = accText ? accText.trim() : '';
-      if (trimmed && !trimmed.startsWith('<') && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
-        const accJson = JSON.parse(trimmed);
-
-        // Map spaceObjects for reliable planet vs moon distinction
-        const typeMap = new Map<string, 'planet' | 'moon'>();
-        if (Array.isArray(accJson.spaceObjects)) {
-          accJson.spaceObjects.forEach((so: any) => {
-            if (so && so.id !== undefined) {
-              typeMap.set(String(so.id), so.type === 3 ? 'moon' : 'planet');
-            }
-          });
-        }
-
-        // Gather all celestial entities (planets, moons, celestialObjects)
-        const allRaw: any[] = [];
-        if (accJson.planets && typeof accJson.planets === 'object') {
-          const list = Array.isArray(accJson.planets) ? accJson.planets : Object.values(accJson.planets);
-          list.forEach((p: any) => allRaw.push({ ...p, _defType: typeMap.get(String(p.id)) || (p.type === 3 ? 'moon' : 'planet') }));
-        }
-        if (accJson.moons && typeof accJson.moons === 'object') {
-          const list = Array.isArray(accJson.moons) ? accJson.moons : Object.values(accJson.moons);
-          list.forEach((m: any) => allRaw.push({ ...m, _defType: 'moon' }));
-        }
-        if (accJson.celestialObjects && typeof accJson.celestialObjects === 'object') {
-          const list = Array.isArray(accJson.celestialObjects) ? accJson.celestialObjects : Object.values(accJson.celestialObjects);
-          list.forEach((c: any) => allRaw.push({ ...c, _defType: typeMap.get(String(c.id)) || (c.type === 3 ? 'moon' : 'planet') }));
-        }
-
-        // Deduplicate by ID
-        const entityMap = new Map<string, any>();
-        allRaw.forEach((e) => {
-          if (e && e.id !== undefined && !entityMap.has(String(e.id))) {
-            entityMap.set(String(e.id), e);
-          }
-        });
-
-        accountInfoEntities.length = 0;
-        entityMap.forEach((rawP) => {
-          const idStr = String(rawP.id);
-          const mappedType = typeMap.get(idStr);
-          const isMoon = mappedType === 'moon' || rawP._defType === 'moon' || rawP.type === 3 || rawP.type === 'moon';
-          const pType: 'planet' | 'moon' = isMoon ? 'moon' : 'planet';
-          const coords = `${rawP.galaxy}:${rawP.system}:${rawP.position}`;
-          const key = `${coords}_${pType}`;
-          const name = rawP.name || (isMoon ? 'Moon' : 'Planet');
-
-          const ships: Record<number, number> = {};
-          if (rawP.ships && typeof rawP.ships === 'object') {
-            Object.entries(rawP.ships).forEach(([sIdStr, sCount]) => {
-              const sId = parseInt(sIdStr, 10);
-              const num = Number(sCount);
-              if (!isNaN(sId) && num > 0) ships[sId] = num;
-            });
-          }
-          // Direct properties
-          CANONICAL_WARSHIP_IDS.forEach((wId) => {
-            if (ships[wId] === undefined && rawP[wId] !== undefined) {
-              const val = Number(rawP[wId]);
-              if (!isNaN(val) && val > 0) ships[wId] = val;
-            }
-          });
-
-          liveShipsByPlanetId[idStr] = { ...ships };
-          liveShipsByCoords[key] = { ...ships };
-          realIdsByCoordsType[key] = idStr;
-
-          accountInfoEntities.push({
-            id: idStr,
-            name,
-            coords,
-            type: pType,
-            ships
-          });
-        });
-
-        (window as any)._ognexus_cached_fleet = {
-          timestamp: Date.now(),
-          byPlanetId: liveShipsByPlanetId,
-          byCoordsType: liveShipsByCoords,
-          realIds: realIdsByCoordsType,
-          entities: accountInfoEntities
-        };
-
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && metaPlayerId) {
-          chrome.storage.local.set({
-            [`ognexus_fleet_${metaPlayerId}`]: {
-              timestamp: Date.now(),
-              byPlanetId: liveShipsByPlanetId,
-              byCoordsType: liveShipsByCoords,
-              realIds: realIdsByCoordsType,
-              entities: accountInfoEntities
-            }
-          });
-        }
-      }
-    }
-  } catch (err: any) {
-    if (err?.name === 'OGameRequestGuardError' || err?.message?.includes('OGameRequestGuard')) {
-      console.debug('[OrionSim] accountInfo fleet query skipped via guard:', err.message);
-    } else {
-      console.debug('[OrionSim] accountInfo fleet query failed:', err?.message || err);
-    }
-  }
-}
+  // 3. ZERO-CALL GUARANTEE (v1.3.3): Always rely on login-bootstrapped cache & local DB/DOM;
+  // never fire redundant accountInfo requests from Orion Wave Sim.
+  void forceRefresh;
+  void lastSyncTime;
+  void cacheTimestamp;
 
   // 4. Scrape live DOM #planetList for images, custom names, and visual link attributes
   const domPlanets: any[] = [];

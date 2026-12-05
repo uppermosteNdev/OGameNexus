@@ -19,6 +19,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -249,6 +250,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -348,6 +350,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -448,6 +451,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -576,6 +580,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -704,6 +709,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -832,6 +838,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -960,6 +967,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -1088,6 +1096,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -1216,6 +1225,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },
@@ -1344,6 +1354,7 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     {
       version: 'v1.3.2',
       items: [
+        { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
         { type: 'Feature', text: 'Orion Anomaly Fleet Dispatch: Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for the active planet or moon.' },
         { type: 'Polishing', text: 'Project Orion UI & Workflow: Refined Project Orion interface and feature usability across anomaly views.' },
         { type: 'Polishing', text: 'Alliance Top/Flop Adjustments: Improved Top/Flop customization, safer masked Discord webhook management, and multi-device preset Edit Key support.' },

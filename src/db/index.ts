@@ -150,6 +150,7 @@ export interface ImportExportInfo {
     price?: number;
     newAjaxToken?: string;
     lastUpdated?: number;
+    nextResetAt?: number;
 }
 
 export interface Planet {

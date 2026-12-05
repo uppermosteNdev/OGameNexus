@@ -239,6 +239,66 @@ window.addEventListener('ogame-nexus-navigate-galaxy', (e: any) => {
     }
 });
 
+// Bridge read-only OGame locale globals (LocalizationStrings & Orion scannerLoca/loca)
+// to the isolated content script via DOM attribute so multi-language parsing works cleanly.
+const ORION_LOCA_KEYS = [
+    'LOCA_ORION_DELIVERY',
+    'LOCA_ORION_COMBAT',
+    'LOCA_ORION_RANDOM_SHIPS',
+    'LOCA_ALL_RESOURCE',
+    'LOCA_ALL_METAL',
+    'LOCA_ALL_CRYSTAL',
+    'LOCA_ALL_DEUTERIUM',
+    'LOCA_ALL_COMBAT',
+    'LOCA_ALL_PVP',
+    'LOCA_ALL_PVE',
+    'LOCA_ALL_LEVEL',
+    'LOCA_ALL_LITHIUM',
+    'LOCA_ALL_COST',
+    'LOCA_ORION_WAVE',
+    'LOCA_ORION_NO_REWARDS',
+    'LOCA_ORION_NO_REWARDS_AVAILABLE',
+    'LOCA_ORION_NO_FURTHER_WAVES',
+    'LOCA_ORION_MISSION_REWARDS',
+    'LOCA_ORION_COLLECT_REWARDS',
+    'LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE',
+    'LOCA_ALL_LIFEFORM_ARTIFACTS',
+];
+
+function publishGameLocaleBridge() {
+    try {
+        if (!document.documentElement) return;
+        const win = window as any;
+        const ls = win.LocalizationStrings;
+        const orionLoca: Record<string, string> = {};
+        const locaSources = [win.loca, win.orion?.loca, win.scannerLoca];
+        for (const src of locaSources) {
+            if (src && typeof src === 'object') {
+                for (const k of ORION_LOCA_KEYS) {
+                    if (typeof src[k] === 'string' && src[k].trim()) {
+                        orionLoca[k] = src[k].trim();
+                    }
+                }
+            }
+        }
+        const payload = {
+            timeunits: ls?.timeunits || null,
+            decimalPoint: typeof ls?.decimalPoint === 'string' ? ls.decimalPoint : null,
+            thousandSeperator: typeof ls?.thousandSeperator === 'string' ? ls.thousandSeperator : null,
+            unitKilo: typeof ls?.unitKilo === 'string' ? ls.unitKilo : null,
+            unitMega: typeof ls?.unitMega === 'string' ? ls.unitMega : null,
+            unitMilliard: typeof ls?.unitMilliard === 'string' ? ls.unitMilliard : null,
+            orionLoca,
+        };
+        document.documentElement.setAttribute('data-nexus-game-loca', JSON.stringify(payload));
+    } catch {}
+}
+
+publishGameLocaleBridge();
+window.addEventListener('ogame-nexus-request-game-loca', () => {
+    publishGameLocaleBridge();
+});
+
 // Hook jQuery AJAX requests to detect message list loads
 function hookJQueryAjax() {
     // @ts-ignore
@@ -291,31 +351,80 @@ function hookJQueryAjax() {
                     }
                 }
 
-                // Intercept Fleet Event List & Fleet Dispatches
-                if (url.includes('component=eventlist') || url.includes('component=eventList') || data.includes('component=eventlist') || data.includes('component=eventList')) {
+                const lowerUrl = url.toLowerCase();
+                const lowerData = data.toLowerCase();
+
+                // Intercept Fleet Event List (separate lightweight fetchEventBox JSON from full fetchEvents HTML)
+                if (lowerUrl.includes('component=eventlist') || lowerData.includes('component=eventlist')) {
                     try {
                         const rawText = xhr?.responseText || '';
-                        window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-eventlist-loaded', {
-                            detail: { html: rawText }
-                        }));
-                    } catch (e) {
-                        window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-eventlist-loaded', { detail: { html: null } }));
-                    }
-                } else if (url.includes('action=miniFleet') || url.includes('action=recallFleet') || url.includes('action=sendFleet')) {
-                    // Fleet dispatched or recalled - trigger event refresh
-                    setTimeout(() => {
-                        window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-eventlist-loaded', { detail: { html: null } }));
-                    }, 500);
+                        if (lowerUrl.includes('action=fetcheventbox') || lowerData.includes('action=fetcheventbox')) {
+                            window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-eventbox-loaded', {
+                                detail: { json: rawText }
+                            }));
+                        } else {
+                            window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-eventlist-loaded', {
+                                detail: { html: rawText }
+                            }));
+                        }
+                    } catch (e) {}
                 }
 
-                // Intercept Trader Import/Export operations
-                if (url.includes('traderImportExport') || url.includes('importExport') || data.includes('traderImportExport') || data.includes('importExport') || url.includes('action=takeItem') || url.includes('action=buyItem')) {
+                // Intercept Trader Import/Export operations (case-insensitive: live URLs use lowercase action=importexport)
+                const isTraderImportExport =
+                    lowerUrl.includes('traderimportexport') ||
+                    lowerData.includes('traderimportexport') ||
+                    lowerUrl.includes('importexport') ||
+                    lowerData.includes('importexport') ||
+                    lowerUrl.includes('action=takeitem') ||
+                    lowerData.includes('action=takeitem') ||
+                    ((lowerUrl.includes('component=trader') || lowerData.includes('component=trader')) &&
+                        (lowerUrl.includes('action=buyitem') || lowerData.includes('action=buyitem') || lowerUrl.includes('asjson=1')));
+
+                if (isTraderImportExport) {
                     try {
                         const rawText = xhr?.responseText || '';
                         window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-importexport-loaded', {
-                            detail: { response: rawText }
+                            detail: { response: rawText, url, data }
                         }));
                     } catch (e) {}
+                }
+
+                // Intercept native Production Queue popup AJAX if opened in-game
+                if (lowerUrl.includes('component=productionqueue') || lowerData.includes('component=productionqueue')) {
+                    try {
+                        const rawText = xhr?.responseText || '';
+                        window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-productionqueue-loaded', {
+                            detail: { html: rawText }
+                        }));
+                    } catch (e) {}
+                }
+
+                // Intercept OGame's own Shop / Inventory AJAX responses (live-verified: OGame auto-fires
+                // action=inventoryGet after activating an item or opening the Inventory tab)
+                if (lowerUrl.includes('action=inventoryget') || lowerData.includes('action=inventoryget')) {
+                    try {
+                        const rawText = xhr?.responseText || '';
+                        window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-inventory-loaded', {
+                            detail: { action: 'inventoryGet', response: rawText }
+                        }));
+                    } catch (e) {}
+                } else if (
+                    ((lowerUrl.includes('component=shop') || lowerData.includes('component=shop')) &&
+                        (lowerUrl.includes('action=activate') || lowerData.includes('action=activate') ||
+                         lowerUrl.includes('action=purchase') || lowerData.includes('action=purchase') ||
+                         lowerUrl.includes('action=buy') || lowerData.includes('action=buy'))) ||
+                    ((lowerUrl.includes('component=itemactions') || lowerData.includes('component=itemactions')) &&
+                        (lowerUrl.includes('action=activate') || lowerUrl.includes('action=buyandactivate')))
+                ) {
+                    try {
+                        window.dispatchEvent(new CustomEvent('ogame-nexus-ajax-inventory-mutated', {
+                            detail: { url, data }
+                        }));
+                    } catch (e) {}
+                }
+                if (lowerUrl.includes('component=orion') || lowerData.includes('component=orion')) {
+                    setTimeout(publishGameLocaleBridge, 30);
                 }
             }
         });

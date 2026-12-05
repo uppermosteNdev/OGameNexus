@@ -10,96 +10,51 @@
 const NEXUS_GUARD_DECLARATION: OGameRequestGuard.Declaration = {
   tool: 'OGame Nexus',
   game: [
-    // 1. Account & Empire data snapshots
+    // 1. Account & Empire data snapshots (fetched once on login bootstrap or manual sync)
     {
       page: 'componentOnly',
       component: 'externaldataexport',
       action: 'accountInfo',
-      reason: 'Account state, empire snapshot, and tech tree data on page load or user refresh'
+      reason: 'Account state, empire snapshot, and tech tree data on login bootstrap or manual sync'
     },
     {
       page: 'componentOnly',
       component: 'externaldataexport',
       action: 'speciesBonuses',
-      reason: 'Lifeform experience and species bonuses overview on page load'
+      reason: 'Lifeform experience and species bonuses overview on login bootstrap or manual sync'
     },
     {
       page: 'componentOnly',
       component: 'externaldataexport',
       action: 'importExportInfo',
-      reason: 'Daily import/export item status on page load'
+      reason: 'Daily import/export item status once per server day on login bootstrap or manual sync'
     },
 
-    // 2. Inventory
+    // 2. Inventory (fetched once on login bootstrap or manual sync; maintained passively via Shop AJAX & DOM)
     {
       page: 'ingame',
       component: 'shop',
       action: 'inventoryGet',
       method: 'POST',
-      reason: 'Player inventory items and boosters on page load'
+      reason: 'Player inventory items and boosters on login bootstrap or manual sync'
     },
 
-    // 3. Queues & Fleets
+    // 3. Queues (eventList is 100% DOM + passive AJAX, 0 Nexus requests)
     {
       page: 'ajax',
       component: 'productionqueue',
       action: null,
-      reason: 'Active construction, research, and shipyard queues on page load'
-    },
-    {
-      page: 'componentOnly',
-      component: 'eventList',
-      action: null,
-      reason: 'Fleet movements and mission tracking on page load'
+      reason: 'Active construction, research, and shipyard queues on login bootstrap or manual sync'
     },
 
-    // 4. Fallback endpoints for older game versions
-    {
-      page: 'ajax',
-      component: 'lfbonuses',
-      action: null,
-      reason: 'Fallback lifeform experience data on page load'
-    },
-    {
-      page: 'ingame',
-      component: 'lfbonuses',
-      action: null,
-      method: 'POST',
-      reason: 'Fallback lifeform experience data on page load'
-    },
-    {
-      page: 'ingame',
-      component: 'empire',
-      action: null,
-      reason: 'Empire view to enrich fleet and defense counts when Commander is active'
-    },
-    {
-      page: 'ajax',
-      component: 'empire',
-      action: null,
-      reason: 'Empire view fallback to enrich fleet and defense counts when Commander is active'
-    },
-
-    // 5. Public XML API
+    // 4. Public XML API
     {
       path: '/api/serverData.xml',
       reason: 'Universe settings from public API'
     },
     {
-      path: '/api/players.xml',
-      reason: 'Player directory from public API'
-    },
-    {
       path: '/api/highscore.xml',
       reason: 'Universe rankings and highscores from public API'
-    },
-    {
-      path: '/api/universes.xml',
-      reason: 'Server universe list from public API'
-    },
-    {
-      path: '/api/servers',
-      reason: 'Lobby server directory from public API'
     }
   ],
   external: [

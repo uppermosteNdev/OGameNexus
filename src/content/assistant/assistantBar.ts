@@ -14,6 +14,178 @@ let lastRenderedTickerKey = '';
 let lastRenderedPillsHtml = '';
 let lastRenderedPulseState = '';
 
+const OVERSEER_SYNC_COOLDOWN_MS = 15_000;
+let overseerSyncHandler: ((event: MouseEvent) => Promise<void>) | null = null;
+let isOverseerSyncing = false;
+let lastOverseerSyncCompletedAt = 0;
+let overseerSyncResetTimer: ReturnType<typeof setTimeout> | null = null;
+let overseerCooldownTimer: ReturnType<typeof setTimeout> | null = null;
+
+const SYNC_ICON_SVG = `<svg class="nexus-sync-svg" viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><polyline points="13.5 2.5 13.5 5.5 10.5 5.5"/></svg>`;
+const CHECK_ICON_SVG = `<svg class="nexus-sync-svg" viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.5 8.5 6.5 11.5 12.5 4.8"/></svg>`;
+
+export function registerOverseerSyncHandler(handler: (event: MouseEvent) => Promise<void>): void {
+  overseerSyncHandler = handler;
+}
+
+function formatSyncRelativeTime(ts: number): string {
+  if (!ts || ts <= 0) return 'Not synced yet';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 10) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
+export function updateManualSyncTooltip(btn: HTMLElement): void {
+  if (isOverseerSyncing) {
+    btn.setAttribute('data-nexus-tooltip', 'Syncing empire data…\nRefreshing account, queues, inventory & lifeforms.');
+    return;
+  }
+  const remainingMs = OVERSEER_SYNC_COOLDOWN_MS - (Date.now() - lastOverseerSyncCompletedAt);
+  if (remainingMs > 0) {
+    const secs = Math.ceil(remainingMs / 1000);
+    btn.setAttribute('data-nexus-tooltip', `Empire synced!\nCooldown active — ready to sync again in ${secs}s.`);
+    return;
+  }
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    try {
+      chrome.storage.local.get(['last_empire_sync_time'], (res) => {
+        if (isOverseerSyncing) return;
+        const ts = Number(res?.last_empire_sync_time || lastOverseerSyncCompletedAt || 0);
+        btn.setAttribute(
+          'data-nexus-tooltip',
+          `Empire Sync — Click to refresh all Nexus data\nLast synced: ${formatSyncRelativeTime(ts)}`
+        );
+      });
+      return;
+    } catch { }
+  }
+  btn.setAttribute(
+    'data-nexus-tooltip',
+    `Empire Sync — Click to refresh all Nexus data\nLast synced: ${formatSyncRelativeTime(lastOverseerSyncCompletedAt)}`
+  );
+}
+
+function getAllManualSyncControls(): { overseerBtn: HTMLElement | null; terminalBadge: HTMLElement | null } {
+  return {
+    overseerBtn: document.querySelector('#og-nexus-assistant-bar .nexus-overseer-sync-btn') as HTMLElement | null,
+    terminalBadge: document.getElementById('og-nexus-modal-sync-badge') as HTMLElement | null,
+  };
+}
+
+export function syncManualSyncButtonState(el: HTMLElement): void {
+  el.classList.remove('is-syncing', 'is-success', 'is-error', 'is-cooldown');
+  if (isOverseerSyncing) {
+    el.classList.add('is-syncing');
+    el.setAttribute('aria-busy', 'true');
+  } else {
+    el.removeAttribute('aria-busy');
+    if (OVERSEER_SYNC_COOLDOWN_MS - (Date.now() - lastOverseerSyncCompletedAt) > 0) {
+      el.classList.add('is-cooldown');
+    }
+  }
+  updateManualSyncTooltip(el);
+}
+
+export async function triggerManualEmpireSync(e: MouseEvent): Promise<void> {
+  e.preventDefault();
+  e.stopPropagation();
+
+  if (isOverseerSyncing) return;
+
+  const { overseerBtn, terminalBadge } = getAllManualSyncControls();
+  const controls = [overseerBtn, terminalBadge].filter(Boolean) as HTMLElement[];
+
+  const remainingMs = OVERSEER_SYNC_COOLDOWN_MS - (Date.now() - lastOverseerSyncCompletedAt);
+  if (remainingMs > 0) {
+    console.info(`[OGame Nexus Sync] Cooldown active (${Math.ceil(remainingMs / 1000)}s remaining).`);
+    controls.forEach(updateManualSyncTooltip);
+    return;
+  }
+
+  if (!overseerSyncHandler) {
+    console.warn('[OGame Nexus Sync] Sync handler not registered.');
+    return;
+  }
+
+  isOverseerSyncing = true;
+  const startedAt = performance.now();
+  if (overseerSyncResetTimer) clearTimeout(overseerSyncResetTimer);
+  if (overseerCooldownTimer) clearTimeout(overseerCooldownTimer);
+
+  controls.forEach((el) => {
+    el.classList.remove('is-success', 'is-error', 'is-cooldown');
+    el.classList.add('is-syncing');
+    el.setAttribute('aria-busy', 'true');
+    updateManualSyncTooltip(el);
+  });
+  if (overseerBtn) overseerBtn.innerHTML = SYNC_ICON_SVG;
+  if (terminalBadge) terminalBadge.textContent = 'Game Synced: Syncing...';
+
+  try {
+    // Call handler synchronously inside click event so OGameRequestGuard.ticket(e) succeeds
+    await overseerSyncHandler(e);
+
+    lastOverseerSyncCompletedAt = Date.now();
+    isOverseerSyncing = false;
+    const elapsedMs = Math.round(performance.now() - startedAt);
+    console.info(`[OGame Nexus Sync] Manual sync complete (${elapsedMs}ms, 15s cooldown).`);
+
+    const current = getAllManualSyncControls();
+    [current.overseerBtn, current.terminalBadge].filter(Boolean).forEach((el) => {
+      el!.classList.remove('is-syncing');
+      el!.removeAttribute('aria-busy');
+      el!.classList.add('is-success');
+      el!.setAttribute('data-nexus-tooltip', 'Empire synced just now!');
+    });
+    if (current.overseerBtn) current.overseerBtn.innerHTML = CHECK_ICON_SVG;
+    if (current.terminalBadge) current.terminalBadge.textContent = 'Game Synced: Just now';
+
+    overseerSyncResetTimer = setTimeout(() => {
+      const later = getAllManualSyncControls();
+      const inCooldown = OVERSEER_SYNC_COOLDOWN_MS - (Date.now() - lastOverseerSyncCompletedAt) > 0;
+      [later.overseerBtn, later.terminalBadge].filter(Boolean).forEach((el) => {
+        el!.classList.remove('is-success');
+        if (inCooldown) el!.classList.add('is-cooldown');
+        updateManualSyncTooltip(el!);
+      });
+      if (later.overseerBtn) later.overseerBtn.innerHTML = SYNC_ICON_SVG;
+    }, 1800);
+
+    overseerCooldownTimer = setTimeout(() => {
+      const later = getAllManualSyncControls();
+      [later.overseerBtn, later.terminalBadge].filter(Boolean).forEach((el) => {
+        el!.classList.remove('is-cooldown');
+        updateManualSyncTooltip(el!);
+      });
+    }, OVERSEER_SYNC_COOLDOWN_MS);
+  } catch (err) {
+    console.warn('[OGame Nexus Sync] Manual sync failed:', err);
+    isOverseerSyncing = false;
+    const current = getAllManualSyncControls();
+    [current.overseerBtn, current.terminalBadge].filter(Boolean).forEach((el) => {
+      el!.classList.remove('is-syncing');
+      el!.removeAttribute('aria-busy');
+      el!.classList.add('is-error');
+      el!.setAttribute('data-nexus-tooltip', 'Empire sync failed — click to retry.');
+    });
+    if (current.overseerBtn) current.overseerBtn.innerHTML = SYNC_ICON_SVG;
+    if (current.terminalBadge) current.terminalBadge.textContent = 'Game Synced: Failed (Retry)';
+
+    overseerSyncResetTimer = setTimeout(() => {
+      const later = getAllManualSyncControls();
+      [later.overseerBtn, later.terminalBadge].filter(Boolean).forEach((el) => {
+        el!.classList.remove('is-error');
+        updateManualSyncTooltip(el!);
+      });
+    }, 3000);
+  }
+}
+
 function shuffleArray(arr: number[]): number[] {
   const result = [...arr];
   for (let i = result.length - 1; i > 0; i--) {
@@ -125,6 +297,9 @@ export async function initAssistantBar(playerId: string): Promise<void> {
     window.addEventListener('ogame-nexus-debris-fields-updated', () => {
       debouncedRefreshAssistantBar();
     });
+    window.addEventListener('ogame-nexus-inventory-updated', () => {
+      debouncedRefreshAssistantBar();
+    });
   }
 }
 
@@ -209,6 +384,7 @@ export function renderAssistantBar(playerId: string): void {
           <div class="header-cap-left"></div>
           <div class="header-slice-fill"></div>
           <div class="header-cap-right"></div>
+          <button type="button" class="nexus-overseer-sync-btn nexus-tooltip" aria-label="Empire Sync" data-nexus-tooltip="Empire Sync — Click to refresh all Nexus data">${SYNC_ICON_SVG}</button>
           <h3>Nexus Overseer</h3>
           <div class="nexus-header-cat-indicators"></div>
           <span class="nexus-overseer-info-btn nexus-tooltip" data-nexus-tooltip="Nexus Overseer acts as your personal assistant, delivering real-time intelligent telemetry, empire notifications, and smart recommendations across all your planets.&#10;&#10;You can snooze or mute alerts anytime or disable Overseer completely from inside Nexus settings.">i</span>
@@ -379,6 +555,16 @@ function attachBarEvents(barEl: HTMLElement, playerId: string): void {
       const targetId = playerId || lastEvaluatedPlayerId || document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content') || '';
       renderAssistantBar(targetId);
     };
+  }
+
+  const syncBtn = barEl.querySelector('.nexus-overseer-sync-btn') as HTMLButtonElement | null;
+  if (syncBtn) {
+    syncManualSyncButtonState(syncBtn);
+    syncBtn.addEventListener('mouseenter', () => updateManualSyncTooltip(syncBtn));
+    syncBtn.addEventListener('focus', () => updateManualSyncTooltip(syncBtn));
+    syncBtn.addEventListener('click', (e: MouseEvent) => {
+      triggerManualEmpireSync(e);
+    });
   }
 
   const infoBtn = barEl.querySelector('.nexus-overseer-info-btn') as HTMLElement | null;

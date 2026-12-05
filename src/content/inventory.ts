@@ -1,5 +1,6 @@
 import { InventoryItem } from '../db';
 import { fetchGameOnLoad, fetchGameOnUserAction, isPageLoadValid } from '../utils/networkGuard';
+import { markInventorySynced, markInventoryDirty } from './syncState';
 
 /**
  * Gets cached player inventory from chrome.storage.local
@@ -36,23 +37,28 @@ export async function getStoredPlayerInventory(playerId?: string): Promise<Inven
 export async function savePlayerInventory(items: InventoryItem[], playerId?: string): Promise<void> {
   try {
     const targetPlayerId = playerId || document.querySelector("meta[name='ogame-player-id']")?.getAttribute("content") || '';
+    const universe = document.querySelector("meta[name='ogame-universe']")?.getAttribute("content") || window.location.hostname;
+    const now = Date.now();
     if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.storage && chrome.storage.local) {
       const payload: Record<string, any> = {
         'nexus_player_inventory': items,
-        'nexus_player_inventory_time': Date.now()
+        'nexus_player_inventory_time': now
       };
       if (targetPlayerId) {
         payload[`nexus_player_inventory_${targetPlayerId}`] = items;
-        payload[`nexus_player_inventory_time_${targetPlayerId}`] = Date.now();
+        payload[`nexus_player_inventory_time_${targetPlayerId}`] = now;
       }
       await chrome.storage.local.set(payload);
+    }
+    if (targetPlayerId) {
+      await markInventorySynced(universe, targetPlayerId, now);
     }
     if (targetPlayerId && typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime.sendMessage) {
       chrome.runtime.sendMessage({
         type: 'UPDATE_PLAYER_INVENTORY',
         playerId: targetPlayerId,
         inventory: items,
-        timestamp: Date.now()
+        timestamp: now
       }, () => {});
     }
   } catch (e: any) {
@@ -336,4 +342,99 @@ export async function fetchPlayerInventory(
     // Normal browser behavior when player navigates away while fetch is in-flight
     return getStoredPlayerInventory(targetPlayerId);
   }
+}
+
+let lastScrapedInventoryFingerprint = '';
+
+function buildInventoryFingerprint(items: InventoryItem[]): string {
+  return items
+    .map((i) => `${i.ref}:${i.amount}`)
+    .sort()
+    .join('|');
+}
+
+/**
+ * Passively scrapes full inventory data from `#inventory` / inline `items_inventory` script
+ * when the player opens OGame's Shop -> Inventory page (0 network requests).
+ * Protects against partial overwrites when a narrow category filter is selected.
+ */
+export async function scrapeInventoryDom(doc: Document = document, playerId?: string): Promise<InventoryItem[] | null> {
+  if (!window.location.href.toLowerCase().includes('component=shop')) return null;
+
+  const targetPlayerId = playerId || doc.querySelector("meta[name='ogame-player-id']")?.getAttribute('content') || '';
+  if (!targetPlayerId) return null;
+
+  // Prefer inline script containing complete `items_inventory = [...]` payload
+  let candidateHtml = '';
+  const scripts = Array.from(doc.querySelectorAll('#inhalt script, #inventory script, script'));
+  for (const sc of scripts) {
+    const txt = sc.textContent || '';
+    if (txt.includes('items_inventory')) {
+      candidateHtml = txt;
+      break;
+    }
+  }
+
+  // Fallback to `#js_inventorySlider` DOM only if "All items" view is active (avoid partial category overwrite)
+  if (!candidateHtml) {
+    const slider = doc.querySelector('#js_inventorySlider');
+    const activeCat = doc.querySelector('#inventory .category.active, #inventory .active[data-category], #shop .active[data-category]');
+    const catText = (activeCat?.textContent || '').toLowerCase();
+    const isAllItemsOrUnfiltered = !activeCat || catText.includes('all') || catText.includes('alle') || catText.includes('tous') || catText.includes('todos') || catText.includes('wszystk');
+    if (slider && isAllItemsOrUnfiltered) {
+      candidateHtml = slider.outerHTML;
+    }
+  }
+
+  if (!candidateHtml) return null;
+
+  const items = parseInventoryHtml(candidateHtml);
+  if (!items || items.length === 0) return null;
+
+  const fp = `${targetPlayerId}|${buildInventoryFingerprint(items)}`;
+  if (fp === lastScrapedInventoryFingerprint) {
+    return items;
+  }
+  lastScrapedInventoryFingerprint = fp;
+
+  await savePlayerInventory(items, targetPlayerId);
+  return items;
+}
+
+/**
+ * Listens for OGame's own `action=inventoryGet` and Shop item activation/purchase AJAX responses
+ * intercepted passively by pageContext.ts (0 extra requests).
+ */
+export function initInventoryListener(): void {
+  window.addEventListener('ogame-nexus-ajax-inventory-loaded', async (e: any) => {
+    const raw = e?.detail?.response;
+    if (!raw || typeof raw !== 'string') return;
+
+    const playerId = document.querySelector("meta[name='ogame-player-id']")?.getAttribute('content') || '';
+    if (!playerId) return;
+
+    let html = raw;
+    try {
+      const json = JSON.parse(raw);
+      if (json && typeof json.html === 'string') {
+        html = json.html;
+      }
+    } catch {
+      // raw HTML response
+    }
+
+    const items = parseInventoryHtml(html);
+    if (items && items.length > 0) {
+      lastScrapedInventoryFingerprint = `${playerId}|${buildInventoryFingerprint(items)}`;
+      await savePlayerInventory(items, playerId);
+      window.dispatchEvent(new CustomEvent('ogame-nexus-inventory-updated', { detail: { count: items.length } }));
+    }
+  });
+
+  window.addEventListener('ogame-nexus-ajax-inventory-mutated', async () => {
+    const playerId = document.querySelector("meta[name='ogame-player-id']")?.getAttribute('content') || '';
+    const universe = document.querySelector("meta[name='ogame-universe']")?.getAttribute('content') || window.location.hostname;
+    if (!playerId) return;
+    await markInventoryDirty(universe, playerId, 'Shop item purchased or activated');
+  });
 }

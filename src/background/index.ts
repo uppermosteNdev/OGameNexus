@@ -872,16 +872,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         : existing?.lifeformExperience;
                     let mergedLifeformExp: any[] = [];
                     if (Array.isArray(rawLfExp)) {
-                        mergedLifeformExp = rawLfExp.map((s: any) => ({
-                            id: Number(s.id),
-                            lifeformId: Number(s.lifeformId || (s.id > 700 ? s.id - 700 : s.id)),
-                            level: Number(s.level || 0),
-                            bonus: Number(s.bonus || 0),
-                            currentExp: Number(s.currentExp !== undefined ? s.currentExp : (s.xp || 0)),
-                            nextLevelExp: Number(s.nextLevelExp !== undefined ? s.nextLevelExp : (s.xpToNextLevel || 100)),
-                            xp: Number(s.xp !== undefined ? s.xp : (s.currentExp || 0)),
-                            xpToNextLevel: Number(s.xpToNextLevel !== undefined ? s.xpToNextLevel : (s.nextLevelExp || 100))
-                        }));
+                        mergedLifeformExp = rawLfExp.map((s: any) => {
+                            const resolvedLfId = Number(s.lifeformId || (Number(s.id) > 700 ? Number(s.id) - 700 : s.id) || 0);
+                            const resolvedId = Number.isFinite(Number(s.id)) && Number(s.id) > 0 ? Number(s.id) : resolvedLfId;
+                            const resolvedLevel = Number(s.level || 0);
+                            return {
+                                id: resolvedId,
+                                lifeformId: resolvedLfId,
+                                level: resolvedLevel,
+                                bonus: Number(s.bonus !== undefined ? s.bonus : Number((resolvedLevel * 0.1).toFixed(1))),
+                                currentExp: Number(s.currentExp !== undefined ? s.currentExp : (s.xp || 0)),
+                                nextLevelExp: Number(s.nextLevelExp !== undefined ? s.nextLevelExp : (s.xpToNextLevel || 100)),
+                                xp: Number(s.xp !== undefined ? s.xp : (s.currentExp || 0)),
+                                xpToNextLevel: Number(s.xpToNextLevel !== undefined ? s.xpToNextLevel : (s.nextLevelExp || 100))
+                            };
+                        });
                     } else if (rawLfExp && typeof rawLfExp === 'object') {
                         mergedLifeformExp = Object.entries(rawLfExp).map(([id, val]: [string, any]) => {
                             const specId = parseInt(id);
@@ -1565,6 +1570,67 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                     if (newDiscoveries.length > 0) {
                         await db.lifeformDiscoveries.bulkPut(newDiscoveries);
+
+                        // Passively increment cached species XP in db.accounts from newly tracked discovery messages (0 server calls)
+                        const xpDeltas = new Map<number, number>();
+                        for (const nd of newDiscoveries) {
+                            const lfId = Number(nd.lifeform);
+                            const gained = Number(nd.lifeformGainedExperience || 0);
+                            if (lfId >= 1 && lfId <= 4 && gained > 0) {
+                                xpDeltas.set(lfId, (xpDeltas.get(lfId) || 0) + gained);
+                            }
+                        }
+
+                        if (xpDeltas.size > 0 && playerId) {
+                            try {
+                                const acc = await db.accounts.get(String(playerId));
+                                if (acc && Array.isArray(acc.lifeformExperience) && acc.lifeformExperience.length > 0) {
+                                    let changed = false;
+                                    const updatedLfExp = acc.lifeformExperience.map((entry: any) => {
+                                        const lfId = Number(entry.lifeformId || (entry.id > 700 ? entry.id - 700 : entry.id));
+                                        const delta = xpDeltas.get(lfId);
+                                        if (!delta) return entry;
+                                        let level = Number(entry.level || 0);
+                                        if (level >= 100) return entry;
+
+                                        let curExp = Number(entry.currentExp ?? entry.xp ?? 0) + delta;
+                                        let nextExp = Number(entry.nextLevelExp ?? entry.xpToNextLevel ?? ((level + 1) * 900));
+                                        const looksCumulative = nextExp > (level + 1) * 1500;
+
+                                        while (level < 100 && nextExp > 0 && curExp >= nextExp) {
+                                            if (looksCumulative) {
+                                                level += 1;
+                                                nextExp = 450 * (level + 1) * (level + 2);
+                                            } else {
+                                                curExp -= nextExp;
+                                                level += 1;
+                                                nextExp = (level + 1) * 900;
+                                            }
+                                        }
+                                        if (level >= 100) {
+                                            level = 100;
+                                            curExp = 100;
+                                            nextExp = 100;
+                                        }
+                                        changed = true;
+                                        return {
+                                            ...entry,
+                                            level,
+                                            bonus: Number((level * 0.1).toFixed(1)),
+                                            currentExp: curExp,
+                                            nextLevelExp: nextExp,
+                                            xp: curExp,
+                                            xpToNextLevel: nextExp
+                                        };
+                                    });
+                                    if (changed) {
+                                        await db.accounts.update(String(playerId), { lifeformExperience: updatedLfExp });
+                                    }
+                                }
+                            } catch (xpErr) {
+                                console.debug("OGame Nexus: Skipped passive species XP increment", xpErr);
+                            }
+                        }
                     }
 
                     sendResponse({ success: true, data: finalResults, newCount: newDiscoveries.length });
@@ -3103,4 +3169,39 @@ if (typeof chrome !== 'undefined' && chrome.commands) {
 // ----------------------------------------------------------------------------
 if (typeof chrome !== 'undefined' && chrome.alarms) {
     chrome.alarms.clearAll();
+}
+
+// ----------------------------------------------------------------------------
+// LOGIN BOOTSTRAP SESSION RESET (v1.3.3 — 1x per browser session / login)
+// Clears `bootstrappedInSession` flags on browser startup or extension update
+// so each account runs exactly one fresh login bootstrap, then 0 polling.
+// ----------------------------------------------------------------------------
+async function clearLoginBootstrapSessionFlags() {
+    try {
+        if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+        const all = await chrome.storage.local.get(null);
+        const updates: Record<string, any> = {};
+        for (const [key, val] of Object.entries(all || {})) {
+            if (key.startsWith('nexus_login_state_') && val && typeof val === 'object') {
+                updates[key] = {
+                    ...val,
+                    bootstrappedInSession: false
+                };
+            }
+        }
+        if (Object.keys(updates).length > 0) {
+            await chrome.storage.local.set(updates);
+        }
+    } catch {
+        // Silent catch during browser startup
+    }
+}
+
+if (typeof chrome !== 'undefined' && chrome.runtime) {
+    chrome.runtime.onStartup?.addListener(() => {
+        clearLoginBootstrapSessionFlags();
+    });
+    chrome.runtime.onInstalled?.addListener(() => {
+        clearLoginBootstrapSessionFlags();
+    });
 }

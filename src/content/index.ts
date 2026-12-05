@@ -58,7 +58,7 @@ if (!IS_EXTENSION_DISABLED) {
   initLanguageAutoDetection();
 }
 import { trackLifeformDiscoveries, trackRawLifeformDiscoveries } from './lifeforms';
-import { scrapeEmpireData, parseOgameTime, parseAjaxEmpireJson, parseExternalDataExportJson } from './empire';
+import { scrapeEmpireData, parseOgameTime, parseExternalDataExportJson } from './empire';
 import { calculateEmpireProduction, AMORTIZATION_TABLE, getPlanetTechMultiplier, getAmortizationEntry, findMatchingQueueItem, getCollectorClassBoost } from '../utils/amortizationCalc';
 import { findItemByStyle, findItemByName, getLegacyTypeAndBonus, getProductionBoosters, sanitizeItemTitle } from '../utils/items';
 import itemsMapping from '../db/items_mapping.json';
@@ -67,12 +67,18 @@ import { trackCombatReports, trackRawCombatReports, injectTodayCombatSummaryCard
 import { trackEspionageReports, trackRawEspionageReports, enhanceEspionageMessageCards } from './espionage';
 import { renderAnalyticsTab } from './analytics';
 import { initGalaxyView, cleanupGalaxyView } from './galaxy';
-import { initAssistantBar, refreshAssistantBar, debouncedRefreshAssistantBar, isOverseerDisabled } from './assistant/assistantBar';
+import { initAssistantBar, refreshAssistantBar, debouncedRefreshAssistantBar, isOverseerDisabled, registerOverseerSyncHandler, triggerManualEmpireSync, updateManualSyncTooltip, syncManualSyncButtonState } from './assistant/assistantBar';
 import { scrapeImportExportDom, initImportExportListener, saveImportExportInfo } from './assistant/importExport';
-import { fetchPlayerInventory, parseInventoryHtml, savePlayerInventory } from './inventory';
-import { fetchEmpireProductionQueue, getStoredProductionQueue } from './productionQueue';
+import { fetchPlayerInventory, parseInventoryHtml, savePlayerInventory, scrapeInventoryDom, initInventoryListener } from './inventory';
+import { fetchEmpireProductionQueue, getStoredProductionQueue, scrapeActivePlanetQueuesFromDom, initProductionQueueListener } from './productionQueue';
 import { initProductionBoxSpeedups, updateProductionBoxSpeedups } from './productionBoxSpeedups';
-import { initFleetMovementListener, parseEventListDom, saveFleetMovements, updateDispatchSlotsFromDom, scrapeAndSyncFleetDispatch, fetchAndSyncFleetMovements } from './fleetMovement';
+import { initFleetMovementListener, parseEventListDom, saveFleetMovements, updateDispatchSlotsFromDom, scrapeAndSyncFleetDispatch, syncFleetMovementsFromDom } from './fleetMovement';
+import {
+  shouldRunLoginBootstrap,
+  markLoginBootstrapped,
+  clearAccountBootstrapFlag,
+  isImportExportRefreshNeeded
+} from './syncState';
 import { injectChangelogTab } from './changelogTab';
 import { initAllianceOverwatchBanner } from './allianceBanner';
 import { initOrionMissionEnhancer, initOrionScannerEnhancer, handleOrionAutoFleetDispatch, enhanceCollectRewardsOverlay } from './orion';
@@ -1156,11 +1162,13 @@ function scrapeLifeformExperience(sourceDoc?: ParentNode) {
         // Only add if we found a level or if we have at least identified the lifeform
         if (found || lifeformId > 0) {
           experience.push({
+            id: lifeformId,
             lifeformId,
             level,
+            bonus: Number((level * 0.1).toFixed(1)),
             currentExp,
             nextLevelExp
-          });
+          } as any);
         }
       }
     }
@@ -1334,7 +1342,9 @@ function scrapeAndSync() {
     activeResearch: scrapeActiveResearch(),
     researches: scrapeResearchLevels() || undefined,
     lifeformSetup: undefined,
-    lifeformExperience: undefined,
+    lifeformExperience: window.location.href.includes("component=lfbonuses")
+      ? (scrapeLifeformExperience(document) || undefined)
+      : undefined,
     lifeformBuildings: undefined,
     overview: scrapeOverviewData(),
     supplies: scrapeSuppliesData(),
@@ -1530,86 +1540,17 @@ async function toggleNexusModal() {
   const rightGroup = document.createElement('div');
   rightGroup.style.cssText = `display: flex; align-items: center; gap: 16px; z-index: 3;`;
 
-  const syncBadge = document.createElement('div');
+  const syncBadge = document.createElement('button');
+  syncBadge.type = 'button';
   syncBadge.id = 'og-nexus-modal-sync-badge';
-  syncBadge.style.cssText = `
-    font-size: 11px;
-    font-weight: 700;
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.08);
-    border: 1px solid rgba(56, 189, 248, 0.2);
-    border-radius: 6px;
-    padding: 4px 10px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    text-shadow: 0 0 8px rgba(56, 189, 248, 0.4);
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.05);
-    font-family: system-ui, -apple-system, sans-serif;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    user-select: none;
-  `;
+  syncBadge.className = 'nexus-terminal-sync-btn nexus-tooltip';
   syncBadge.textContent = 'Game Synced: ...';
+  syncManualSyncButtonState(syncBadge);
 
-  syncBadge.addEventListener('mouseenter', () => {
-    if (!syncBadge.classList.contains('syncing')) {
-      syncBadge.style.background = 'rgba(56, 189, 248, 0.15)';
-      syncBadge.style.borderColor = 'rgba(56, 189, 248, 0.4)';
-      syncBadge.style.boxShadow = '0 0 10px rgba(56, 189, 248, 0.2)';
-    }
-  });
-
-  syncBadge.addEventListener('mouseleave', () => {
-    if (!syncBadge.classList.contains('syncing')) {
-      syncBadge.style.background = 'rgba(56, 189, 248, 0.08)';
-      syncBadge.style.borderColor = 'rgba(56, 189, 248, 0.2)';
-      syncBadge.style.boxShadow = '0 0 10px rgba(56, 189, 248, 0.05)';
-    }
-  });
-
-  syncBadge.addEventListener('click', async (e) => {
-    e.preventDefault();
-    if (syncBadge.classList.contains('syncing')) return;
-
-    let ticket: OGameRequestGuard.Ticket | undefined;
-    try {
-      ticket = createTicket(e);
-    } catch (ticketErr) {
-      console.warn('[OGame Nexus] Could not create ticket for sync:', ticketErr);
-    }
-
-    syncBadge.classList.add('syncing');
-    syncBadge.style.color = '#94a3b8';
-    syncBadge.style.background = 'rgba(148, 163, 184, 0.08)';
-    syncBadge.style.borderColor = 'rgba(148, 163, 184, 0.2)';
-    syncBadge.style.textShadow = 'none';
-    syncBadge.style.boxShadow = 'none';
-    syncBadge.style.cursor = 'default';
-    syncBadge.textContent = 'Game Synced: Syncing...';
-
-    try {
-      await performBackgroundEmpireSync(true, ticket);
-      const now = Date.now();
-      await chrome.storage.local.set({ 'last_empire_sync_time': now });
-
-      syncBadge.style.color = '#38bdf8';
-      syncBadge.style.background = 'rgba(56, 189, 248, 0.08)';
-      syncBadge.style.borderColor = 'rgba(56, 189, 248, 0.2)';
-      syncBadge.style.textShadow = '0 0 8px rgba(56, 189, 248, 0.4)';
-      syncBadge.style.boxShadow = '0 0 10px rgba(56, 189, 248, 0.05)';
-      syncBadge.style.cursor = 'pointer';
-      syncBadge.textContent = 'Game Synced: Just now';
-    } catch (err) {
-      console.warn('OGame Nexus: Background sync failed', err);
-      syncBadge.style.color = '#ef4444';
-      syncBadge.style.background = 'rgba(239, 68, 68, 0.08)';
-      syncBadge.style.borderColor = 'rgba(239, 68, 68, 0.2)';
-      syncBadge.style.textShadow = '0 0 8px rgba(239, 68, 68, 0.4)';
-      syncBadge.style.cursor = 'pointer';
-      syncBadge.textContent = 'Game Synced: Failed (Retry)';
-    } finally {
-      syncBadge.classList.remove('syncing');
-    }
+  syncBadge.addEventListener('mouseenter', () => updateManualSyncTooltip(syncBadge));
+  syncBadge.addEventListener('focus', () => updateManualSyncTooltip(syncBadge));
+  syncBadge.addEventListener('click', (e) => {
+    triggerManualEmpireSync(e);
   });
 
   const closeBtn = document.createElement('div');
@@ -1622,6 +1563,7 @@ async function toggleNexusModal() {
   rightGroup.appendChild(closeBtn);
 
   const updateHeaderBadge = async () => {
+    if (syncBadge.classList.contains('is-syncing')) return;
     try {
       const res = await chrome.storage.local.get('last_empire_sync_time');
       const timestamp = res.last_empire_sync_time;
@@ -1828,7 +1770,7 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
         container.appendChild(empty);
       } else {
         let queueData = await getStoredProductionQueue(playerId || undefined);
-        if (!queueData || !queueData.lastUpdated || (Date.now() - queueData.lastUpdated > 20000)) {
+        if (!queueData || !queueData.lastUpdated) {
           const fresh = await fetchEmpireProductionQueue(playerId || undefined, true, ticket);
           if (fresh) queueData = fresh;
         }
@@ -2821,6 +2763,12 @@ const throttledObserverLogic = throttle(() => {
     scrapeImportExportDom(document, playerId);
   }
 
+  // Passive Shop / Inventory DOM scraper when user visits Shop -> Inventory (0 requests)
+  if (window.location.href.toLowerCase().includes("component=shop")) {
+    const playerId = getMetaContent("ogame-player-id") || undefined;
+    scrapeInventoryDom(document, playerId);
+  }
+
   // Live Fleet Dispatch Slots & Stationed Fleet parser on fleetdispatch page
   if (document.querySelector("#slots")) {
     updateDispatchSlotsFromDom(document);
@@ -2866,6 +2814,12 @@ const throttledObserverLogic = throttle(() => {
 
   // Live Production Queue Speedup Items (Kraken / Newtron / Detroid / LF speedups)
   updateProductionBoxSpeedups();
+
+  // Passively keep active planet's production queues + global research fresh from #productionbox* DOM (0 requests)
+  if (document.querySelector('[id^="productionbox"], .productionboxbuilding, .productionboxresearch, .productionboxshipyard')) {
+    const playerId = getMetaContent("ogame-player-id") || undefined;
+    scrapeActivePlanetQueuesFromDom(playerId);
+  }
 
   // OGame Nexus Assistant Info Bar (Restricted strictly to Overview page)
   const isOverview = window.location.href.includes("component=overview") ||
@@ -2949,6 +2903,12 @@ if (!IS_EXTENSION_DISABLED) {
 
   // Initialize Import/Export Passive Tracker
   initImportExportListener();
+
+  // Initialize Production Queue Passive AJAX Tracker
+  initProductionQueueListener();
+
+  // Initialize Shop / Inventory Passive AJAX Tracker
+  initInventoryListener();
 
   // Initialize Production Box Speedups Monitor
   initProductionBoxSpeedups();
@@ -3242,44 +3202,24 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
     return null;
   });
 
-  const iePromise = doFetch('/game/index.php?page=componentOnly&component=externaldataexport&action=importExportInfo&asJson=1', {
-    headers: { 'X-Requested-With': 'XMLHttpRequest' }
-  }).catch((err) => {
-    console.debug('[OGame Nexus Sync] importExportInfo fetch skipped/error:', err?.message || err);
-    return null;
-  });
+  const universe = getMetaContent("ogame-universe") || window.location.hostname;
+  const needImportExport = ignoreDelay || Boolean(trigger) || await isImportExportRefreshNeeded(universe, playerId);
+
+  const iePromise = needImportExport
+    ? doFetch('/game/index.php?page=componentOnly&component=externaldataexport&action=importExportInfo&asJson=1', {
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+      }).catch((err) => {
+        console.debug('[OGame Nexus Sync] importExportInfo fetch skipped/error:', err?.message || err);
+        return null;
+      })
+    : Promise.resolve(null);
 
   const invPromise = fetchPlayerInventory(playerId, trigger).catch(() => []);
-  const pqPromise = fetchEmpireProductionQueue(playerId, ignoreDelay, trigger).catch(() => null);
-  const fleetPromise = fetchAndSyncFleetMovements(true, playerId, undefined, trigger).catch(() => null);
-
-  const fetchEmpireJson = async (planetType: number) => {
-    let res = await doFetch(`/game/index.php?page=ingame&component=empire&ajax=1&planetType=${planetType}&asJson=1`, {
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
-      cache: 'no-store',
-      redirect: 'manual'
-    });
-
-    if (res.status === 405 || !res.ok || res.type === 'opaqueredirect') {
-      res = await doFetch(`/game/index.php?page=ajax&component=empire&ajax=1&planetType=${planetType}&asJson=1`, {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        cache: 'no-store',
-        redirect: 'manual'
-      });
-    }
-
-    if (!res.ok || res.type === 'opaqueredirect') throw new Error(`Failed to fetch empire data for planetType ${planetType} (HTTP ${res.status})`);
-
-    const text = await res.text();
-    const trimmed = text ? text.trim() : '';
-    if (!trimmed || trimmed.startsWith('<')) {
-      throw new Error("Invalid response: Received HTML redirect/login page instead of JSON");
-    }
-    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
-      throw new Error(`Invalid JSON format from Empire AJAX endpoint`);
-    }
-    return JSON.parse(trimmed);
-  };
+  // Login bootstrap (or manual sync) owns gating — bypass the 60s queue throttle so active-planet
+  // DOM scraping on page load never suppresses the full empire-wide productionqueue login pull.
+  const pqPromise = fetchEmpireProductionQueue(playerId, true, trigger).catch(() => null);
+  // Zero-call eventList: read passively from OGame's DOM instead of duplicating OGame's eventList call
+  const fleetPromise = syncFleetMovementsFromDom(playerId).catch(() => null);
 
   // 1. Primary: Parse OGame v13+ externaldataexport accountInfo GET endpoint
   try {
@@ -3361,105 +3301,10 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
       }
     }
   } catch (err) {
-    // Quiet fallback to legacy empire AJAX
+    // Quiet fallback if accountInfo is unavailable
   }
 
-  // If Commander is active and not on page load (or externaldataexport failed), enrich planets and moons with fleet and defenses from Empire AJAX
-  // (OGame externaldataexport intentionally excludes ships/defenses for anti-bot privacy)
-  const officers = scrapeOfficers();
-  if (officers.hasCommander && (trigger || !syncedViaAccountInfo)) {
-    try {
-      const [planetsJson, moonsJson] = await Promise.all([
-        fetchEmpireJson(0).catch(() => null),
-        trigger ? fetchEmpireJson(1).catch(() => null) : Promise.resolve(null)
-      ]);
-      if (planetsJson) {
-        const parsedPlanets = parseAjaxEmpireJson(planetsJson, false);
-        parsedPlanets.planets.forEach((ep) => {
-          const target = planetsData.planets.find((p) => String(p.id) === String(ep.id) || (p.coords === ep.coords && p.type === 'planet'));
-          if (target) {
-            if (ep.ships) target.ships = { ...ep.ships };
-            if (ep.defenses) target.defenses = { ...ep.defenses };
-          }
-        });
-      }
-      if (moonsJson) {
-        const parsedMoons = parseAjaxEmpireJson(moonsJson, true);
-        if (moonsData.planets.length === 0) {
-          moonsData = parsedMoons;
-        } else if (parsedMoons.planets.length > 0) {
-          parsedMoons.planets.forEach((em) => {
-            const target = moonsData.planets.find((m) => String(m.id) === String(em.id) || (m.coords === em.coords && m.type === 'moon'));
-            if (target) {
-              if (em.ships) target.ships = { ...em.ships };
-              if (em.defenses) target.defenses = { ...em.defenses };
-            }
-          });
-        }
-      }
-
-      // Refresh cached fleet with Commander-enriched ships
-      try {
-        const enrichedFleet = [...planetsData.planets, ...moonsData.planets];
-        const byPId: Record<string, Record<number, number>> = {};
-        const byCoord: Record<string, Record<number, number>> = {};
-        const entitiesList: any[] = [];
-        enrichedFleet.forEach((ent) => {
-          if (ent.id && ent.ships) byPId[String(ent.id)] = ent.ships;
-          if (ent.coords && ent.type && ent.ships) byCoord[`${ent.coords}_${ent.type}`] = ent.ships;
-          if (ent.id && ent.coords) {
-            entitiesList.push({
-              id: String(ent.id),
-              name: ent.name,
-              coords: ent.coords,
-              type: ent.type,
-              ships: ent.ships || {}
-            });
-          }
-        });
-        (window as any)._ognexus_cached_fleet = {
-          timestamp: Date.now(),
-          byPlanetId: byPId,
-          byCoordsType: byCoord,
-          entities: entitiesList
-        };
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && playerId) {
-          chrome.storage.local.set({
-            [`ognexus_fleet_${playerId}`]: {
-              timestamp: Date.now(),
-              byPlanetId: byPId,
-              byCoordsType: byCoord,
-              entities: entitiesList
-            }
-          });
-        }
-      } catch (e) {}
-    } catch (err) {
-      // Quiet fallback if empire AJAX failed
-    }
-  }
-
-  // Fallback to legacy empire AJAX endpoints if externaldataexport is unavailable
-  if (!syncedViaAccountInfo) {
-    const officers = scrapeOfficers();
-    if (officers.hasCommander) {
-      try {
-        const planetsJson = await fetchEmpireJson(0);
-        const moonsJson = trigger ? await fetchEmpireJson(1) : null;
-
-        planetsData = parseAjaxEmpireJson(planetsJson, false);
-        if (moonsJson) {
-          moonsData = parseAjaxEmpireJson(moonsJson, true);
-        }
-      } catch (e) {
-        console.debug('[OGame Nexus Sync] Legacy empire JSON fetch error:', e);
-      }
-    } else {
-      console.debug('[OGame Nexus Sync] Commander not active and accountInfo unavailable; using sidebar planet scraping.');
-    }
-  }
-
-  // 2. Await Lifeform Bonuses (Experience & species data)
+  // 2. Await Lifeform Bonuses (Experience & species data — fetched once on login bootstrap; maintained passively via discovery messages & component=lfbonuses DOM)
   try {
     const sbRes = await sbPromise;
     if (sbRes && sbRes.ok && sbRes.type !== 'opaqueredirect') {
@@ -3486,27 +3331,6 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
     }
   } catch (e) {}
 
-  // HTML fallback for lifeform bonuses if needed
-  if (!lifeformExperienceData || Object.keys(lifeformExperienceData).length === 0) {
-    try {
-      let lfBonusesRes = await doFetch('/game/index.php?page=ajax&component=lfbonuses&ajax=1', {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-      });
-      if (lfBonusesRes.status === 405 || !lfBonusesRes.ok) {
-        lfBonusesRes = await doFetch('/game/index.php?page=ingame&component=lfbonuses&ajax=1', {
-          method: 'POST',
-          headers: { 'X-Requested-With': 'XMLHttpRequest' }
-        });
-      }
-      if (lfBonusesRes.ok) {
-        const lfBonusesHtml = await lfBonusesRes.text();
-        const lfParser = new DOMParser();
-        const lfDoc = lfParser.parseFromString(lfBonusesHtml, "text/html");
-        lifeformExperienceData = scrapeLifeformExperience(lfDoc);
-      }
-    } catch (e) {}
-  }
-
   // 3. Await Import/Export Info (tracks daily & 6x/day event mystery container status)
   try {
     const ieRes = await iePromise;
@@ -3527,7 +3351,7 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
           newAjaxToken: data.newAjaxToken || undefined,
           lastUpdated: Date.now()
         };
-        await saveImportExportInfo(info, playerId);
+        await saveImportExportInfo(info, playerId, universe);
         refreshAssistantBar(playerId);
       }
     }
@@ -3947,37 +3771,39 @@ if (!IS_EXTENSION_DISABLED) {
   });
 }
 
-// Auto-sync function checking on active player page navigation with a 30-second cooldown
-const EMPIRE_SYNC_COOLDOWN_MS = 30 * 1000; // 30 seconds minimum delay between gameplay-triggered syncs
-
-async function checkAutoSync() {
+// Login-once bootstrap sync (v1.3.3): runs core endpoints ONCE on fresh login / browser start /
+// empty cache, then relies on passive DOM scraping, passive AJAX observation, and client-side timers
+// (0 repeated /game/ endpoint calls during normal navigation).
+async function checkLoginBootstrapSync() {
   try {
     const playerId = getMetaContent("ogame-player-id");
     const playerName = getMetaContent("ogame-player-name");
-    // Only attempt sync if player has an active session/context loaded
+    const universe = getMetaContent("ogame-universe") || window.location.hostname;
+    // Only attempt bootstrap if player has an active in-game session loaded
     if (!playerId || !playerName) return;
 
-    const res = await chrome.storage.local.get('last_empire_sync_time');
-    const lastSync = res.last_empire_sync_time || 0;
+    const decision = await shouldRunLoginBootstrap(universe, playerId);
+    if (!decision.shouldRun) {
+      return;
+    }
+
     const now = Date.now();
+    // Atomically mark bootstrapped BEFORE launching network calls to prevent multi-tab race bursts
+    await markLoginBootstrapped(universe, playerId, now);
+    await chrome.storage.local.set({ 'last_empire_sync_time': now });
 
-    // 30-second cooldown between gameplay-triggered background syncs
-    if (now - lastSync >= EMPIRE_SYNC_COOLDOWN_MS) {
-      // Update sync time immediately to prevent concurrent triggers in other tabs
-      await chrome.storage.local.set({ 'last_empire_sync_time': now });
+    try {
+      console.debug(`[OGame Nexus Sync] Running login bootstrap (${decision.reason}) for ${universe} / ${playerId}`);
+      await performBackgroundEmpireSync(false);
 
-      try {
-        await performBackgroundEmpireSync();
-
-        // Update badge if modal is open
-        const badge = document.getElementById('og-nexus-modal-sync-badge');
-        if (badge) {
-          badge.textContent = 'Game Synced: Just now';
-        }
-      } catch (syncErr) {
-        // Set timestamp back to 20 seconds ago on failure so next active navigation retries after 10 seconds
-        await chrome.storage.local.set({ 'last_empire_sync_time': Date.now() - 20 * 1000 });
+      // Update badge if modal is open
+      const badge = document.getElementById('og-nexus-modal-sync-badge');
+      if (badge) {
+        badge.textContent = 'Game Synced: Just now';
       }
+    } catch (syncErr) {
+      // Revert bootstrap flag so the next active page navigation can retry once
+      await clearAccountBootstrapFlag(universe, playerId);
     }
   } catch (err: any) {
     // Quietly ignore context invalidation on extension reload
@@ -3985,8 +3811,29 @@ async function checkAutoSync() {
 }
 
 if (!IS_EXTENSION_DISABLED) {
-  // Run sync check ONCE immediately on page load, safely inside the 3.0s PAGE_LOAD window
-  setTimeout(checkAutoSync, 50);
+  // Register shared user-click Empire Sync handler (used by both Overseer Sync & Nexus Terminal Game Synced)
+  registerOverseerSyncHandler(async (event: MouseEvent) => {
+    // Take OGameRequestGuard ticket synchronously while click event is being dispatched
+    const ticket = createTicket(event);
+    await performBackgroundEmpireSync(true, ticket);
+
+    const now = Date.now();
+    const currentPlayerId = getMetaContent("ogame-player-id");
+    const currentUniverse = getMetaContent("ogame-universe") || window.location.hostname;
+    if (currentPlayerId) {
+      await markLoginBootstrapped(currentUniverse, currentPlayerId, now);
+    }
+    try {
+      await chrome.storage.local.set({ 'last_empire_sync_time': now });
+    } catch { }
+
+    if (currentPlayerId) {
+      await refreshAssistantBar(currentPlayerId);
+    }
+  });
+
+  // Check login bootstrap ONCE immediately on page load, safely inside the 3.0s PAGE_LOAD window
+  setTimeout(checkLoginBootstrapSync, 50);
 
   // NOTE: BANNED BY GAMEFORGE - NEVER ADD A REPETITIVE TIMER / INTERVAL HERE!
   // Standing periodic polling on a timer (e.g. setInterval) is strictly forbidden under
@@ -4003,6 +3850,16 @@ if (!IS_EXTENSION_DISABLED) {
 
   document.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
+    const logoutLink = target?.closest?.('a[href*="logout"]');
+    if (logoutLink) {
+      const pId = getMetaContent("ogame-player-id");
+      const uni = getMetaContent("ogame-universe") || window.location.hostname;
+      if (pId) {
+        clearAccountBootstrapFlag(uni, pId);
+      }
+      return;
+    }
+
     const isCalcBtn = target && (
       target.id === 'recalculate' || 
       target.classList.contains('button') || 

@@ -146,37 +146,46 @@ if (!periodicNetworkCallsFound) {
   pass('Category 5: Zero periodic timers calling OGame endpoints');
 }
 
-// Check 1.2: EMPIRE_SYNC_COOLDOWN_MS enforcement (must be >= 30,000 ms)
+// Check 1.2: Login-Once Bootstrap Discipline (no 30s blanket navigation polling loop)
 const contentIndexPath = path.join(rootDir, 'src', 'content', 'index.ts');
-if (fs.existsSync(contentIndexPath)) {
+const syncStatePath = path.join(rootDir, 'src', 'content', 'syncState.ts');
+if (fs.existsSync(contentIndexPath) && fs.existsSync(syncStatePath)) {
   const contentIndex = fs.readFileSync(contentIndexPath, 'utf8');
-  const match = contentIndex.match(/EMPIRE_SYNC_COOLDOWN_MS\s*=\s*([^;]+);/);
-  if (match) {
-    let expr = match[1].trim();
-    let cooldownMs = 0;
-    try {
-      // Safely evaluate simple math like "30 * 1000"
-      if (/^[0-9\s*+-\/]+$/.test(expr)) {
-        cooldownMs = Function(`"use strict"; return (${expr});`)();
-      } else {
-        cooldownMs = parseInt(expr, 10);
-      }
-    } catch {
-      cooldownMs = 0;
-    }
+  const hasLoginBootstrap = contentIndex.includes('shouldRunLoginBootstrap(') && contentIndex.includes('markLoginBootstrapped(');
+  const hasLegacyCooldownLoop = /EMPIRE_SYNC_COOLDOWN_MS\s*=/.test(contentIndex);
 
-    if (cooldownMs >= 30000) {
-      pass(`Category 5: Navigation Sync Cooldown enforced (${cooldownMs / 1000}s >= 30s)`);
-    } else {
-      fail(
-        'Insufficient Sync Cooldown',
-        `EMPIRE_SYNC_COOLDOWN_MS is ${cooldownMs}ms (must be >= 30000ms)`,
-        'src/content/index.ts'
-      );
-    }
+  if (hasLoginBootstrap && !hasLegacyCooldownLoop) {
+    pass('Category 5: Login-once bootstrap enforced (zero repeated navigation sync loop)');
   } else {
-    fail('Missing Sync Cooldown', 'EMPIRE_SYNC_COOLDOWN_MS constant not found in src/content/index.ts');
+    fail(
+      'Navigation Sync Discipline Violation',
+      hasLegacyCooldownLoop
+        ? 'Legacy EMPIRE_SYNC_COOLDOWN_MS navigation polling loop detected in src/content/index.ts'
+        : 'Missing shouldRunLoginBootstrap() / markLoginBootstrapped() gating in src/content/index.ts',
+      'src/content/index.ts'
+    );
   }
+} else {
+  fail('Missing Login Bootstrap Manager', 'src/content/index.ts or src/content/syncState.ts not found');
+}
+
+// Check 1.2b: Zero duplicate eventList network calls in src/ (100% DOM + passive AJAX)
+let eventListFetchFound = false;
+for (const file of walkDir(path.join(rootDir, 'src'), ['.ts', '.tsx', '.js'])) {
+  const rel = getRelativePath(file);
+  if (rel === 'src/content/pageContext.ts' || rel.endsWith('.d.ts')) continue;
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
+    if (/component=eventlist/i.test(line) || /component\s*:\s*['"]eventList['"]/i.test(line)) {
+      fail('Duplicate eventList Request Detected', 'eventList must be read passively from DOM / OGame AJAX (0 Nexus network calls)', rel, idx + 1);
+      eventListFetchFound = true;
+    }
+  });
+}
+if (!eventListFetchFound) {
+  pass('Endpoint Efficiency: Zero Nexus-initiated eventList network requests (100% DOM + passive AJAX)');
 }
 
 // Check 1.3: Forbidden cp= (change planet) parameter in background calls

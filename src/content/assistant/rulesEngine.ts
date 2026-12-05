@@ -14,7 +14,8 @@ import { getStoredFleetMovements, countActiveMissions, FleetMovementsData } from
 import { SHIP_DATA } from '../../db/staticData';
 import { getProductionBoosters } from '../../utils/items';
 import { getStoredPlayerInventory } from '../inventory';
-import { getStoredProductionQueue } from '../productionQueue';
+import { getStoredProductionQueue, pruneExpiredProductionQueue } from '../productionQueue';
+import { getInventoryMeta } from '../syncState';
 
 export { formatROI };
 
@@ -437,6 +438,10 @@ export async function evaluateAllNotifications(playerId: string): Promise<Assist
   // Production Booster Gap Advisor (Matches stored inventory boosters with highest-level unboosted mines)
   const boosterGapNotes = await evaluateProductionBoosterGaps(planets, effectiveAccount, settings);
   notifications.push(...boosterGapNotes);
+
+  // Inventory Staleness / Dirty Notice (0 polling — prompts visiting Shop -> Inventory when >12h old or items obtained)
+  const inventoryFreshnessNotes = await evaluateInventoryFreshness(effectiveAccount);
+  notifications.push(...inventoryFreshnessNotes);
 
   // Filter out any snoozed / muted notifications (checks instance ID, ruleId, subCategory, and domain)
   const activeNotifications = notifications.filter(n => !isNotificationSnoozed(n, settings));
@@ -987,13 +992,18 @@ async function evaluateImportExport(account: Account, settings: AssistantSetting
   let info = account.importExport;
 
   if (!info) {
-    info = (await getStoredImportExportInfo()) || undefined;
+    info = (await getStoredImportExportInfo(account.playerId, account.universe)) || undefined;
   }
 
-  // If no info or info is from a previous day, today's mystery container is available!
+  // Prefer server-midnight nextResetAt when recorded; fallback to local same-day check for legacy entries
+  const now = Date.now();
   let isAvailable = true;
-  if (info && info.lastUpdated && isSameDay(info.lastUpdated, Date.now())) {
-    // If recorded today: available if not bought or if item pending collection
+  const isCurrentResetWindow = info
+    ? (info.nextResetAt ? now < info.nextResetAt : Boolean(info.lastUpdated && isSameDay(info.lastUpdated, now)))
+    : false;
+
+  if (info && isCurrentResetWindow) {
+    // If recorded for the current server day: available if not bought or if more offers remain
     isAvailable = (!info.hasBought && !info.gotItem) || (info.offersLeft !== undefined && info.offersLeft > 0);
   }
 
@@ -1115,8 +1125,13 @@ async function evaluateAmortization(
     const msuIncFormatted = formatNumber(Math.round(topItem.productionIncrease * 24)); // Daily MSU boost
     const costMsuFormatted = formatNumber(Math.round(topItem.msuCost));
 
-    // Check if topItem is currently ongoing in production queue
-    const storedQueue = account.productionQueue || (account.playerId ? await getStoredProductionQueue(account.playerId) : null);
+    // Check if topItem is currently ongoing in production queue (prefer freshest & prune completed items client-side)
+    const liveStoredQueue = account.playerId ? await getStoredProductionQueue(account.playerId) : null;
+    const storedQueue = pruneExpiredProductionQueue(
+      (liveStoredQueue && (!account.productionQueue || (liveStoredQueue.lastUpdated || 0) >= (account.productionQueue.lastUpdated || 0)))
+        ? liveStoredQueue
+        : account.productionQueue
+    );
     const ongoingQueue = findMatchingQueueItem(topItem, storedQueue?.items || [], coords);
     const ongoingTag = ongoingQueue ? ' (ongoing)' : '';
 
@@ -1279,7 +1294,12 @@ async function evaluatePlanetAmortizationTodos(
     actionUrl = `/game/index.php?page=ingame&component=research&cp=${currentPlanet.id}`;
   }
 
-  const storedQueue = account.productionQueue || (account.playerId ? await getStoredProductionQueue(account.playerId) : null);
+  const liveStoredQueue = account.playerId ? await getStoredProductionQueue(account.playerId) : null;
+  const storedQueue = pruneExpiredProductionQueue(
+    (liveStoredQueue && (!account.productionQueue || (liveStoredQueue.lastUpdated || 0) >= (account.productionQueue.lastUpdated || 0)))
+      ? liveStoredQueue
+      : account.productionQueue
+  );
 
   return [{
     id: `planet_todos_${currentPlanet.id}`,
@@ -1973,7 +1993,12 @@ async function evaluateIdleResearch(
     if (!hasLab) return [];
 
     // 1. Check production queue object first (most accurate and real-time across entire empire)
-    const storedQueue = account.productionQueue || await getStoredProductionQueue(account.playerId);
+    const liveStoredQueue = account.playerId ? await getStoredProductionQueue(account.playerId) : null;
+    const storedQueue = pruneExpiredProductionQueue(
+      (liveStoredQueue && (!account.productionQueue || (liveStoredQueue.lastUpdated || 0) >= (account.productionQueue.lastUpdated || 0)))
+        ? liveStoredQueue
+        : account.productionQueue
+    );
     if (storedQueue) {
       const curServerTime = Date.now() + (storedQueue.serverTimeOffset || 0);
       if (storedQueue.hasActiveResearch) {
@@ -2053,6 +2078,56 @@ async function evaluateIdleResearch(
     if (!err?.message?.includes('Extension context invalidated')) {
       console.error('OGame Nexus: Error evaluating idle research', err);
     }
+    return [];
+  }
+}
+
+const INVENTORY_STALE_HOURS = 12;
+
+/**
+ * Unobtrusive inventory freshness hint (v1.3.3):
+ * Shown only when inventory cache is >12h old or marked dirty (e.g. expedition item find / Import-Export claim).
+ * Prompts the player to visit Shop -> Inventory to passively refresh with 0 automated polling.
+ */
+async function evaluateInventoryFreshness(account: Account): Promise<AssistantNotification[]> {
+  try {
+    if (!account.playerId || account.playerId === 'unknown') return [];
+    const meta = await getInventoryMeta(account.universe || '', account.playerId);
+    const now = Date.now();
+    const ageMs = meta.lastSyncedAt > 0 ? Math.max(0, now - meta.lastSyncedAt) : 0;
+    const ageHours = Math.floor(ageMs / (3600 * 1000));
+    const isStale = meta.lastSyncedAt > 0 && ageHours >= INVENTORY_STALE_HOURS;
+
+    if (!meta.dirty && !isStale) {
+      return [];
+    }
+
+    const detail = meta.dirty
+      ? `${meta.dirtyReason || 'New items obtained'}${ageHours >= 1 ? ` (last synced ${ageHours}h ago)` : ''} — open Shop → Inventory to refresh.`
+      : `Inventory data is ${ageHours}h old — open Shop → Inventory to refresh.`;
+
+    const shortMsg = meta.dirty
+      ? 'Inventory updated — open Shop → Inventory'
+      : `Inventory ${ageHours}h old — open Inventory`;
+
+    return [{
+      id: 'inventory_stale_notice',
+      ruleId: 'inventory_stale',
+      domain: 'resources',
+      subCategory: 'boosters_crawlers',
+      category: 'intel',
+      severity: 'info',
+      icon: '🎒',
+      iconTooltip: 'Inventory Sync Status',
+      badgeText: 'INVENTORY',
+      title: 'Inventory Refresh Available',
+      message: detail,
+      shortMessage: shortMsg,
+      actionLabel: 'Open Inventory',
+      actionUrl: '/game/index.php?page=ingame&component=shop#category=dc9ec90e5a2163cc063b8bb3e9fe392782f565c8&page=inventory&panel1-1=',
+      timestamp: now
+    }];
+  } catch {
     return [];
   }
 }

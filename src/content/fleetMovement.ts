@@ -1,6 +1,5 @@
 import { cleanUniverseId } from '../utils/universe';
 import { db, Planet } from '../db';
-import { fetchGameOnLoad, fetchGameOnUserAction, isPageLoadValid } from '../utils/networkGuard';
 
 export interface FleetCoordinates {
   coords: string;
@@ -159,8 +158,6 @@ export function formatFlyingFleets(fleets: FlyingFleet[], playerId?: string, uni
 }
 
 let memoryCache: FleetMovementsData | null = null;
-let lastFetchTimestamp = 0;
-const FETCH_THROTTLE_MS = 3000; // 3 second throttle for proactive fetch
 
 const MISSION_NAMES: Record<number, string> = {
   1: 'Attack',
@@ -436,18 +433,28 @@ export function parseEventListDom(root: Element | Document): FleetMovementsData 
       const arrivalTimeSec = parseInt(row.getAttribute('data-arrival-time') || '0', 10);
       const arrivalTime = arrivalTimeSec > 0 ? arrivalTimeSec * 1000 : Date.now();
 
+      // Helper for OGame v12+ markup: <td class="originFleet"><figure ...></figure>PlanetName</td>
+      const extractCellPlanetName = (cell: Element | null): string => {
+        if (!cell) return '';
+        const clone = cell.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('figure, span.icon, img').forEach((n) => n.remove());
+        return clone.textContent?.replace(/\s+/g, ' ').trim() || '';
+      };
+
       // Origin
       const originCoordsEl = row.querySelector('.coordsOrigin, .originCoords');
       const originCoords = originCoordsEl?.textContent?.trim().replace(/[\[\]]/g, '') || '';
       const originIsMoon = Boolean(row.querySelector('.originFleet figure.moon, .originFleet .moon, .originMoon, figure.moon'));
-      const originName = row.querySelector('.originFleet .originPlanet, .originPlanet')?.textContent?.trim() || '';
+      const originName = row.querySelector('.originFleet .originPlanet, .originPlanet')?.textContent?.trim()
+        || extractCellPlanetName(row.querySelector('.originFleet'));
       const originIsOwn = ownCoords.includes(originCoords);
 
       // Destination
       const destCoordsEl = row.querySelector('.destCoords, .destinationCoords');
       const destCoords = destCoordsEl?.textContent?.trim().replace(/[\[\]]/g, '') || '';
       const destIsMoon = Boolean(row.querySelector('.destFleet figure.moon, .destFleet .moon, .destMoon'));
-      const destName = row.querySelector('.destFleet .destPlanet, .destinationPlanet')?.textContent?.trim() || '';
+      const destName = row.querySelector('.destFleet .destPlanet, .destinationPlanet')?.textContent?.trim()
+        || extractCellPlanetName(row.querySelector('.destFleet'));
       const destIsOwn = ownCoords.includes(destCoords);
 
       // Hostile detection: Attack/Espionage/Destruction incoming from another player to our planet
@@ -733,13 +740,119 @@ export async function saveFleetMovements(
 }
 
 /**
+ * Rebuilds FleetMovementsData summary and coordinate indices from a list of fleets
+ */
+function buildFleetMovementsData(
+  fleets: FlyingFleet[],
+  base?: Partial<FleetMovementsData>
+): FleetMovementsData {
+  const byCoordinate: Record<string, { incoming: number[]; outgoing: number[]; returning: number[] }> = {};
+  const recyclingCoordsSet = new Set<string>();
+
+  let totalOwnShips = 0;
+  let hostileCount = 0;
+  let expeditionCount = 0;
+  let discoveryCount = 0;
+  let totalMetal = 0;
+  let totalCrystal = 0;
+  let totalDeuterium = 0;
+  let totalFood = 0;
+
+  fleets.forEach(fleet => {
+    if (fleet.isHostile) hostileCount++;
+    if (fleet.missionType === 15) expeditionCount++;
+    if (fleet.missionType === 18) discoveryCount++;
+    if (fleet.missionType === 8 && fleet.destination.coords) recyclingCoordsSet.add(fleet.destination.coords);
+
+    if (fleet.origin.isOwn) {
+      totalOwnShips += fleet.totalShips;
+      totalMetal += fleet.resources.metal;
+      totalCrystal += fleet.resources.crystal;
+      totalDeuterium += fleet.resources.deuterium;
+      totalFood += fleet.resources.food;
+    }
+
+    const originCoords = fleet.origin.coords;
+    const destCoords = fleet.destination.coords;
+
+    if (originCoords) {
+      if (!byCoordinate[originCoords]) {
+        byCoordinate[originCoords] = { incoming: [], outgoing: [], returning: [] };
+      }
+      if (fleet.flight === 'Return' || fleet.isReturn) {
+        byCoordinate[originCoords].returning.push(fleet.id);
+      } else {
+        byCoordinate[originCoords].outgoing.push(fleet.id);
+      }
+    }
+
+    if (destCoords && destCoords !== originCoords) {
+      if (!byCoordinate[destCoords]) {
+        byCoordinate[destCoords] = { incoming: [], outgoing: [], returning: [] };
+      }
+      if (fleet.flight !== 'Return' && !fleet.isReturn) {
+        byCoordinate[destCoords].incoming.push(fleet.id);
+      }
+    }
+  });
+
+  return {
+    lastUpdated: base?.lastUpdated ?? Date.now(),
+    playerId: base?.playerId,
+    universe: base?.universe,
+    dispatchSlots: base?.dispatchSlots,
+    fleets,
+    byCoordinate,
+    summary: {
+      totalFleets: fleets.length,
+      totalOwnShips,
+      hostileCount,
+      expeditionCount,
+      discoveryCount,
+      recyclingCoords: Array.from(recyclingCoordsSet),
+      flyingResources: {
+        metal: totalMetal,
+        crystal: totalCrystal,
+        deuterium: totalDeuterium,
+        food: totalFood
+      }
+    }
+  };
+}
+
+/**
+ * Client-side expiry filter: prunes fleets whose final arrival/return timestamp has passed
+ * (with a 3s grace buffer to align with OGame's native fetchEvents refresh).
+ */
+function pruneExpiredFleetMovements(data: FleetMovementsData): FleetMovementsData {
+  if (!data || !Array.isArray(data.fleets) || data.fleets.length === 0) {
+    return data;
+  }
+  const cutoff = Date.now() - 3000;
+  const activeFleets = data.fleets.filter((fleet) => {
+    const finalEndTime = (!fleet.isReturn && fleet.returnTime && fleet.returnTime > fleet.arrivalTime)
+      ? fleet.returnTime
+      : fleet.arrivalTime;
+    return !finalEndTime || finalEndTime > cutoff;
+  });
+
+  if (activeFleets.length === data.fleets.length) {
+    return data;
+  }
+
+  return buildFleetMovementsData(activeFleets, data);
+}
+
+/**
  * Retrieve current stored fleet movements (checks memory cache first, then chrome.storage.local)
+ * Automatically prunes arrived fleets client-side without making any network requests.
  */
 export async function getStoredFleetMovements(explicitPlayerId?: string, explicitUniverse?: string): Promise<FleetMovementsData | null> {
   const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse(explicitPlayerId, explicitUniverse);
 
   if (memoryCache && Date.now() - memoryCache.lastUpdated < 60000) {
     if (!pId || memoryCache.playerId === pId) {
+      memoryCache = pruneExpiredFleetMovements(memoryCache);
       return memoryCache;
     }
   }
@@ -757,7 +870,7 @@ export async function getStoredFleetMovements(explicitPlayerId?: string, explici
         if (res && res[k]) {
           const cached = res[k] as FleetMovementsData;
           if (!pId || !cached.playerId || cached.playerId === pId) {
-            memoryCache = cached;
+            memoryCache = pruneExpiredFleetMovements(cached);
             return memoryCache;
           }
         }
@@ -793,6 +906,11 @@ export async function updateFleetMovementsFromHtml(
 
   if (!html) return null;
 
+  // Guard against non-eventlist responses (e.g. error fragments or non-eventList HTML)
+  if (!html.includes('eventContent') && !html.includes('eventListWrap') && !html.includes('eventFleet') && !html.includes('eventRow-')) {
+    return null;
+  }
+
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, 'text/html');
@@ -807,84 +925,82 @@ export async function updateFleetMovementsFromHtml(
 }
 
 /**
- * Proactively fetch, parse, and save fleet movements
- * Invoked during Nexus background sync (auto sync on page load and manual button sync).
- * Runs completely silently in the background without clicking or expanding DOM elements.
+ * Handles OGame's lightweight `action=fetchEventBox&asJson=1` response (~170 bytes).
+ * When friendly + neutral + hostile === 0, OGame often skips calling `fetchEvents` —
+ * detecting 0/0/0 lets Nexus immediately clear cached fleets with 0 extra requests.
  */
-export async function fetchAndSyncFleetMovements(
-  force = false,
+async function handleEventBoxSummaryJson(
+  rawJson: string,
   explicitPlayerId?: string,
-  explicitUniverse?: string,
-  trigger?: Event | OGameRequestGuard.Ticket
-): Promise<FleetMovementsData | null> {
-  const now = Date.now();
-  if (!force && now - lastFetchTimestamp < FETCH_THROTTLE_MS && memoryCache) {
-    return memoryCache;
-  }
-  lastFetchTimestamp = now;
-
-  let eventHtml = '';
-  // Only attempt network request if a user trigger was passed OR we are within the start-up PAGE_LOAD window
-  if (trigger || isPageLoadValid()) {
-    try {
-      // Silent fetch using OGame Request Guard
-      const url = `${window.location.origin}/game/index.php?page=componentOnly&component=eventList`;
-      const res = trigger
-        ? await fetchGameOnUserAction(trigger, url, {
-            credentials: 'include',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' }
-          })
-        : await fetchGameOnLoad(url, {
-            credentials: 'include',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' }
-          });
-      if (res.ok) {
-        const text = await res.text();
-        try {
-          const json = JSON.parse(text);
-          eventHtml = json?.content?.eventlist || json?.eventlist || '';
-        } catch {
-          if (text.includes('eventFleet') || text.includes('eventContent')) {
-            eventHtml = text;
-          }
-        }
-      }
-    } catch (err: any) {
-      if (err?.name === 'OGameRequestGuardError' || err?.message?.includes('OGameRequestGuard')) {
-        console.debug('OGame Nexus: Silent fleet event fetch skipped via guard:', err.message);
-      } else {
-        // Abort during page navigation or network disruption: silent debug log, never pollute console.warn
-        console.debug('OGame Nexus: Silent fleet event fetch unavailable:', err?.message || err);
+  explicitUniverse?: string
+): Promise<void> {
+  if (!rawJson) return;
+  try {
+    const parsed = JSON.parse(rawJson.trim());
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.friendly !== undefined &&
+      parsed.neutral !== undefined &&
+      parsed.hostile !== undefined
+    ) {
+      const total = Number(parsed.friendly || 0) + Number(parsed.neutral || 0) + Number(parsed.hostile || 0);
+      if (total === 0) {
+        const emptyData = buildFleetMovementsData([], { lastUpdated: Date.now() });
+        const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse(explicitPlayerId, explicitUniverse);
+        await saveFleetMovements(emptyData, pId, uni);
       }
     }
+  } catch {
+    // ignore malformed JSON
   }
-
-  // Parse from either AJAX HTML or current DOM if already present (never click or open UI)
-  let doc: Document | Element | null = null;
-  if (eventHtml && (eventHtml.includes('eventFleet') || eventHtml.includes('eventContent') || eventHtml.includes('eventRow-'))) {
-    doc = new DOMParser().parseFromString(eventHtml, 'text/html');
-  } else {
-    const existing = document.getElementById('eventContent') || document.getElementById('eventListWrap');
-    if (existing && existing.querySelectorAll('tr.eventFleet, .eventFleet').length > 0) {
-      doc = existing;
-    }
-  }
-
-  if (!doc) {
-    return memoryCache;
-  }
-
-  const data = parseEventListDom(doc);
-  const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse(explicitPlayerId, explicitUniverse);
-  await saveFleetMovements(data, pId, uni);
-  return data;
 }
 
 /**
- * Initialize event listeners to passively update fleet movements
+ * Pure DOM fleet movement reader (0 network requests ever).
+ * Reads OGame's `#eventContent` / `#eventListWrap` / `#eventboxContent` (populated even when collapsed)
+ * and detects `#eventboxBlank` when 0 fleets are flying.
+ */
+export async function syncFleetMovementsFromDom(
+  explicitPlayerId?: string,
+  explicitUniverse?: string
+): Promise<FleetMovementsData | null> {
+  const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse(explicitPlayerId, explicitUniverse);
+  const eventContainer =
+    document.getElementById('eventContent') ||
+    document.getElementById('eventListWrap') ||
+    document.getElementById('eventboxContent');
+
+  if (eventContainer && eventContainer.querySelectorAll('tr.eventFleet, .eventFleet').length > 0) {
+    const data = parseEventListDom(eventContainer);
+    await saveFleetMovements(data, pId, uni);
+    return data;
+  }
+
+  // Detect explicit 0-fleet state when OGame shows #eventboxBlank and hides #eventboxFilled
+  const blankBox = document.getElementById('eventboxBlank');
+  const filledBox = document.getElementById('eventboxFilled');
+  if (blankBox) {
+    const blankVisible = window.getComputedStyle(blankBox).display !== 'none';
+    const filledHidden = !filledBox || window.getComputedStyle(filledBox).display === 'none';
+    if (blankVisible && filledHidden) {
+      const emptyData = buildFleetMovementsData([], { lastUpdated: Date.now() });
+      await saveFleetMovements(emptyData, pId, uni);
+      return emptyData;
+    }
+  }
+
+  return memoryCache ? pruneExpiredFleetMovements(memoryCache) : null;
+}
+
+let eventBoxObserver: MutationObserver | null = null;
+let eventBoxObserveDebounce: number | null = null;
+
+/**
+ * Initialize passive DOM + AJAX event listeners to maintain fleet movements with 0 network requests.
  */
 export function initFleetMovementListener(): void {
-  // 1. Listen for AJAX responses passively intercepted from OGame's own requests
+  // 1. Listen for full `action=fetchEvents` HTML passively intercepted from OGame's own AJAX
   window.addEventListener('ogame-nexus-ajax-eventlist-loaded', (e: any) => {
     const html = e?.detail?.html;
     if (html) {
@@ -893,13 +1009,36 @@ export function initFleetMovementListener(): void {
     }
   });
 
-  // 2. Passive check on current page DOM
-  const eventContent = document.getElementById('eventContent') || document.getElementById('eventListWrap');
-  if (eventContent && eventContent.querySelectorAll('tr.eventFleet, .eventFleet').length > 0) {
-    const data = parseEventListDom(eventContent);
-    const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse();
-    saveFleetMovements(data, pId, uni);
-    return;
+  // 2. Listen for lightweight `action=fetchEventBox` JSON summary (handles 0-fleet clearing cleanly)
+  window.addEventListener('ogame-nexus-ajax-eventbox-loaded', (e: any) => {
+    const json = e?.detail?.json;
+    if (json) {
+      const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse();
+      handleEventBoxSummaryJson(json, pId, uni);
+    }
+  });
+
+  // 3. Passive DOM read on current page (even when #eventboxContent is collapsed via display:none)
+  syncFleetMovementsFromDom();
+
+  // 4. Lightweight MutationObserver on OGame's event box so native DOM updates are captured immediately
+  if (!eventBoxObserver) {
+    const target =
+      document.getElementById('eventboxContent') ||
+      document.getElementById('eventlistcomponent') ||
+      document.getElementById('bar');
+    if (target) {
+      eventBoxObserver = new MutationObserver(() => {
+        if (eventBoxObserveDebounce !== null) {
+          window.clearTimeout(eventBoxObserveDebounce);
+        }
+        eventBoxObserveDebounce = window.setTimeout(() => {
+          eventBoxObserveDebounce = null;
+          syncFleetMovementsFromDom();
+        }, 150);
+      });
+      eventBoxObserver.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+    }
   }
 }
 

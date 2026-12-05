@@ -1,6 +1,7 @@
 import { SHIP_DATA } from '../db/staticData';
 import { flyToNexusButton } from './effects';
 import { isRemoveOGLightDuplicatesEnabled } from './settings';
+import { markInventoryDirty } from './syncState';
 
 let sessionRecentExpeditions: any[] = [];
 let newBadgeActive = false;
@@ -1245,6 +1246,14 @@ export async function trackExpeditions(playerId: string) {
                 if (newItems.length > 0) {
                     addSessionTrackedItems(newItems);
                     newBadgeActive = true;
+                    const foundItem = newItems.some((exp: any) => {
+                        const r = String(exp.result || '').toLowerCase();
+                        return r === 'item' || r === 'items';
+                    });
+                    if (foundItem) {
+                        const uni = document.querySelector("meta[name='ogame-universe']")?.getAttribute('content') || window.location.hostname;
+                        markInventoryDirty(uni, playerId, 'Found expedition item');
+                    }
                 }
                 injectTodaySummaryCard(playerId, true, maxRarity);
             }
@@ -1307,6 +1316,14 @@ export async function trackRawExpeditions(playerId: string, htmls: string[]) {
                 if (newItems.length > 0) {
                     addSessionTrackedItems(newItems);
                     newBadgeActive = true;
+                    const foundItem = newItems.some((exp: any) => {
+                        const r = String(exp.result || '').toLowerCase();
+                        return r === 'item' || r === 'items';
+                    });
+                    if (foundItem) {
+                        const uni = document.querySelector("meta[name='ogame-universe']")?.getAttribute('content') || window.location.hostname;
+                        markInventoryDirty(uni, playerId, 'Found expedition item');
+                    }
                 }
                 injectTodaySummaryCard(playerId, true, maxRarity);
             }

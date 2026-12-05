@@ -2740,7 +2740,7 @@ body.low-animation .og-nexus-epic-pulse {
 #og-nexus-assistant-bar .nexus-header-cat-indicators {
   position: absolute;
   top: 50%;
-  right: 44px;
+  right: 56px;
   transform: translateY(-50%);
   z-index: 10;
   display: flex;
@@ -2823,11 +2823,270 @@ body.low-animation .og-nexus-epic-pulse {
   color: #38bdf8;
 }
 
+/* Header Left Empire Sync Button (mirrors right 'i' Info Button) */
+#og-nexus-assistant-bar .nexus-overseer-sync-btn {
+  position: absolute;
+  top: 50%;
+  left: 34px;
+  transform: translateY(-50%);
+  z-index: 10;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(111, 159, 200, 0.42);
+  color: #8bb3d6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.18s ease;
+  user-select: none;
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn .nexus-sync-svg {
+  display: block;
+  flex-shrink: 0;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn:hover:not(.is-syncing):not(.is-cooldown) {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: #38bdf8;
+  color: #38bdf8;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 10px rgba(56, 189, 248, 0.45);
+  transform: translateY(-50%) scale(1.12);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn:hover:not(.is-syncing):not(.is-cooldown):not(.is-success) .nexus-sync-svg {
+  transform: rotate(35deg);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn:focus-visible {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.is-syncing {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+  color: #38bdf8;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 10px rgba(56, 189, 248, 0.45);
+  cursor: wait;
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.is-syncing .nexus-sync-svg {
+  animation: nexus-overseer-sync-spin 0.78s linear infinite;
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.is-success {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: #34d399;
+  color: #34d399;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55), 0 0 10px rgba(52, 211, 153, 0.4);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.is-error {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: #f87171;
+  color: #f87171;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55), 0 0 10px rgba(248, 113, 113, 0.4);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.is-cooldown {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(111, 159, 200, 0.22);
+  color: rgba(139, 179, 214, 0.48);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.is-cooldown .nexus-sync-svg {
+  opacity: 0.45;
+}
+
+@keyframes nexus-overseer-sync-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #og-nexus-assistant-bar .nexus-overseer-sync-btn.is-syncing .nexus-sync-svg {
+    animation-duration: 1.8s;
+  }
+}
+
+/* Rich hover tooltip for overseer sync button - left-aligned ABOVE the bar */
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.nexus-tooltip::after {
+  white-space: pre-line;
+  width: max-content;
+  max-width: 260px;
+  bottom: calc(100% + 8px);
+  top: auto;
+  left: 0;
+  right: auto;
+  transform: translateY(4px);
+  text-align: left;
+  line-height: 1.45;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  padding: 7px 11px;
+  background: rgba(10, 15, 26, 0.98);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85), 0 0 14px rgba(56, 189, 248, 0.25);
+  border-radius: 6px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-weight: 400;
+  font-style: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 999999;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              visibility 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.nexus-tooltip:hover::after,
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.nexus-tooltip:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+#og-nexus-assistant-bar .nexus-overseer-sync-btn.nexus-tooltip::before {
+  display: none;
+}
+
+/* Nexus Terminal Modal "Game Synced" Button — unified states & hover tooltip with Overseer Sync */
+#og-nexus-modal-overlay .nexus-terminal-sync-btn {
+  position: relative;
+  font-size: 11px;
+  font-weight: 700;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  border-radius: 6px;
+  padding: 4px 10px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  text-shadow: 0 0 8px rgba(56, 189, 248, 0.4);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.05);
+  font-family: system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+  outline: none;
+  transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              text-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  user-select: none;
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn:hover:not(.is-syncing):not(.is-cooldown) {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.5);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn:focus-visible {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.4);
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.is-syncing {
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.1);
+  border-color: rgba(148, 163, 184, 0.28);
+  text-shadow: none;
+  box-shadow: none;
+  cursor: wait;
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.is-success {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.48);
+  text-shadow: 0 0 8px rgba(52, 211, 153, 0.4);
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.22);
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.is-error {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  text-shadow: 0 0 8px rgba(248, 113, 113, 0.4);
+  box-shadow: 0 0 10px rgba(248, 113, 113, 0.18);
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.is-cooldown {
+  color: rgba(139, 179, 214, 0.55);
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(111, 159, 200, 0.22);
+  text-shadow: none;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.nexus-tooltip::after {
+  white-space: pre-line;
+  width: max-content;
+  max-width: 260px;
+  top: calc(100% + 8px);
+  bottom: auto;
+  right: 0;
+  left: auto;
+  transform: translateY(-4px);
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+  text-shadow: none;
+  line-height: 1.45;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  padding: 7px 11px;
+  background: rgba(10, 15, 26, 0.98);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85), 0 0 14px rgba(56, 189, 248, 0.25);
+  border-radius: 6px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-weight: 400;
+  font-style: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 999999;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              visibility 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.nexus-tooltip:hover::after,
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.nexus-tooltip:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+#og-nexus-modal-overlay .nexus-terminal-sync-btn.nexus-tooltip::before {
+  display: none;
+}
+
 /* Header 'i' Info Button */
 #og-nexus-assistant-bar .nexus-overseer-info-btn {
   position: absolute;
   top: 50%;
-  right: 22px;
+  right: 34px;
   transform: translateY(-50%);
   z-index: 10;
   width: 14px;

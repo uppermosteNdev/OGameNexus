@@ -29,6 +29,11 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
 
     const changes = [
         {
+            icon: <Eye size={22} color="#f59e0b" />,
+            title: t('changelog.features.v132IncomingSpyStripTitle', "Incoming Espionage Alert Strip"),
+            desc: t('changelog.features.v132IncomingSpyStripDesc', "Redesigned incoming enemy espionage alerts in the Espionage inbox with planet/moon icons, counter-espionage threat dot, galaxy links, and a hover popover preserving the original message.")
+        },
+        {
             icon: <Ship size={22} color="#00f2ff" />,
             title: t('changelog.features.v132OrionFleetTitle', "Orion Anomaly Fleet Dispatch"),
             desc: t('changelog.features.v132OrionFleetDesc', "Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for your current planet or moon.")
