@@ -1,4 +1,4 @@
-import { AssistantNotification } from './types';
+import { AssistantNotification, getDebrisFieldsStorageKey } from './types';
 import { evaluateAllNotifications, getAssistantSettings } from './rulesEngine';
 import { openAssistantModal, renderAssistantIcon } from './assistantModal';
 
@@ -91,25 +91,25 @@ export function syncManualSyncButtonState(el: HTMLElement): void {
   updateManualSyncTooltip(el);
 }
 
-export async function triggerManualEmpireSync(e: MouseEvent): Promise<void> {
+export async function triggerManualEmpireSync(e: MouseEvent): Promise<boolean> {
   e.preventDefault();
   e.stopPropagation();
 
-  if (isOverseerSyncing) return;
+  if (isOverseerSyncing) return false;
 
   const { overseerBtn, terminalBadge } = getAllManualSyncControls();
-  const controls = [overseerBtn, terminalBadge].filter(Boolean) as HTMLElement[];
+  const controls = [overseerBtn].filter(Boolean) as HTMLElement[];
 
   const remainingMs = OVERSEER_SYNC_COOLDOWN_MS - (Date.now() - lastOverseerSyncCompletedAt);
   if (remainingMs > 0) {
     console.info(`[OGame Nexus Sync] Cooldown active (${Math.ceil(remainingMs / 1000)}s remaining).`);
     controls.forEach(updateManualSyncTooltip);
-    return;
+    return false;
   }
 
   if (!overseerSyncHandler) {
     console.warn('[OGame Nexus Sync] Sync handler not registered.');
-    return;
+    return false;
   }
 
   isOverseerSyncing = true;
@@ -136,7 +136,7 @@ export async function triggerManualEmpireSync(e: MouseEvent): Promise<void> {
     console.info(`[OGame Nexus Sync] Manual sync complete (${elapsedMs}ms, 15s cooldown).`);
 
     const current = getAllManualSyncControls();
-    [current.overseerBtn, current.terminalBadge].filter(Boolean).forEach((el) => {
+    [current.overseerBtn].filter(Boolean).forEach((el) => {
       el!.classList.remove('is-syncing');
       el!.removeAttribute('aria-busy');
       el!.classList.add('is-success');
@@ -148,7 +148,7 @@ export async function triggerManualEmpireSync(e: MouseEvent): Promise<void> {
     overseerSyncResetTimer = setTimeout(() => {
       const later = getAllManualSyncControls();
       const inCooldown = OVERSEER_SYNC_COOLDOWN_MS - (Date.now() - lastOverseerSyncCompletedAt) > 0;
-      [later.overseerBtn, later.terminalBadge].filter(Boolean).forEach((el) => {
+      [later.overseerBtn].filter(Boolean).forEach((el) => {
         el!.classList.remove('is-success');
         if (inCooldown) el!.classList.add('is-cooldown');
         updateManualSyncTooltip(el!);
@@ -158,31 +158,32 @@ export async function triggerManualEmpireSync(e: MouseEvent): Promise<void> {
 
     overseerCooldownTimer = setTimeout(() => {
       const later = getAllManualSyncControls();
-      [later.overseerBtn, later.terminalBadge].filter(Boolean).forEach((el) => {
+      [later.overseerBtn].filter(Boolean).forEach((el) => {
         el!.classList.remove('is-cooldown');
         updateManualSyncTooltip(el!);
       });
     }, OVERSEER_SYNC_COOLDOWN_MS);
+    return true;
   } catch (err) {
     console.warn('[OGame Nexus Sync] Manual sync failed:', err);
     isOverseerSyncing = false;
     const current = getAllManualSyncControls();
-    [current.overseerBtn, current.terminalBadge].filter(Boolean).forEach((el) => {
+    [current.overseerBtn].filter(Boolean).forEach((el) => {
       el!.classList.remove('is-syncing');
       el!.removeAttribute('aria-busy');
       el!.classList.add('is-error');
       el!.setAttribute('data-nexus-tooltip', 'Empire sync failed — click to retry.');
     });
     if (current.overseerBtn) current.overseerBtn.innerHTML = SYNC_ICON_SVG;
-    if (current.terminalBadge) current.terminalBadge.textContent = 'Game Synced: Failed (Retry)';
 
     overseerSyncResetTimer = setTimeout(() => {
       const later = getAllManualSyncControls();
-      [later.overseerBtn, later.terminalBadge].filter(Boolean).forEach((el) => {
+      [later.overseerBtn].filter(Boolean).forEach((el) => {
         el!.classList.remove('is-error');
         updateManualSyncTooltip(el!);
       });
     }, 3000);
+    return false;
   }
 }
 
@@ -247,7 +248,8 @@ if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged)
           }
         }
 
-        if (changes.nexus_discovered_debris_fields || changes.nexus_fleet_movements || shouldRefresh) {
+        const debrisKey = getDebrisFieldsStorageKey(lastEvaluatedPlayerId || undefined);
+        if (changes[debrisKey] || changes.nexus_fleet_movements || shouldRefresh) {
           debouncedRefreshAssistantBar();
         }
       }

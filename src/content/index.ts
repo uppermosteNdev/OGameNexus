@@ -60,19 +60,20 @@ if (!IS_EXTENSION_DISABLED) {
 import { trackLifeformDiscoveries, trackRawLifeformDiscoveries } from './lifeforms';
 import { scrapeEmpireData, parseOgameTime, parseExternalDataExportJson } from './empire';
 import { calculateEmpireProduction, AMORTIZATION_TABLE, getPlanetTechMultiplier, getAmortizationEntry, findMatchingQueueItem, getCollectorClassBoost } from '../utils/amortizationCalc';
-import { findItemByStyle, findItemByName, getLegacyTypeAndBonus, getProductionBoosters, sanitizeItemTitle } from '../utils/items';
+import { cleanUniverseId } from '../utils/universe';
+import { findItemByRef, findItemByStyle, findItemByName, getLegacyTypeAndBonus, getProductionBoosters, sanitizeItemTitle } from '../utils/items';
 import itemsMapping from '../db/items_mapping.json';
 import { trackDebrisHarvests } from './harvests';
 import { trackCombatReports, trackRawCombatReports, injectTodayCombatSummaryCard } from './combats';
 import { trackEspionageReports, trackRawEspionageReports, enhanceEspionageMessageCards } from './espionage';
 import { renderAnalyticsTab } from './analytics';
 import { initGalaxyView, cleanupGalaxyView } from './galaxy';
-import { initAssistantBar, refreshAssistantBar, debouncedRefreshAssistantBar, isOverseerDisabled, registerOverseerSyncHandler, triggerManualEmpireSync, updateManualSyncTooltip, syncManualSyncButtonState } from './assistant/assistantBar';
+import { initAssistantBar, refreshAssistantBar, debouncedRefreshAssistantBar, isOverseerDisabled, registerOverseerSyncHandler } from './assistant/assistantBar';
 import { scrapeImportExportDom, initImportExportListener, saveImportExportInfo } from './assistant/importExport';
 import { fetchPlayerInventory, parseInventoryHtml, savePlayerInventory, scrapeInventoryDom, initInventoryListener } from './inventory';
 import { fetchEmpireProductionQueue, getStoredProductionQueue, scrapeActivePlanetQueuesFromDom, initProductionQueueListener } from './productionQueue';
 import { initProductionBoxSpeedups, updateProductionBoxSpeedups } from './productionBoxSpeedups';
-import { initFleetMovementListener, parseEventListDom, saveFleetMovements, updateDispatchSlotsFromDom, scrapeAndSyncFleetDispatch, syncFleetMovementsFromDom } from './fleetMovement';
+import { initFleetMovementListener, parseEventListDom, saveFleetMovements, updateDispatchSlotsFromDom, scrapeAndSyncFleetDispatch, syncFleetMovementsFromDom, learnShipNamesFromDom } from './fleetMovement';
 import {
   shouldRunLoginBootstrap,
   markLoginBootstrapped,
@@ -518,10 +519,11 @@ function scrapeOverviewData() {
       const title = titleParts[0].trim();
       const bodyHtml = titleParts.slice(1).join('|');
 
+      const dataUuid = container.getAttribute('data-uuid') || '';
       const style = itemEl.getAttribute('style');
-      const mappedItem = findItemByStyle(style) || findItemByName(title);
+      const mappedItem = findItemByRef(dataUuid) || findItemByStyle(style) || findItemByName(title);
 
-      const ref = mappedItem?.ref || '';
+      const ref = mappedItem?.ref || dataUuid || '';
       let type: any = 'other';
       let bonus = 0;
 
@@ -1255,15 +1257,70 @@ function scrapeControlCenterBuildings(): { id: number, name: string, level: numb
   return buildings.length > 0 ? buildings : null;
 }
 
+function parseResourceElementValue(el: Element | null): number | undefined {
+  if (!el) return undefined;
+
+  // 1. Authoritative OGame exact integer attribute (100% locale-independent, never abbreviated)
+  const rawAttr = el.getAttribute('data-raw') ?? el.querySelector('[data-raw]')?.getAttribute('data-raw');
+  if (rawAttr !== null && rawAttr !== undefined && rawAttr.trim() !== '') {
+    const parsedRaw = Number(rawAttr.trim());
+    if (Number.isFinite(parsedRaw) && parsedRaw >= 0) {
+      return Math.floor(parsedRaw);
+    }
+  }
+
+  // 2. Fallback: suffix-aware text parser (handles 43.01Bn / 43,01Mrd / 43.0G / 12.5M / 500K / 1.234.567)
+  const text = (el.textContent || '').replace(/\u00A0/g, ' ').trim();
+  if (!text) return undefined;
+
+  const match = text.match(/^([\d.,\s]+)\s*([a-zA-Z\u0400-\u04FF]+)?$/);
+  if (!match) return undefined;
+
+  const numPart = match[1].replace(/\s+/g, '');
+  const suffix = (match[2] || '').toLowerCase();
+
+  let multiplier = 1;
+  if (suffix) {
+    if (suffix === 't' || suffix === 'tr' || suffix === 'tn' || suffix === 'tril') {
+      multiplier = 1e12;
+    } else if (suffix === 'bn' || suffix === 'b' || suffix === 'g' || suffix === 'mrd' || suffix === 'млрд') {
+      multiplier = 1e9;
+    } else if (suffix === 'm' || suffix === 'mn' || suffix === 'mio' || suffix === 'млн') {
+      multiplier = 1e6;
+    } else if (suffix === 'k' || suffix === 'tsd' || suffix === 'тыс') {
+      multiplier = 1e3;
+    } else {
+      // Unknown suffix — refuse to guess rather than corrupt DB with a truncated integer
+      return undefined;
+    }
+
+    // With an abbreviation suffix, normalize the decimal separator cleanly
+    const lastComma = numPart.lastIndexOf(',');
+    const lastDot = numPart.lastIndexOf('.');
+    let normalized = numPart;
+    if (lastComma > lastDot) {
+      normalized = numPart.replace(/\./g, '').replace(',', '.');
+    } else if (lastDot > lastComma) {
+      normalized = numPart.replace(/,/g, '');
+    }
+    const val = parseFloat(normalized);
+    return Number.isFinite(val) && val >= 0 ? Math.floor(val * multiplier) : undefined;
+  }
+
+  // Plain integer with thousands separators (e.g. "1.234.567" or "1,234,567")
+  const intVal = parseInt(numPart.replace(/[.,]/g, ''), 10);
+  return Number.isFinite(intVal) && intVal >= 0 ? intVal : undefined;
+}
+
 function scrapeHeaderResources() {
   const metalEl = document.querySelector("#resources_metal");
   const crystalEl = document.querySelector("#resources_crystal");
   const deuteriumEl = document.querySelector("#resources_deuterium");
 
   return {
-    metal: metalEl ? parseInt(metalEl.textContent?.replace(/\./g, '').replace(/,/g, '') || "0", 10) : undefined,
-    crystal: crystalEl ? parseInt(crystalEl.textContent?.replace(/\./g, '').replace(/,/g, '') || "0", 10) : undefined,
-    deuterium: deuteriumEl ? parseInt(deuteriumEl.textContent?.replace(/\./g, '').replace(/,/g, '') || "0", 10) : undefined
+    metal: parseResourceElementValue(metalEl),
+    crystal: parseResourceElementValue(crystalEl),
+    deuterium: parseResourceElementValue(deuteriumEl)
   };
 }
 
@@ -1308,14 +1365,19 @@ function scrapeAndSync() {
     }));
   }
 
-  // Inject current header resources for the active planet/moon
+  // Inject current header resources for the active planet/moon (keeping p.resources in sync)
   const activePlanetId = getActivePlanetId();
   const headerRes = scrapeHeaderResources();
   planets.forEach(p => {
     if (p.id === activePlanetId) {
-      if (headerRes.metal !== undefined) p.metal = headerRes.metal;
-      if (headerRes.crystal !== undefined) p.crystal = headerRes.crystal;
-      if (headerRes.deuterium !== undefined) p.deuterium = headerRes.deuterium;
+      const nextRes: any = { ...(p.resources || {}) };
+      let hasResUpdate = false;
+      if (headerRes.metal !== undefined) { p.metal = headerRes.metal; nextRes.metal = headerRes.metal; hasResUpdate = true; }
+      if (headerRes.crystal !== undefined) { p.crystal = headerRes.crystal; nextRes.crystal = headerRes.crystal; hasResUpdate = true; }
+      if (headerRes.deuterium !== undefined) { p.deuterium = headerRes.deuterium; nextRes.deuterium = headerRes.deuterium; hasResUpdate = true; }
+      if (hasResUpdate) {
+        p.resources = nextRes;
+      }
     }
   });
 
@@ -1479,6 +1541,7 @@ async function toggleNexusModal() {
     <span style="font-size: 20px; font-weight: 800; letter-spacing: 1px; color: #f1f5f9; text-shadow: 0 0 10px rgba(255,255,255,0.2);">OGame Nexus Terminal</span>
   `;
 
+  let activeTabId = 'at_a_glance';
   const tabs = document.createElement('div');
   tabs.style.cssText = `display: flex; gap: 12px; margin-left: 40px; flex-grow: 1;`;
 
@@ -1528,6 +1591,7 @@ async function toggleNexusModal() {
       tab.style.border = '1px solid rgba(56, 189, 248, 0.2)';
       tab.style.boxShadow = '0 0 12px rgba(56, 189, 248, 0.15)';
       tab.style.textShadow = '0 0 8px rgba(56, 189, 248, 0.4)';
+      activeTabId = t.id;
       let tabTicket: OGameRequestGuard.Ticket | undefined;
       try {
         tabTicket = createTicket(ev);
@@ -1540,18 +1604,10 @@ async function toggleNexusModal() {
   const rightGroup = document.createElement('div');
   rightGroup.style.cssText = `display: flex; align-items: center; gap: 16px; z-index: 3;`;
 
-  const syncBadge = document.createElement('button');
-  syncBadge.type = 'button';
+  const syncBadge = document.createElement('div');
   syncBadge.id = 'og-nexus-modal-sync-badge';
-  syncBadge.className = 'nexus-terminal-sync-btn nexus-tooltip';
+  syncBadge.className = 'nexus-terminal-sync-btn';
   syncBadge.textContent = 'Game Synced: ...';
-  syncManualSyncButtonState(syncBadge);
-
-  syncBadge.addEventListener('mouseenter', () => updateManualSyncTooltip(syncBadge));
-  syncBadge.addEventListener('focus', () => updateManualSyncTooltip(syncBadge));
-  syncBadge.addEventListener('click', (e) => {
-    triggerManualEmpireSync(e);
-  });
 
   const closeBtn = document.createElement('div');
   closeBtn.innerHTML = '&#x2715;';
@@ -1630,10 +1686,8 @@ const renderItemColumnCell = (activeItems: any[] | undefined, resourceType: 'met
     let affectsResource = false;
     let bonusPct = 0;
 
-    let mappedItem: any = null;
-    if (item.ref) {
-      mappedItem = itemsMapping.find(m => m.ref === item.ref);
-    }
+    const lookupRef = item.ref || item.itemUuid || (typeof item.id === 'string' ? item.id : undefined);
+    let mappedItem: any = findItemByRef(lookupRef);
     if (!mappedItem && item.name) {
       mappedItem = itemsMapping.find(m => m.name.toLowerCase().trim() === item.name.toLowerCase().trim());
     }
@@ -1717,7 +1771,113 @@ const renderItemColumnCell = (activeItems: any[] | undefined, resourceType: 'met
 
 let todoLiveTimer: number | null = null;
 
-async function renderTabContent(tabId: string, container: HTMLElement, ticket?: OGameRequestGuard.Ticket) {
+function animateProductionTableNumbers(tableWrapper: HTMLElement): void {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
+
+  interface AnimatedTarget {
+    el: HTMLElement;
+    prefix: string;
+    suffix: string;
+    endVal: number;
+    startVal: number;
+    decimals: number;
+    useLocale: boolean;
+  }
+
+  const targets: AnimatedTarget[] = [];
+  const valueCells = tableWrapper.querySelectorAll<HTMLElement>('.og-nexus-value');
+
+  const collectLeaf = (el: HTMLElement) => {
+    const raw = (el.textContent || '').trim();
+    if (!raw || raw === '-') return;
+
+    const pctMatch = raw.match(/^(\+?)(\d+(?:\.\d+)?)%$/);
+    if (pctMatch) {
+      const endVal = parseFloat(pctMatch[2]);
+      if (!isNaN(endVal) && endVal > 0) {
+        const decimals = pctMatch[2].includes('.') ? pctMatch[2].split('.')[1].length : 0;
+        targets.push({
+          el,
+          prefix: pctMatch[1],
+          suffix: '%',
+          endVal,
+          startVal: endVal * 0.85,
+          decimals,
+          useLocale: false
+        });
+      }
+      return;
+    }
+
+    const intMatch = raw.match(/^(\+?)(\d[\d,.\s\u00a0\u202f]*)$/);
+    if (intMatch) {
+      const endVal = parseInt(intMatch[2].replace(/[,.\s\u00a0\u202f]/g, ''), 10);
+      if (!isNaN(endVal) && endVal > 0) {
+        targets.push({
+          el,
+          prefix: intMatch[1],
+          suffix: '',
+          endVal,
+          startVal: Math.floor(endVal * 0.88),
+          decimals: 0,
+          useLocale: true
+        });
+      }
+    }
+  };
+
+  valueCells.forEach((cell) => {
+    cell.classList.add('nexus-prod-sync-flash');
+    if (cell.children.length === 0) {
+      collectLeaf(cell);
+    } else {
+      cell.querySelectorAll<HTMLElement>('div, span').forEach((child) => {
+        if (child.children.length === 0) {
+          collectLeaf(child);
+        }
+      });
+    }
+  });
+
+  if (targets.length === 0) return;
+
+  targets.forEach((t) => {
+    t.el.style.fontVariantNumeric = 'tabular-nums';
+  });
+
+  const durationMs = 650;
+  const startTime = performance.now();
+
+  const step = (now: number) => {
+    if (!tableWrapper.isConnected) return;
+    const rawT = Math.min(1, (now - startTime) / durationMs);
+    const eased = 1 - Math.pow(1 - rawT, 3); // cubic ease-out
+
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      const cur = rawT >= 1 ? t.endVal : t.startVal + (t.endVal - t.startVal) * eased;
+      const formatted = t.useLocale
+        ? Math.round(cur).toLocaleString()
+        : cur.toFixed(t.decimals);
+      t.el.textContent = `${t.prefix}${formatted}${t.suffix}`;
+    }
+
+    if (rawT < 1) {
+      requestAnimationFrame(step);
+    }
+  };
+
+  requestAnimationFrame(step);
+}
+
+async function renderTabContent(
+  tabId: string,
+  container: HTMLElement,
+  ticket?: OGameRequestGuard.Ticket,
+  options?: { animateNumbers?: boolean }
+) {
   if (todoLiveTimer) {
     window.clearInterval(todoLiveTimer);
     todoLiveTimer = null;
@@ -1739,7 +1899,7 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
     const universe = document.querySelector('meta[name="ogame-universe"]')?.getAttribute("content") || "unknown";
     chrome.runtime.sendMessage({ type: "GET_ALL_ANALYTICS", playerId, universe }, (response) => {
       if (response && response.success) {
-        renderAnalyticsTab(container, response.expeditions, response.lifeforms || [], response.combats || [], response.debrisHarvests || []);
+        renderAnalyticsTab(container, response.expeditions, response.lifeforms || [], response.combats || [], response.debrisHarvests || [], response.anomalyMissions || []);
       } else {
         container.innerHTML = `<div style="color: #ef4444;">Failed to load analytics: ${response?.error || 'Unknown error'}</div>`;
       }
@@ -2020,7 +2180,7 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
       const playerClass = account?.playerClass || 0;
       const geologistBonus = account?.hasGeologist ? 0.1 : 0;
       const staffBonus = (account?.hasCommander && account?.hasAdmiral && account?.hasEngineer && account?.hasGeologist && account?.hasTechnocrat) ? 0.02 : 0;
-      const allyTraderBonus = (account?.allianceClass === 2 || account?.allianceClass === 1) ? 0.05 : 0;
+      const allyTraderBonus = account?.allianceClass === 2 ? 0.05 : 0;
       const plasmaLevel = account?.researches?.find((r: any) => r.id === 122)?.level || 0;
 
       const plasmaMetal = plasmaLevel * 0.01;
@@ -2032,7 +2192,7 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
       let globalEuroDeut = 0;
 
       const collectorClassBoost = playerClass === 1 ? getCollectorClassBoost({ account, planets }) : 0;
-      const effectiveCollectorFactor = playerClass === 1 ? (1.5 + collectorClassBoost) : 1.0;
+      const effectiveCollectorFactor = playerClass === 1 ? (1.5 + 0.5 * collectorClassBoost) : 1.0;
       const crawlerCapacityMult = (playerClass === 1 && account?.hasGeologist) ? 8.8 : 8.0;
 
       planets.forEach((p: any) => {
@@ -2156,13 +2316,9 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
         const fusionReactorSettingsFactor = (prodSettings.fusionReactor !== undefined ? prodSettings.fusionReactor : 100) / 100;
         const crawlersSettingsFactor = (prodSettings.crawlers !== undefined ? prodSettings.crawlers : (playerClass === 1 ? 150 : 100)) / 100;
 
-        const baseMetalHourly = 30 * m * Math.pow(1.1, m) * universeSpeed * metalPosFactor * metalMineSettingsFactor;
-        const baseCrystalHourly = 20 * c * Math.pow(1.1, c) * universeSpeed * crystalPosFactor * crystalMineSettingsFactor;
-        const baseDeutHourly = 10 * d * Math.pow(1.1, d) * (1.44 - 0.004 * temp) * universeSpeed * deuteriumMineSettingsFactor;
-
-        const baseM = baseMetalHourly * 24;
-        const baseC = baseCrystalHourly * 24;
-        const baseD = baseDeutHourly * 24;
+        const baseMetalHourly = Math.floor(30 * m * Math.pow(1.1, m) * universeSpeed * metalPosFactor * metalMineSettingsFactor);
+        const baseCrystalHourly = Math.floor(20 * c * Math.pow(1.1, c) * universeSpeed * crystalPosFactor * crystalMineSettingsFactor);
+        const baseDeutHourly = Math.floor(10 * d * Math.pow(1.1, d) * (1.44 - 0.004 * temp) * universeSpeed * deuteriumMineSettingsFactor);
 
         // LF Buildings
         let lfbMetal = 0, lfbCrystal = 0, lfbDeut = 0;
@@ -2199,18 +2355,53 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
           classMetal = classMineBonus; classCrystal = classMineBonus; classDeut = classMineBonus;
         }
 
-        // Flat base daily rate
-        const flatM = 30 * universeSpeed * 24;
-        const flatC = 15 * universeSpeed * 24;
-        const flatD = 0;
+        // Flat Basic Income (includes planet slot position bonus)
+        const flatMHourly = p.baseProduction?.metal ?? Math.floor(30 * universeSpeed * metalPosFactor);
+        const flatCHourly = p.baseProduction?.crystal ?? Math.floor(15 * universeSpeed * crystalPosFactor);
 
         const fusionLevel = p.fusionReactor || 0;
-        const fusionDailyConsumption = 10 * universeSpeed * fusionLevel * Math.pow(1.1, fusionLevel) * fusionReactorSettingsFactor * 24;
+        const fusionHourlyConsumption = Math.floor(10 * universeSpeed * fusionLevel * Math.pow(1.1, fusionLevel) * fusionReactorSettingsFactor);
 
-        // Totals
-        const totM = (baseM * (1 + lfbMetal + globalEuroMetal + plasmaMetal + crawlerBonus + boosterMetal + geologistBonus + staffBonus + classMetal + allyTraderBonus)) + flatM;
-        const totC = (baseC * (1 + lfbCrystal + globalEuroCrystal + plasmaCrystal + crawlerBonus + boosterCrystal + geologistBonus + staffBonus + classCrystal + allyTraderBonus)) + flatC;
-        const totD = (baseD * (1 + lfbDeut + globalEuroDeut + plasmaDeut + crawlerBonus + boosterDeut + geologistBonus + staffBonus + classDeut + allyTraderBonus)) - fusionDailyConsumption;
+        const multM = 1 + lfbMetal + globalEuroMetal + plasmaMetal + crawlerBonus + boosterMetal + geologistBonus + staffBonus + classMetal + allyTraderBonus;
+        const multC = 1 + lfbCrystal + globalEuroCrystal + plasmaCrystal + crawlerBonus + boosterCrystal + geologistBonus + staffBonus + classCrystal + allyTraderBonus;
+        const multD = 1 + lfbDeut + globalEuroDeut + plasmaDeut + crawlerBonus + boosterDeut + geologistBonus + staffBonus + classDeut + allyTraderBonus;
+
+        const hasServerProd = Boolean(p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0));
+
+        let baseM = baseMetalHourly * 24;
+        let baseC = baseCrystalHourly * 24;
+        let baseD = baseDeutHourly * 24;
+        let totM = Math.floor((baseMetalHourly * multM) + flatMHourly) * 24;
+        let totC = Math.floor((baseCrystalHourly * multC) + flatCHourly) * 24;
+        let totD = Math.floor((baseDeutHourly * multD) - fusionHourlyConsumption) * 24;
+
+        if (hasServerProd) {
+          const srvM = Number(p.production.metal) || 0;
+          const srvC = Number(p.production.crystal) || 0;
+          const srvD = Number(p.production.deuterium) || 0;
+
+          // Authoritative server daily totals (full float precision — matches OGame Complete Resource Package 1:1)
+          totM = srvM * 24;
+          totC = srvC * 24;
+          totD = srvD * 24;
+
+          // Auto-reconcile breakdown base when energy deficit, mine slider (<100%), or unvisited planet temperature applies
+          const formMineM = baseMetalHourly * multM;
+          const srvMineM = Math.max(0, srvM - flatMHourly);
+          if (formMineM > 0 && srvMineM < formMineM * 0.995) {
+            baseM = baseMetalHourly * Math.max(0, Math.min(1, srvMineM / formMineM)) * 24;
+          }
+          const formMineC = baseCrystalHourly * multC;
+          const srvMineC = Math.max(0, srvC - flatCHourly);
+          if (formMineC > 0 && srvMineC < formMineC * 0.995) {
+            baseC = baseCrystalHourly * Math.max(0, Math.min(1, srvMineC / formMineC)) * 24;
+          }
+          const formGrossD = baseDeutHourly * multD;
+          const srvGrossD = Math.max(0, srvD + fusionHourlyConsumption);
+          if (multD > 0 && formGrossD > 0 && Math.abs(srvGrossD - formGrossD) / formGrossD > 0.005) {
+            baseD = (srvGrossD / multD) * 24;
+          }
+        }
 
         // Accumulate empire totals
         totals.metal.base += baseM;
@@ -2359,7 +2550,7 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
           ${renderTotalBonusCell(totals.metal.base, totals.metal.items, '#ff8d33')}
           ${renderTotalBonusCell(totals.metal.base, totals.metal.staff, '#ff8d33')}
           ${renderTotalBonusCell(totals.metal.base, totals.metal.class, '#ff8d33')}
-          <td class="og-nexus-value nexus-total-cell nexus-total-cell-metal" style="font-size: 14.5px; background: rgba(255, 141, 51, 0.04); text-shadow: 0 0 10px rgba(255, 141, 51, 0.25);">${Math.round(totals.metal.total).toLocaleString()}</td>
+          <td class="og-nexus-value nexus-total-cell nexus-total-cell-metal" style="font-size: 14.5px; background: rgba(255, 141, 51, 0.04); text-shadow: 0 0 10px rgba(255, 141, 51, 0.25);">${Math.floor(totals.metal.total).toLocaleString()}</td>
         </tr>
         <!-- Summary Crystal -->
         <tr class="nexus-totals-row">
@@ -2376,7 +2567,7 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
           ${renderTotalBonusCell(totals.crystal.base, totals.crystal.items, '#33b2ff')}
           ${renderTotalBonusCell(totals.crystal.base, totals.crystal.staff, '#33b2ff')}
           ${renderTotalBonusCell(totals.crystal.base, totals.crystal.class, '#33b2ff')}
-          <td class="og-nexus-value nexus-total-cell nexus-total-cell-crystal" style="font-size: 14.5px; background: rgba(51, 178, 255, 0.04); text-shadow: 0 0 10px rgba(51, 178, 255, 0.25);">${Math.round(totals.crystal.total).toLocaleString()}</td>
+          <td class="og-nexus-value nexus-total-cell nexus-total-cell-crystal" style="font-size: 14.5px; background: rgba(51, 178, 255, 0.04); text-shadow: 0 0 10px rgba(51, 178, 255, 0.25);">${Math.floor(totals.crystal.total).toLocaleString()}</td>
         </tr>
         <!-- Summary Deuterium -->
         <tr class="nexus-totals-row" style="border-bottom: 2px solid rgba(56, 189, 248, 0.2);">
@@ -2393,7 +2584,7 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
           ${renderTotalBonusCell(totals.deuterium.base, totals.deuterium.items, '#22c55e')}
           ${renderTotalBonusCell(totals.deuterium.base, totals.deuterium.staff, '#22c55e')}
           ${renderTotalBonusCell(totals.deuterium.base, totals.deuterium.class, '#22c55e')}
-          <td class="og-nexus-value nexus-total-cell nexus-total-cell-deuterium" style="font-size: 14.5px; background: rgba(34, 197, 94, 0.04); text-shadow: 0 0 10px rgba(34, 197, 94, 0.25);">${Math.round(totals.deuterium.total).toLocaleString()}</td>
+          <td class="og-nexus-value nexus-total-cell nexus-total-cell-deuterium" style="font-size: 14.5px; background: rgba(34, 197, 94, 0.04); text-shadow: 0 0 10px rgba(34, 197, 94, 0.25);">${Math.floor(totals.deuterium.total).toLocaleString()}</td>
         </tr>
       `;
 
@@ -2406,6 +2597,9 @@ async function renderTabContent(tabId: string, container: HTMLElement, ticket?: 
 
       tableWrapper.innerHTML = tableHtml;
       container.appendChild(tableWrapper);
+      if (options?.animateNumbers) {
+        animateProductionTableNumbers(tableWrapper);
+      }
     });
   }
 }
@@ -2775,6 +2969,9 @@ const throttledObserverLogic = throttle(() => {
   }
   if (document.querySelector("#military, #civil, #technologies") && window.location.href.includes("component=fleetdispatch")) {
     scrapeAndSyncFleetDispatch(document);
+  } else if (window.location.href.includes("component=shipyard") || document.querySelector('#technologies li.technology[data-technology="202"]')) {
+    // Passive localized ship-name learning on Shipyard (0 network requests)
+    learnShipNamesFromDom(document);
   }
 
   // Project Orion Anomaly & Mission Enhancer
@@ -3234,13 +3431,18 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
         // Detect if universe supports Orion / Anomaly update (Tech 45 or 4001..4007)
         const rawPlanets = Object.values(accJson.planets || {});
         const hasAnomalies = rawPlanets.some((p: any) =>
-          p.buildings && ('45' in p.buildings || '4001' in p.buildings)
+          p.buildings && ('45' in p.buildings || '4001' in p.buildings || '4003' in p.buildings)
+        ) || parsedExt.planets.some((p: any) =>
+          p.iaScanner !== undefined || (Array.isArray(p.controlCenterBuildings) && p.controlCenterBuildings.length > 0)
         );
         hasAnomaliesDetected = hasAnomalies;
+        const cleanUni = universe ? cleanUniverseId(universe) : '';
+        const scopedAnomalyKey = cleanUni ? `ognexus_has_anomalies_${cleanUni}_${playerId}` : null;
         const anomalyKey = 'ognexus_has_anomalies_' + playerId;
         try {
           if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
             chrome.storage.local.set({
+              ...(scopedAnomalyKey ? { [scopedAnomalyKey]: hasAnomalies } : {}),
               [anomalyKey]: hasAnomalies,
               'ognexus_has_anomalies': hasAnomalies
             });
@@ -3525,7 +3727,7 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
         const resolvedDeuteriumStorage = pickLvl(p.deuteriumStorage, existing?.deuteriumStorage);
 
         // Storage capacity calculation
-        const isTraderAlliance = allianceClassFromApi === 2 || allianceClassFromApi === 1;
+        const isTraderAlliance = allianceClassFromApi === 2;
         const calcCap = (lvl: number) => {
           const l = Math.max(0, lvl || 0);
           const base = 5000 * Math.floor(2.5 * Math.exp((20 / 33) * l));
@@ -3607,35 +3809,54 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
     }
   }
 
-  // Send SYNC_SESSION to the background script
-  safeSendMessage({
-    type: "SYNC_SESSION",
-    data: {
-      isFullPlanetList: isSyncDataValid && authoritativePlanets.length > 0,
-      isAuthoritativeServerSync: syncedViaAccountInfo || planetsData.planets.length > 0,
-      account: {
-        playerId,
-        playerName,
-        universe: getMetaContent("ogame-universe") || "unknown",
-        universeName: getMetaContent("ogame-universe-name") || "unknown",
-        allianceId: getMetaContent("ogame-alliance-id") || undefined,
-        allianceName: getMetaContent("ogame-alliance-name") || undefined,
-        allianceTag: getMetaContent("ogame-alliance-tag") || undefined,
-        serverUrl: window.location.origin,
-        playerClass: playerClassFromApi !== undefined ? playerClassFromApi : scrapePlayerClass(),
-        allianceClass: allianceClassFromApi !== undefined ? allianceClassFromApi : scrapeAllianceClass(),
-        hasAnomalies: hasAnomaliesDetected,
-        ...scrapeOfficers()
-      },
-      planets: authoritativePlanets.length > 0 ? authoritativePlanets : totalPlanets,
-      activePlanetId,
-      lifeformId: scrapeLifeformId(),
-      researches: Object.entries(planetsData.research).map(([id, level]) => ({ id: parseInt(id), level })),
-      lifeformExperience: lifeformExperienceData || undefined,
-      empire: {
-        planets: authoritativePlanets.length > 0 ? authoritativePlanets : totalPlanets,
-        research: planetsData.research
+  // Send SYNC_SESSION to the background script and await DB write completion (3s safety cap)
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => { if (!settled) { settled = true; resolve(); } };
+    const timer = setTimeout(finish, 3000);
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) {
+        chrome.runtime.sendMessage({
+          type: "SYNC_SESSION",
+          data: {
+            isFullPlanetList: isSyncDataValid && authoritativePlanets.length > 0,
+            isAuthoritativeServerSync: syncedViaAccountInfo || planetsData.planets.length > 0,
+            account: {
+              playerId,
+              playerName,
+              universe: getMetaContent("ogame-universe") || "unknown",
+              universeName: getMetaContent("ogame-universe-name") || "unknown",
+              allianceId: getMetaContent("ogame-alliance-id") || undefined,
+              allianceName: getMetaContent("ogame-alliance-name") || undefined,
+              allianceTag: getMetaContent("ogame-alliance-tag") || undefined,
+              serverUrl: window.location.origin,
+              playerClass: playerClassFromApi !== undefined ? playerClassFromApi : scrapePlayerClass(),
+              allianceClass: allianceClassFromApi !== undefined ? allianceClassFromApi : scrapeAllianceClass(),
+              hasAnomalies: hasAnomaliesDetected,
+              ...scrapeOfficers()
+            },
+            planets: authoritativePlanets.length > 0 ? authoritativePlanets : totalPlanets,
+            activePlanetId,
+            lifeformId: scrapeLifeformId(),
+            researches: Object.entries(planetsData.research).map(([id, level]) => ({ id: parseInt(id), level })),
+            lifeformExperience: lifeformExperienceData || undefined,
+            empire: {
+              planets: authoritativePlanets.length > 0 ? authoritativePlanets : totalPlanets,
+              research: planetsData.research
+            }
+          }
+        }, () => {
+          void chrome.runtime.lastError;
+          clearTimeout(timer);
+          finish();
+        });
+      } else {
+        clearTimeout(timer);
+        finish();
       }
+    } catch {
+      clearTimeout(timer);
+      finish();
     }
   });
 

@@ -132,6 +132,7 @@ import {
   AnomalyWaveReceipt,
   ScannedAnomalyRecord,
   saveScannedAnomalyToDB,
+  getScannedAnomalies,
   exportScannedAnomaliesAsCsv,
   exportScannedAnomaliesAsJson,
   cleanRewardString,
@@ -143,6 +144,13 @@ import { openAnomalyWaveSimModal } from './orionWaveSimModal';
 import { isSameUniverse, cleanUniverseId } from '../utils/universe';
 import { getPlanetTechMultiplier } from '../utils/amortizationCalc';
 import { getLfTech } from '../db/lifeformTechData';
+import {
+  OrionPlaystyleFilter,
+  OrionScanCutoffResult,
+  classifyMissionVerdict,
+  matchesPlaystyleFilter,
+  isEnglishOrionMissionName
+} from '../utils/orionScanOptimizer';
 import {
   getOrionLoca,
   resolveCanonicalOrionMissionName,
@@ -1290,13 +1298,12 @@ export function extractMissionCoords(el: Element): { galaxy?: number; system?: n
  * Compatible with any OGame universe (e.g. s808-en.ogame.gameforge.com).
  * Mission type for anomalies is 14; Target type is 4 (Anomaly body).
  * Supports single ship (shipId, amount) or multiple ships (Record<number, number>).
- * Supports optional origin planet/moon ID (cp parameter).
+ * Never includes `cp` (planet switching) per OGame Origin rules — always dispatches from the active planet/moon.
  */
 export function buildAnomalyFleetDispatchUrl(
   coords: { galaxy?: number; system?: number; position?: number },
   shipIdOrShips: number | Record<number, number>,
-  amount?: number,
-  planetId?: string
+  amount?: number
 ): string {
   const host = window.location.host;
   const params = new URLSearchParams();
@@ -1307,7 +1314,6 @@ export function buildAnomalyFleetDispatchUrl(
   if (coords.position) params.set('position', String(coords.position));
   params.set('type', '4');
   params.set('mission', '14');
-  if (planetId) params.set('cp', String(planetId));
 
   if (typeof shipIdOrShips === 'number') {
     if (amount !== undefined && amount > 0) {
@@ -1333,15 +1339,13 @@ export function buildAnomalyFleetDispatchUrl(
 export function dispatchFleetToAnomaly(
   coords: { galaxy?: number; system?: number; position?: number },
   shipIdOrShips: number | Record<number, number>,
-  amountOrPlanetId?: number | string,
-  planetId?: string
+  amount?: number
 ): void {
   const shipsMap: Record<number, number> = {};
-  let targetPlanetId: string | undefined = planetId;
 
   if (typeof shipIdOrShips === 'number') {
-    if (typeof amountOrPlanetId === 'number' && amountOrPlanetId > 0) {
-      shipsMap[shipIdOrShips] = amountOrPlanetId;
+    if (typeof amount === 'number' && amount > 0) {
+      shipsMap[shipIdOrShips] = amount;
     }
   } else if (shipIdOrShips && typeof shipIdOrShips === 'object') {
     for (const [idStr, val] of Object.entries(shipIdOrShips)) {
@@ -1351,14 +1355,11 @@ export function dispatchFleetToAnomaly(
         shipsMap[sid] = amt;
       }
     }
-    if (typeof amountOrPlanetId === 'string' && !targetPlanetId) {
-      targetPlanetId = amountOrPlanetId;
-    }
   }
 
   const primaryShipId = typeof shipIdOrShips === 'number' ? shipIdOrShips : (Object.keys(shipsMap).map(Number)[0] || 0);
-  const primaryAmount = typeof shipIdOrShips === 'number' && typeof amountOrPlanetId === 'number'
-    ? amountOrPlanetId
+  const primaryAmount = typeof shipIdOrShips === 'number' && typeof amount === 'number'
+    ? amount
     : (Object.values(shipsMap)[0] || 0);
 
   try {
@@ -1370,7 +1371,6 @@ export function dispatchFleetToAnomaly(
         position: coords.position,
         type: 4,
         mission: 14,
-        planetId: targetPlanetId,
         ships: shipsMap,
         shipId: primaryShipId,
         amount: primaryAmount,
@@ -1381,19 +1381,18 @@ export function dispatchFleetToAnomaly(
     console.debug('[OGameNexus Orion] Failed to set auto fleet sessionStorage:', err);
   }
 
-  const targetUrl = buildAnomalyFleetDispatchUrl(coords, shipsMap, undefined, targetPlanetId);
+  const targetUrl = buildAnomalyFleetDispatchUrl(coords, shipsMap);
   window.location.href = targetUrl;
 }
 
 /**
- * Convenience helper to dispatch multiple ships to an anomaly from a specific origin planet/moon.
+ * Convenience helper to dispatch multiple ships to an anomaly from the currently active planet/moon.
  */
 export function dispatchMultiFleetToAnomaly(
   coords: { galaxy?: number; system?: number; position?: number },
-  ships: Record<number, number>,
-  planetId?: string
+  ships: Record<number, number>
 ): void {
-  dispatchFleetToAnomaly(coords, ships, planetId);
+  dispatchFleetToAnomaly(coords, ships);
 }
 
 /**
@@ -3694,23 +3693,288 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
   });
 }
 
+function formatLithiumShort(n: number): string {
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+
+function formatShortWaitDuration(hours: number): string {
+  if (!isFinite(hours) || hours <= 0) return 'now';
+  const totalMin = Math.ceil(hours * 60);
+  if (totalMin < 60) return `~${totalMin}m`;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h >= 24) {
+    const d = Math.floor(h / 24);
+    const remH = h % 24;
+    return remH > 0 ? `~${d}d ${remH}h` : `~${d}d`;
+  }
+  return m > 0 ? `~${h}h ${String(m).padStart(2, '0')}m` : `~${h}h`;
+}
+
+function parseLithiumQuantityBar(): { currentLithium: number; storageCap: number; host: HTMLElement | null } {
+  const host = document.querySelector<HTMLElement>('#orionMission .orionLithiumBar, .orionLithiumBar')
+    || document.getElementById('lithiumQuantity');
+  if (!host) return { currentLithium: 0, storageCap: 0, host: null };
+
+  const amtEl = host.querySelector<HTMLElement>('.orionLithiumAmount');
+  const capEl = host.querySelector<HTMLElement>('.orionLithiumStorageCapacity');
+  if (amtEl) {
+    const rawAttr = amtEl.getAttribute('data-value');
+    const cur = rawAttr && /^\d+$/.test(rawAttr.trim())
+      ? parseInt(rawAttr.trim(), 10)
+      : parseOgameAmount(amtEl.textContent);
+    const cap = capEl ? parseOgameAmount((capEl.textContent || '').replace(/^\s*\/\s*/, '')) : 0;
+    return { currentLithium: cur, storageCap: cap, host };
+  }
+
+  const text = (host.textContent || '').trim();
+  const parts = text.split('/');
+  if (parts.length >= 2) {
+    const cur = parseOgameAmount(parts[0]);
+    const cap = parseOgameAmount(parts[1]);
+    return { currentLithium: cur, storageCap: cap, host };
+  }
+  return { currentLithium: parseOgameAmount(text), storageCap: 0, host };
+}
+
+async function injectMissionsRemainingLithiumBar(
+  entries: Array<{ el: HTMLElement; mission: OrionMissionData }>
+): Promise<void> {
+  // Strictly only on Missions tab (never Scanner tab)
+  if (document.getElementById('scannerResultTitle')) return;
+  const { currentLithium, storageCap, host } = parseLithiumQuantityBar();
+  if (!host || !host.parentElement) return;
+
+  // Include both ongoing missions AND completed missions still awaiting reward collection (1h grace period)
+  const relevant = entries.filter(({ el }) => {
+    const isCompleted = !!el.querySelector('.missionCompleted');
+    if (!isCompleted) return true;
+    const collectBtn = el.querySelector<HTMLButtonElement>('.collectRewards:not([disabled]), .actionCenter button.green:not([disabled])');
+    const completedCostEl = el.querySelector<HTMLElement>('.missionCompletedCost');
+    return Boolean(collectBtn || (completedCostEl && parseOgameAmount(completedCostEl.textContent) > 0));
+  });
+
+  if (relevant.length === 0) {
+    document.getElementById('nexus-missions-claim-lithium-bar')?.remove();
+    return;
+  }
+
+  // Ensure empire IAS total is available for exact Wave-1 formula fallback
+  if (!cachedEmpireAnomalyBonuses.iasLvl) {
+    await syncEmpireAnomalyBonuses().catch(() => {});
+  }
+  const liTotalPerHour = storageCap > 0 ? storageCap / 168 : 0;
+  const totalIasLevels = cachedEmpireAnomalyBonuses.iasLvl || 0;
+
+  let totalRemainingLi = 0;
+  let totalRemainingWaves = 0;
+  let hasUnknownCost = false;
+  const breakdownLines: string[] = [];
+
+  for (const { el, mission } of relevant) {
+    const isCompletedCard = !!el.querySelector('.missionCompleted');
+    let dbMission: AnomalyMission | undefined;
+    try {
+      if (mission.id) {
+        dbMission = await db.anomalyMissions.get(String(mission.id));
+      }
+    } catch {}
+
+    // Case 1: Completed mission in 1h grace period with uncollected rewards
+    if (isCompletedCard) {
+      const completedCostEl = el.querySelector<HTMLElement>('.missionCompletedCost');
+      const completedCost = parseOgameAmount(completedCostEl?.textContent) || (mission.lithiumCost >= 1000 ? mission.lithiumCost : 0);
+      if (completedCost <= 0) continue;
+
+      // Estimate uncollected wave count if we know per-wave cost from DB, otherwise count as 1 pending claim
+      const dbTotalWaves = Math.max(1, dbMission?.totalWaves || mission.totalWaves || 1);
+      const dbPerWave =
+        (dbMission?.waves || []).find((w) => (w.lithiumCost || 0) >= 1000)?.lithiumCost ||
+        (dbMission?.totalLithiumBudget && dbTotalWaves > 0 ? Math.round(dbMission.totalLithiumBudget / dbTotalWaves) : 0);
+      const pendingWaves = dbPerWave >= 1000 ? Math.max(1, Math.round(completedCost / dbPerWave)) : 1;
+
+      totalRemainingLi += completedCost;
+      totalRemainingWaves += pendingWaves;
+      const missionLabel = dbMission?.name || mission.name || 'Completed Anomaly';
+      const waveWord = pendingWaves === 1 ? 'wave' : 'waves';
+      breakdownLines.push(
+        `${missionLabel} (Ready to collect · ${pendingWaves} ${waveWord}): ${formatLithiumShort(completedCost)} Li`
+      );
+      continue;
+    }
+
+    // Case 2: Ongoing mission
+    const totalWaves = Math.max(1, mission.totalWaves || 1);
+    const currentWave = Math.max(1, Math.min(totalWaves, mission.currentWave || 1));
+    const hasCollectAction = hasActiveCollectRewardsButton(el);
+
+    const dbConfirmedCount = (dbMission?.waves || []).filter(
+      (w) => w.claimMethod === 'modal_confirmation' || (w.lithiumCost || 0) >= 1000
+    ).length;
+
+    // Resolve exact per-wave Lithium cost (language-independent CSS selectors & attributes first)
+    const rewardCostEl = el.querySelector<HTMLElement>('.rewardCostsValue');
+    const totalMissionCostFromDom = rewardCostEl
+      ? (parseOgameAmount(rewardCostEl.getAttribute('data-tooltip-title')) || parseOgameAmount(rewardCostEl.textContent))
+      : 0;
+    const domPerWaveCost = totalMissionCostFromDom >= 1000 ? Math.round(totalMissionCostFromDom / totalWaves) : 0;
+
+    const collectSub = el.querySelector('.collectRewards .btnSub, .actionCenter .btnSub, [class*="collect"] .btnSub');
+    const activeCollectCost = parseOgameAmount(collectSub?.textContent);
+    const dbWaveCost = (dbMission?.waves || []).find((w) => (w.lithiumCost || 0) >= 1000)?.lithiumCost || 0;
+    const dbBudgetPerWave =
+      (dbMission?.completionLithiumCost && totalWaves > 0 ? Math.round(dbMission.completionLithiumCost / totalWaves) : 0) ||
+      (dbMission?.totalLithiumBudget && totalWaves > 0 ? Math.round(dbMission.totalLithiumBudget / totalWaves) : 0);
+    const parsedCardPerWave =
+      mission.lithiumCost >= 1000
+        ? (totalWaves > 1 && mission.lithiumCost > 10_000_000 ? Math.round(mission.lithiumCost / totalWaves) : mission.lithiumCost)
+        : 0;
+    const formulaPerWave =
+      liTotalPerHour > 0 && totalIasLevels > 0 && mission.level > 0 && mission.stars > 0
+        ? Math.round((liTotalPerHour / 4) * (mission.level / totalIasLevels) * mission.stars)
+        : 0;
+
+    const perWaveCost =
+      domPerWaveCost ||
+      dbWaveCost ||
+      dbBudgetPerWave ||
+      parsedCardPerWave ||
+      formulaPerWave;
+
+    if (perWaveCost <= 0 && activeCollectCost <= 0) {
+      hasUnknownCost = true;
+      continue;
+    }
+
+    // In-flight + future waves = (totalWaves - currentWave + 1)
+    const futureWaves = Math.max(0, totalWaves - currentWave + 1);
+    let missionNeeded = 0;
+    let remainingWaves = futureWaves;
+
+    if (!hasCollectAction) {
+      // "No rewards available" (disabled button) -> all prior waves are already claimed
+      missionNeeded = futureWaves * perWaveCost;
+      remainingWaves = futureWaves;
+    } else if (activeCollectCost >= 1000) {
+      // Live pending stacked cost directly available on button subtitle
+      const pendingWaves = perWaveCost > 0 ? Math.max(1, Math.round(activeCollectCost / perWaveCost)) : 1;
+      remainingWaves = Math.min(totalWaves, pendingWaves + futureWaves);
+      missionNeeded = activeCollectCost + futureWaves * perWaveCost;
+    } else {
+      // Active green "Collect Rewards" button without subtitle:
+      // Count any prior waves NOT yet confirmed as claimed in DB
+      const alreadyClaimed = Math.min(Math.max(0, currentWave - 1), dbConfirmedCount);
+      remainingWaves = Math.max(1, totalWaves - alreadyClaimed);
+      missionNeeded = remainingWaves * perWaveCost;
+    }
+
+    if (missionNeeded <= 0) continue;
+
+    totalRemainingLi += missionNeeded;
+    totalRemainingWaves += remainingWaves;
+    const waveWord = remainingWaves === 1 ? 'wave' : 'waves';
+    const pendingTag = hasCollectAction ? ' · uncollected' : '';
+    breakdownLines.push(
+      `${mission.name || 'Anomaly'} (Lv ${mission.level || '?'} · ${remainingWaves}/${totalWaves} ${waveWord} left${pendingTag}): ${formatLithiumShort(missionNeeded)} Li`
+    );
+  }
+
+  if (totalRemainingLi <= 0) {
+    document.getElementById('nexus-missions-claim-lithium-bar')?.remove();
+    return;
+  }
+
+  const diff = currentLithium - totalRemainingLi;
+  const isShort = diff < 0;
+  const shortfall = isShort ? Math.abs(diff) : 0;
+  const waitStr = isShort && liTotalPerHour > 0 ? formatShortWaitDuration(shortfall / liTotalPerHour) : '';
+
+  const formattedRemaining = formatLithiumShort(totalRemainingLi);
+  const formattedDelta = formatLithiumShort(isShort ? shortfall : diff);
+  const formattedRate = liTotalPerHour > 0 ? formatLithiumShort(Math.round(liTotalPerHour)) : '';
+  const waveLabel = `${totalRemainingWaves} wave${totalRemainingWaves === 1 ? '' : 's'}`;
+
+  // Key on rendered display strings (not raw ticking currentLithium) so 1-second Li ticks don't churn the DOM
+  const barStateKey = `${formattedRemaining}_${totalRemainingWaves}_${formattedDelta}_${waitStr}_${isShort ? 's' : 'c'}_${formattedRate}_${breakdownLines.join('|')}`;
+  let bar = document.getElementById('nexus-missions-claim-lithium-bar');
+  if (bar && bar.getAttribute('data-nexus-bar-state') === barStateKey) {
+    return;
+  }
+
+  const liIconHtml = `<lithium-icon sq16="" icon-blue="" class="nexus-inline-li-icon"></lithium-icon>`;
+
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'nexus-missions-claim-lithium-bar';
+    bar.innerHTML = `
+      <span class="nexus-missions-claim-li-label"></span>
+      <span class="nexus-missions-claim-li-val"><span class="nexus-li-num"></span> ${liIconHtml}</span>
+      <span class="nexus-missions-claim-li-sep">·</span>
+      <span class="nexus-missions-claim-li-status"><span class="nexus-li-status-prefix"></span><span class="nexus-li-status-num"></span> ${liIconHtml}<span class="nexus-li-status-suffix"></span></span>
+    `;
+    host.parentElement.insertBefore(bar, host.nextSibling);
+  }
+
+  bar.setAttribute('data-nexus-bar-state', barStateKey);
+  bar.className = `nexus-missions-claim-li-bar nexus-tooltip-trigger ogl_ready${isShort ? ' is-short' : ''}`;
+
+  // Update text nodes in-place without destroying hovered children (prevents tooltip blinking)
+  const labelEl = bar.querySelector<HTMLElement>('.nexus-missions-claim-li-label');
+  const valNumEl = bar.querySelector<HTMLElement>('.nexus-li-num');
+  const statusEl = bar.querySelector<HTMLElement>('.nexus-missions-claim-li-status');
+  const statusPrefixEl = bar.querySelector<HTMLElement>('.nexus-li-status-prefix');
+  const statusNumEl = bar.querySelector<HTMLElement>('.nexus-li-status-num');
+  const statusSuffixEl = bar.querySelector<HTMLElement>('.nexus-li-status-suffix');
+
+  if (labelEl) labelEl.textContent = `Claim Remaining (${waveLabel}):`;
+  if (valNumEl) valNumEl.textContent = formattedRemaining;
+  if (statusEl) statusEl.className = `nexus-missions-claim-li-status ${isShort ? 'short' : 'covered'}`;
+  if (statusPrefixEl) statusPrefixEl.textContent = isShort ? 'Short ' : '✓ Covered (+';
+  if (statusNumEl) statusNumEl.textContent = formattedDelta;
+  if (statusSuffixEl) statusSuffixEl.textContent = isShort ? (waitStr ? ` (${waitStr})` : '') : ' surplus)';
+
+  const rateNote = formattedRate ? `Production: ${formattedRate} Li/h` : '';
+  const summaryFooter = isShort
+    ? `Shortfall: ${formattedDelta} Li${waitStr ? ` — ready in ${waitStr}` : ''}`
+    : `Surplus after claiming all waves: +${formattedDelta} Li`;
+  const approxNote = hasUnknownCost ? ' (some mission costs pending)' : '';
+  const tipBody = [
+    ...breakdownLines,
+    `Total needed: ${formattedRemaining} Li${approxNote}`,
+    summaryFooter,
+    ...(rateNote ? [rateNote] : [])
+  ].join('\n');
+
+  bar.setAttribute('data-nexus-tooltip-title', `Remaining Claim Lithium | ${tipBody}`);
+}
+
 export async function initOrionMissionEnhancer(): Promise<void> {
   if (!isExtensionStillValid()) return;
+  initOrionNativeTooltipEngine();
   const collectOverlay = document.querySelector<HTMLElement>('.orionCollectRewards');
   if (collectOverlay) {
     enhanceCollectRewardsOverlay(collectOverlay);
   }
 
   const missionElements = document.querySelectorAll<HTMLElement>('.anomalyMission');
-  if (missionElements.length === 0) return;
+  if (missionElements.length === 0) {
+    document.getElementById('nexus-missions-claim-lithium-bar')?.remove();
+    return;
+  }
 
   const cargoCaps = await getPlayerCargoCapabilities();
   const lcPlayerCap = cargoCaps.lcCapacity;
   const scPlayerCap = cargoCaps.scCapacity;
+  const parsedEntries: Array<{ el: HTMLElement; mission: OrionMissionData }> = [];
 
   missionElements.forEach((el) => {
     const mission = parseMissionElement(el, cargoCaps);
     if (!mission) return;
+    parsedEntries.push({ el, mission });
 
     // Calculate exact required ships to satisfy 100% of peak wave cargo demand
     const neededLC = mission.maxWaveCargo > 0
@@ -3783,6 +4047,9 @@ export async function initOrionMissionEnhancer(): Promise<void> {
     syncAnomalyMissionToDb(el, mission);
   });
 
+  // Render remaining claim Lithium & time-until-claimable bar under #lithiumQuantity
+  injectMissionsRemainingLithiumBar(parsedEntries).catch(() => {});
+
   // Reconcile disappeared active missions: Any in_progress mission for this player/universe not in the DOM has concluded!
   const visibleMissionIds = new Set<string>();
   missionElements.forEach((el) => {
@@ -3832,7 +4099,7 @@ export async function initOrionMissionEnhancer(): Promise<void> {
   }
 }
 
-export type ScannerRankingMode = 'recommended' | 'yield' | 'speed';
+export type ScannerRankingMode = 'yield' | 'speed' | 'level';
 
 function escapeHtml(str: string): string {
   return str
@@ -3970,36 +4237,101 @@ export interface PlayerClassIntel {
   pvpBoostPct: number;
 }
 
-function getInitialPlayerClassIntel(): PlayerClassIntel {
+function getPlayerClassIntelStorageKey(): string | null {
   try {
-    const raw = localStorage.getItem('ognexus_player_class_intel');
+    const pid = document.querySelector<HTMLMetaElement>('meta[name="ogame-player-id"]')?.content?.trim() || '';
+    const uni = cleanUniverseId(document.querySelector<HTMLMetaElement>('meta[name="ogame-universe"]')?.content?.trim() || '');
+    if (!pid) return null;
+    return `ognexus_player_class_intel_${uni || 'default'}_${pid}`;
+  } catch {
+    return null;
+  }
+}
+
+function buildPlayerClassIntel(playerClass: number, t18BonusPct: number): PlayerClassIntel {
+  const safeT18 = (typeof t18BonusPct === 'number' && isFinite(t18BonusPct) && t18BonusPct >= 0 && t18BonusPct <= 500)
+    ? t18BonusPct
+    : 0;
+  const isGeneral = playerClass === 2;
+  const t18Factor = 1 + (safeT18 / 100);
+
+  // Discoverer / Collector / None: PvE = 1.0x, PvP = 2.0x (0% General boost)
+  // General: PvE = 1.0 * (1 + 0.50 * t18Factor), PvP = 2.0 * (1 + 1.00 * t18Factor)
+  const pveBoostPct = isGeneral ? 50 * t18Factor : 0;
+  const pvpBoostPct = isGeneral ? 100 * t18Factor : 0;
+  const pveMultiplier = isGeneral ? 1.0 * (1 + pveBoostPct / 100) : 1.0;
+  const pvpMultiplier = isGeneral ? 2.0 * (1 + pvpBoostPct / 100) : 2.0;
+
+  const className =
+    playerClass === 1 ? 'Collector' :
+    playerClass === 2 ? 'General' :
+    playerClass === 3 ? 'Discoverer' : 'None';
+
+  return {
+    playerClass,
+    className,
+    isGeneral,
+    t18BonusPct: safeT18,
+    pveMultiplier,
+    pvpMultiplier,
+    pveBoostPct,
+    pvpBoostPct,
+  };
+}
+
+export function detectPlayerClassFromDom(): number | null {
+  try {
+    const classContainer = document.querySelector('#characterclass, .characterclass');
+    if (!classContainer) return null;
+
+    const sprite = classContainer.querySelector('.sprite');
+    if (sprite) {
+      if (sprite.classList.contains('warrior') || sprite.classList.contains('general')) return 2;
+      if (sprite.classList.contains('miner') || sprite.classList.contains('collector')) return 1;
+      if (sprite.classList.contains('explorer') || sprite.classList.contains('discoverer')) return 3;
+      if (sprite.classList.contains('none') || sprite.classList.contains('noclass')) return 0;
+    }
+    if (classContainer.querySelector('.warrior, .general') || classContainer.classList.contains('warrior') || classContainer.classList.contains('general')) {
+      return 2;
+    }
+    if (classContainer.querySelector('.miner, .collector') || classContainer.classList.contains('miner') || classContainer.classList.contains('collector')) {
+      return 1;
+    }
+    if (classContainer.querySelector('.explorer, .discoverer') || classContainer.classList.contains('explorer') || classContainer.classList.contains('discoverer')) {
+      return 3;
+    }
+    if (classContainer.querySelector('.none, .noclass') || classContainer.classList.contains('none') || classContainer.classList.contains('noclass')) {
+      return 0;
+    }
+    // Container exists on page but sprite class is unrecognized (e.g. custom skin) -> allow DB fallback
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getInitialPlayerClassIntel(): PlayerClassIntel {
+  const domClass = detectPlayerClassFromDom();
+  let cachedClass: number | null = null;
+  let cachedT18 = 0;
+
+  try {
+    const storageKey = getPlayerClassIntelStorageKey();
+    const raw = storageKey ? localStorage.getItem(storageKey) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.t18BonusPct === 'number') {
-        // Sanity guard: High-end Mechan accounts (15+ planets with leveled T18 & lifeform bonuses)
-        // can legitimately exceed 20%–100%+, so only discard obviously corrupt values (>500%).
-        if (parsed.t18BonusPct > 500 || parsed.t18BonusPct < 0) {
-          const isGeneral = parsed.isGeneral ?? (parsed.playerClass === 2);
-          parsed.t18BonusPct = 0;
-          parsed.pvpMultiplier = isGeneral ? 4.0 : 2.0;
-          parsed.pveMultiplier = isGeneral ? 1.5 : 1.0;
-          parsed.pvpBoostPct = isGeneral ? 100 : 0;
-          parsed.pveBoostPct = isGeneral ? 50 : 0;
-        }
-        return parsed;
+      if (parsed && typeof parsed.t18BonusPct === 'number' && parsed.t18BonusPct >= 0 && parsed.t18BonusPct <= 500) {
+        cachedT18 = parsed.t18BonusPct;
+      }
+      if (parsed && typeof parsed.playerClass === 'number') {
+        cachedClass = parsed.playerClass;
       }
     }
   } catch {}
-  return {
-    playerClass: 2, // Assume General by default in Orion combat context
-    className: 'General',
-    isGeneral: true,
-    t18BonusPct: 0,
-    pveMultiplier: 1.5,
-    pvpMultiplier: 4.0,
-    pveBoostPct: 50,
-    pvpBoostPct: 100,
-  };
+
+  // Live DOM class always takes precedence; unknown defaults to 0 (None, 1.0x/2.0x), never General
+  const resolvedClass = domClass !== null ? domClass : (cachedClass !== null ? cachedClass : 0);
+  return buildPlayerClassIntel(resolvedClass, cachedT18);
 }
 
 let cachedPlayerClassIntel: PlayerClassIntel = getInitialPlayerClassIntel();
@@ -4008,47 +4340,22 @@ if (typeof window !== 'undefined') {
   syncPlayerClassAndT18Bonus().catch(() => {});
 }
 
-export function detectPlayerClassFromDom(): number {
-  try {
-    const classContainer = document.querySelector('#characterclass, .characterclass');
-    if (classContainer) {
-      const sprite = classContainer.querySelector('.sprite');
-      if (sprite) {
-        if (sprite.classList.contains('warrior') || sprite.classList.contains('general')) return 2;
-        if (sprite.classList.contains('miner') || sprite.classList.contains('collector')) return 1;
-        if (sprite.classList.contains('explorer') || sprite.classList.contains('discoverer')) return 3;
-      }
-      if (classContainer.querySelector('.warrior, .general') || classContainer.classList.contains('warrior') || classContainer.classList.contains('general')) {
-        return 2;
-      }
-      if (classContainer.querySelector('.miner, .collector') || classContainer.classList.contains('miner') || classContainer.classList.contains('collector')) {
-        return 1;
-      }
-      if (classContainer.querySelector('.explorer, .discoverer') || classContainer.classList.contains('explorer') || classContainer.classList.contains('discoverer')) {
-        return 3;
-      }
-    }
-  } catch {
-    // Ignore DOM query errors
-  }
-  return 2; // Default to General
-}
-
 export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
   const domClass = detectPlayerClassFromDom();
-  let playerClass = domClass;
+  let playerClass: number | null = domClass;
   let t18BonusPct = cachedPlayerClassIntel.t18BonusPct || 0;
   if (t18BonusPct > 500 || t18BonusPct < 0) t18BonusPct = 0;
 
   try {
-    const metaPlayerId = document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content') || '';
+    const metaPlayerId = document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content')?.trim() || '';
+    const metaUniverse = cleanUniverseId(document.querySelector('meta[name="ogame-universe"]')?.getAttribute('content')?.trim() || '');
 
     // 1. First, ask the background worker (which holds the extension's authoritative Dexie database)
     let syncedFromBackground = false;
     if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime.sendMessage) {
       try {
         const bgRes = await new Promise<any>((resolve) => {
-          chrome.runtime.sendMessage({ type: "GET_PLAYER_CLASS_INTEL", playerId: metaPlayerId }, (res) => {
+          chrome.runtime.sendMessage({ type: "GET_PLAYER_CLASS_INTEL", playerId: metaPlayerId, universe: metaUniverse }, (res) => {
             if (chrome.runtime.lastError || !res) {
               resolve(null);
             } else {
@@ -4058,7 +4365,8 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
         });
 
         if (bgRes && bgRes.success) {
-          if (typeof bgRes.playerClass === 'number') {
+          // Only use DB playerClass if live DOM did not resolve a class
+          if (playerClass === null && typeof bgRes.playerClass === 'number') {
             playerClass = bgRes.playerClass;
           }
           if (typeof bgRes.t18BonusPct === 'number') {
@@ -4071,34 +4379,32 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
       }
     }
 
-    // 2. Fallback to local IndexedDB if background query did not respond
-    if (!syncedFromBackground) {
-      let account = null;
-      if (metaPlayerId) {
-        account = (await db.accounts.get(String(metaPlayerId))) || (await db.accounts.get(Number(metaPlayerId) as any));
+    // 2. Fallback to local IndexedDB if background query did not respond (strictly scoped by playerId + universe)
+    if (!syncedFromBackground && metaPlayerId) {
+      let account = (await db.accounts.get(String(metaPlayerId))) || (await db.accounts.get(Number(metaPlayerId) as any));
+      if (account && metaUniverse && account.universe && !isSameUniverse(account.universe, metaUniverse)) {
+        account = undefined;
       }
-      if (!account) {
-        account = (await db.accounts.orderBy('lastSeen').reverse().first()) || (await db.accounts.toCollection().last());
-      }
-      if (!account) {
+      if (!account && metaUniverse) {
         const allAccs = await db.accounts.toArray();
-        account = allAccs[0] || null;
+        account = allAccs.find(
+          (a) => String(a.playerId).trim() === metaPlayerId && (!a.universe || isSameUniverse(a.universe, metaUniverse))
+        );
       }
-      if (account && typeof account.playerClass === 'number') {
+      if (playerClass === null && account && typeof account.playerClass === 'number') {
         playerClass = account.playerClass;
       }
 
       const allPlanets = await db.planets.toArray();
-      const targetPlayerId = String(account?.playerId || metaPlayerId || '').trim();
-      let planets: any[] = [];
-      if (targetPlayerId) {
-        planets = allPlanets.filter((p) => String(p.playerId).trim() === targetPlayerId && p.type !== 'moon');
-      }
-      if (!planets || planets.length === 0) {
-        planets = allPlanets.filter(p => p.type !== 'moon');
-      }
+      const planets = allPlanets.filter((p) => {
+        if (p.type === 'moon') return false;
+        if (String(p.playerId).trim() !== metaPlayerId) return false;
+        const pUni = (p as any).universe;
+        if (metaUniverse && pUni && !isSameUniverse(String(pUni), metaUniverse)) return false;
+        return true;
+      });
 
-      if (planets && planets.length > 0) {
+      if (planets.length > 0) {
         let calculatedBonus = 0;
         for (const p of planets) {
           const techMult = getPlanetTechMultiplier(p, account);
@@ -4106,8 +4412,9 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
           if (Array.isArray(setups)) {
             for (const s of setups) {
               if (!s) continue;
-              const rawId = Number(s?.selectedTechId ?? s?.techId ?? s?.id);
-              const lvl = Number(s?.level ?? 0);
+              const sAny = s as any;
+              const rawId = Number(sAny?.selectedTechId ?? sAny?.techId ?? sAny?.id);
+              const lvl = Number(sAny?.level ?? 0);
               if (lvl <= 0) continue;
 
               const tech = getLfTech(rawId);
@@ -4117,47 +4424,31 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
             }
           }
         }
-        if (calculatedBonus > 0 || !syncedFromBackground) {
-          t18BonusPct = Math.round(calculatedBonus * 100) / 100;
-        }
+        t18BonusPct = Math.round(calculatedBonus * 100) / 100;
+      } else {
+        t18BonusPct = 0;
       }
     }
   } catch (err) {
     console.debug('[Orion] Failed to sync player class & T18 tech bonus:', err);
   }
 
-  const isGeneral = playerClass === 2;
-  const t18Factor = 1 + (t18BonusPct / 100);
-
-  // Discoverer / Collector: PvE = 1.0x, PvP = 2.0x (0% combat boost)
-  // General: PvE = 1.0 * (1 + 0.50 * t18Factor), PvP = 2.0 * (1 + 1.00 * t18Factor)
-  const pveBoostPct = isGeneral ? 50 * t18Factor : 0;
-  const pvpBoostPct = isGeneral ? 100 * t18Factor : 0;
-  const pveMultiplier = isGeneral ? 1.0 * (1 + pveBoostPct / 100) : 1.0;
-  const pvpMultiplier = isGeneral ? 2.0 * (1 + pvpBoostPct / 100) : 2.0;
-
-  const className = playerClass === 1 ? 'Collector' : playerClass === 3 ? 'Discoverer' : 'General';
+  const finalPlayerClass = playerClass !== null ? playerClass : 0;
 
   const prevBonus = cachedPlayerClassIntel.t18BonusPct;
   const prevClass = cachedPlayerClassIntel.playerClass;
 
-  cachedPlayerClassIntel = {
-    playerClass,
-    className,
-    isGeneral,
-    t18BonusPct,
-    pveMultiplier,
-    pvpMultiplier,
-    pveBoostPct,
-    pvpBoostPct,
-  };
+  cachedPlayerClassIntel = buildPlayerClassIntel(finalPlayerClass, t18BonusPct);
 
   try {
-    localStorage.setItem('ognexus_player_class_intel', JSON.stringify(cachedPlayerClassIntel));
+    const storageKey = getPlayerClassIntelStorageKey();
+    if (storageKey) {
+      localStorage.setItem(storageKey, JSON.stringify(cachedPlayerClassIntel));
+    }
   } catch {}
 
   // If the intel changed (e.g. T18 bonus resolved from DB or class changed), re-render scanner cards with updated tooltips!
-  if (prevBonus !== t18BonusPct || prevClass !== playerClass) {
+  if (prevBonus !== cachedPlayerClassIntel.t18BonusPct || prevClass !== cachedPlayerClassIntel.playerClass) {
     const scannerContainer = document.querySelector<HTMLElement>(
       '#scanner, #scannerResult, #orionscanner, .scannerHolder, #scannerResultHolder, #content'
     );
@@ -4171,6 +4462,7 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
 
 export interface EmpireAnomalyBonuses {
   coloniesCount: number;
+  iasLvl?: number;
   metalLvl: number;
   metalBonusPct: number;
   crystalLvl: number;
@@ -4976,7 +5268,7 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
   const isDeliveryMission = missionMeta?.isDelivery ?? isDelivery;
 
   const intel = cachedPlayerClassIntel;
-  const envMult = params.environment === 'pvp' ? (intel?.pvpMultiplier || 4.0) : (intel?.pveMultiplier || 1.5);
+  const envMult = params.environment === 'pvp' ? (intel?.pvpMultiplier || 2.0) : (intel?.pveMultiplier || 1.0);
 
   const highTierBaseBudget = params.lithiumCost * 0.306 * waveFactor * archetypeMultiplier * envMult;
   const lowTierBaseBudget = highTierBaseBudget * 0.375;
@@ -5297,40 +5589,811 @@ function triggerFileDownload(content: string, filename: string, mimeType: string
 }
 
 /**
- * Injects or updates the native-styled Ranking Switcher card directly inside #scannerResultHolder,
- * always sitting at the top above all scanned mission cards.
+ * Injects or updates the native-styled Ranking Switcher card directly ABOVE #scannerResultHolder
+ * (as a sibling, never inside #scannerResultHolder) so external addons like EasyPTRE that rebuild
+ * or reorder #scannerResultHolder can never delete or detach Nexus's sort bar.
  */
+function isScannerSortEnabled(): boolean {
+  try {
+    return localStorage.getItem('ognexus_orion_scanner_sort_enabled') !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+const DEFAULT_PAST_LITHIUM_YIELD_COUNT = 30;
+
+function getPastLithiumYieldCountStorageKey(): string {
+  const pid = document.querySelector<HTMLMetaElement>('meta[name="ogame-player-id"]')?.content?.trim() || '';
+  const uni = document.querySelector<HTMLMetaElement>('meta[name="ogame-universe"]')?.content?.trim() || '';
+  if (uni && pid) return `ognexus_orion_past_yield_count_${uni}_${pid}`;
+  if (pid) return `ognexus_orion_past_yield_count_${pid}`;
+  return 'ognexus_orion_past_yield_count';
+}
+
+function getConfiguredPastYieldCount(): number {
+  try {
+    const raw = localStorage.getItem(getPastLithiumYieldCountStorageKey());
+    if (raw) {
+      const n = parseInt(raw, 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 2000) return n;
+    }
+  } catch {}
+  return DEFAULT_PAST_LITHIUM_YIELD_COUNT;
+}
+
+function setConfiguredPastYieldCount(count: number): number {
+  const clamped = Math.max(1, Math.min(2000, Math.floor(count || DEFAULT_PAST_LITHIUM_YIELD_COUNT)));
+  try {
+    localStorage.setItem(getPastLithiumYieldCountStorageKey(), String(clamped));
+  } catch {}
+  return clamped;
+}
+
+type PastYieldDisplayMode = 'cutoff' | 'claim' | 'effective';
+
+const PAST_YIELD_MODE_KEY = 'ognexus_orion_past_yield_mode';
+const ADVISOR_FILTER_KEY = 'ognexus_orion_advisor_filter';
+
+function getConfiguredPastYieldMode(): PastYieldDisplayMode {
+  try {
+    const raw = localStorage.getItem(PAST_YIELD_MODE_KEY);
+    if (raw === 'cutoff' || raw === 'effective' || raw === 'claim') return raw;
+  } catch {}
+  return 'cutoff';
+}
+
+function setConfiguredPastYieldMode(mode: PastYieldDisplayMode): PastYieldDisplayMode {
+  try {
+    localStorage.setItem(PAST_YIELD_MODE_KEY, mode);
+  } catch {}
+  return mode;
+}
+
+function getConfiguredAdvisorFilter(): OrionPlaystyleFilter {
+  try {
+    const raw = localStorage.getItem(ADVISOR_FILTER_KEY);
+    if (
+      raw === 'pvp_combat' ||
+      raw === 'pvp_delivery' ||
+      raw === 'pve_combat' ||
+      raw === 'pve_delivery'
+    ) {
+      return raw;
+    }
+  } catch {}
+  return 'all';
+}
+
+function setConfiguredAdvisorFilter(mode: OrionPlaystyleFilter): OrionPlaystyleFilter {
+  try {
+    localStorage.setItem(ADVISOR_FILTER_KEY, mode);
+  } catch {}
+  return mode;
+}
+
+interface PastLithiumYieldStats {
+  weightedYield: number | null;
+  effectiveYield: number | null;
+  totalScanLithium: number;
+  totalClaimLithium: number;
+  scanCount: number;
+  scanSharePct: number;
+  usedCount: number;
+  totalAvailable: number;
+  requestedCount: number;
+}
+
+let cachedPastYieldStats: PastLithiumYieldStats | null = null;
+let lastPastYieldFetchTs = 0;
+
+let cachedScanAdvisor: OrionScanCutoffResult | null = null;
+let lastScanAdvisorFetchTs = 0;
+let lastScanAdvisorKey = '';
+let lastScanButtonClickTs = 0;
+
+function readScannerMaxResultsFromDom(): number {
+  try {
+    const host = document.querySelector<HTMLElement>('#scanner, #searchGalaxy, #content');
+    if (host) {
+      const text = host.textContent || '';
+      const match = text.match(/Max\.?\s*Results\s*:\s*(\d+)/i);
+      if (match) {
+        const val = parseInt(match[1], 10);
+        if (val >= 1 && val <= 15) return val;
+      }
+    }
+  } catch {}
+  return 5;
+}
+
+function fetchOrionScanAdvisor(forceRefresh = false): Promise<OrionScanCutoffResult | null> {
+  return new Promise((resolve) => {
+    const maxResults = readScannerMaxResultsFromDom();
+    const filterMode = getConfiguredAdvisorFilter();
+    const settings = parseCurrentScannerSettings();
+    const key = `${maxResults}_${filterMode}_${settings.scanLevelSetting || 0}`;
+
+    if (!forceRefresh && cachedScanAdvisor && lastScanAdvisorKey === key && (Date.now() - lastScanAdvisorFetchTs < 20_000)) {
+      resolve(cachedScanAdvisor);
+      return;
+    }
+
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+        resolve(cachedScanAdvisor);
+        return;
+      }
+      const playerId = document.querySelector<HTMLMetaElement>('meta[name="ogame-player-id"]')?.content?.trim() || '';
+      const universe = document.querySelector<HTMLMetaElement>('meta[name="ogame-universe"]')?.content?.trim() || '';
+      chrome.runtime.sendMessage(
+        {
+          type: 'GET_ORION_SCAN_ADVISOR',
+          playerId,
+          universe,
+          maxResults,
+          filterMode,
+          currentScanCost: settings.scanCostLithium || 0,
+          currentMaxLevel: settings.scanLevelSetting || 0,
+        },
+        (res) => {
+          void chrome.runtime.lastError;
+          if (res && res.success && res.advisor) {
+            cachedScanAdvisor = res.advisor;
+            lastScanAdvisorFetchTs = Date.now();
+            lastScanAdvisorKey = key;
+            resolve(res.advisor);
+          } else {
+            resolve(cachedScanAdvisor);
+          }
+        }
+      );
+    } catch {
+      resolve(cachedScanAdvisor);
+    }
+  });
+}
+
+/**
+ * Passively detects real server-confirmed Orion scans via OGame's temporary
+ * `<span class="lithiumSpentIndicator">-361,810</span>` DOM element (0 network calls).
+ */
+function initOrionScanSpendObserver(): void {
+  if (typeof window === 'undefined' || (window as any).__nexusOrionScanSpendObserverAttached) {
+    return;
+  }
+  (window as any).__nexusOrionScanSpendObserverAttached = true;
+
+  // Track clicks on the Scan button to cross-validate `.lithiumSpentIndicator`
+  document.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    const btn = target.closest<HTMLElement>(
+      '#scanButton, .scanButton, button[onclick*="scan"], #scanner gradient-button button, #searchGalaxy gradient-button button'
+    );
+    if (btn && !btn.classList.contains('discoverButton')) {
+      lastScanButtonClickTs = Date.now();
+    }
+  }, true);
+
+  const handleSpentIndicator = (el: HTMLElement) => {
+    // Only log when on the Scanner view
+    const isScannerView = Boolean(
+      document.getElementById('scannerResultTitle') ||
+      document.getElementById('scannerResultHolder') ||
+      document.getElementById('scanCostValue')
+    );
+    if (!isScannerView) return;
+
+    const rawText = (el.textContent || '').trim();
+    const spentLithium = Math.abs(parseOgameAmount(rawText));
+    if (!spentLithium || spentLithium <= 0) return;
+
+    const nowTs = Date.now();
+    const lastLoggedTs = Number(el.getAttribute('data-nexus-scan-logged-ts') || '0');
+    if (nowTs - lastLoggedTs < 1500) return;
+
+    const settings = parseCurrentScannerSettings();
+    const expectedScanCost = settings.scanCostLithium || 0;
+    const matchesScanCost = expectedScanCost > 0 && Math.abs(spentLithium - expectedScanCost) <= Math.max(50, expectedScanCost * 0.01);
+    const clickedScanRecently = nowTs - lastScanButtonClickTs <= 6000;
+
+    // Require either an exact match with #scanCostValue OR a recent Scan button click
+    if (!matchesScanCost && !clickedScanRecently) return;
+
+    el.setAttribute('data-nexus-scan-logged-ts', String(nowTs));
+
+    const universe = document.querySelector<HTMLMetaElement>('meta[name="ogame-universe"]')?.content?.trim() || '';
+    const playerId = document.querySelector<HTMLMetaElement>('meta[name="ogame-player-id"]')?.content?.trim() || '';
+    const scanTs = nowTs;
+
+    // Wait briefly for #scannerResultHolder to finish rendering so resultsCount is accurate
+    setTimeout(() => {
+      try {
+        if (typeof chrome === 'undefined' || !chrome.runtime?.id) return;
+        const resultsCount = document.querySelectorAll('#scannerResultHolder .scannerResultCard:not(#nexus-scanner-ranking-card)').length;
+        chrome.runtime.sendMessage(
+          {
+            type: 'LOG_ORION_SCAN',
+            payload: {
+              universe,
+              playerId,
+              timestamp: scanTs,
+              scanLevel: settings.scanLevelSetting || 0,
+              scanRange: settings.scanRangeSystems || 0,
+              scanCostLithium: spentLithium,
+              resultsCount,
+            },
+          },
+          () => {
+            void chrome.runtime.lastError;
+            cachedPastYieldStats = null;
+            lastPastYieldFetchTs = 0;
+            cachedScanAdvisor = null;
+            lastScanAdvisorFetchTs = 0;
+            injectPastLithiumYieldBadge(true);
+          }
+        );
+      } catch {}
+    }, 450);
+  };
+
+  const scanNodeForIndicator = (node: Node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+    if (el.classList?.contains('lithiumSpentIndicator')) {
+      handleSpentIndicator(el);
+      return;
+    }
+    const found = el.querySelectorAll?.<HTMLElement>('.lithiumSpentIndicator');
+    if (found && found.length > 0) {
+      found.forEach(handleSpentIndicator);
+    }
+  };
+
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.type === 'childList') {
+        m.addedNodes.forEach(scanNodeForIndicator);
+      } else if (m.type === 'characterData') {
+        const parentEl = m.target.parentElement;
+        if (parentEl?.classList?.contains('lithiumSpentIndicator')) {
+          handleSpentIndicator(parentEl);
+        }
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
+function fetchPastLithiumYieldStats(count: number): Promise<PastLithiumYieldStats> {
+  return new Promise((resolve) => {
+    const fallback: PastLithiumYieldStats = {
+      weightedYield: null,
+      effectiveYield: null,
+      totalScanLithium: 0,
+      totalClaimLithium: 0,
+      scanCount: 0,
+      scanSharePct: 0,
+      usedCount: 0,
+      totalAvailable: 0,
+      requestedCount: count
+    };
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+        resolve(fallback);
+        return;
+      }
+      const playerId = document.querySelector<HTMLMetaElement>('meta[name="ogame-player-id"]')?.content?.trim() || '';
+      const universe = document.querySelector<HTMLMetaElement>('meta[name="ogame-universe"]')?.content?.trim() || '';
+      chrome.runtime.sendMessage(
+        { type: 'GET_PAST_LITHIUM_YIELD', playerId, universe, count },
+        (res) => {
+          void chrome.runtime.lastError;
+          if (res && res.success) {
+            resolve({
+              weightedYield: typeof res.weightedYield === 'number' ? res.weightedYield : null,
+              effectiveYield: typeof res.effectiveYield === 'number' ? res.effectiveYield : null,
+              totalScanLithium: Number(res.totalScanLithium) || 0,
+              totalClaimLithium: Number(res.totalClaimLithium) || 0,
+              scanCount: Number(res.scanCount) || 0,
+              scanSharePct: Number(res.scanSharePct) || 0,
+              usedCount: Number(res.usedCount) || 0,
+              totalAvailable: Number(res.totalAvailable) || 0,
+              requestedCount: Number(res.requestedCount) || count
+            });
+          } else {
+            resolve(fallback);
+          }
+        }
+      );
+    } catch {
+      resolve(fallback);
+    }
+  });
+}
+
+function openPastLithiumYieldModal(onSaved: (stats: PastLithiumYieldStats) => void): void {
+  document.getElementById('nexus-past-yield-modal-overlay')?.remove();
+
+  const currentCount = getConfiguredPastYieldCount();
+  let draftCount = currentCount;
+  let draftDisplayMode = getConfiguredPastYieldMode();
+  let draftFilterMode = getConfiguredAdvisorFilter();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'nexus-past-yield-modal-overlay';
+  overlay.className = 'nexus-past-yield-overlay';
+
+  const closeModal = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    overlay.remove();
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') closeModal();
+  };
+  document.addEventListener('keydown', onKeyDown);
+
+  const initMaxResults = readScannerMaxResultsFromDom();
+  const initSettings = parseCurrentScannerSettings();
+  const initScanCostStr = initSettings.scanCostLithium && initSettings.scanCostLithium > 0
+    ? `${formatLithiumShort(initSettings.scanCostLithium)} Lithium`
+    : 'current';
+
+  overlay.innerHTML = `
+    <div class="nexus-past-yield-modal nexus-py-v2" role="dialog" aria-modal="true" aria-labelledby="nexus-past-yield-heading">
+      <div class="nexus-py-v2-head">
+        <div>
+          <h3 id="nexus-past-yield-heading" class="nexus-past-yield-title">Scanner Yield &amp; Verdict Settings</h3>
+          <div class="nexus-py-v2-sub">Optimal cutoff guides future scans · Past yield tracks history</div>
+        </div>
+        <button type="button" class="nexus-past-yield-close" aria-label="Close">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="nexus-py-v2-body">
+        <!-- ZONE 1: FORWARD-LOOKING OPTIMAL CUTOFF -->
+        <div class="nexus-py-zone nexus-py-zone-cutoff">
+          <div class="nexus-py-zone-head">
+            <span class="nexus-py-zone-kicker violet">What to Take Now · Optimal Cutoff</span>
+            <span id="nexus-past-yield-scanned-meta" class="nexus-py-zone-meta">—</span>
+          </div>
+          <div class="nexus-py-cutoff-hero">
+            <div class="nexus-py-cutoff-num-wrap">
+              <span id="nexus-past-yield-cutoff-val" class="nexus-py-cutoff-val">—</span>
+              <span class="nexus-py-cutoff-unit">MSU / Lithium</span>
+            </div>
+          </div>
+          <div class="nexus-py-cutoff-explain">
+            Forward-looking rule based on your <strong>${initScanCostStr}</strong> scan cost &amp; ${initMaxResults} results/scan. Past scans never penalize this cutoff.
+          </div>
+          <div class="nexus-py-mini-label">Playstyle Filter</div>
+          <div class="nexus-py-filter-strip" id="nexus-advisor-filter-group">
+            <button type="button" class="nexus-py-strip-pill is-all t-all ${draftFilterMode === 'all' ? 'active' : ''}" data-filter="all">All</button>
+            <button type="button" class="nexus-py-strip-pill t-pvp_combat ${draftFilterMode === 'pvp_combat' ? 'active' : ''}" data-filter="pvp_combat">PvP Combat</button>
+            <button type="button" class="nexus-py-strip-pill t-pvp_delivery ${draftFilterMode === 'pvp_delivery' ? 'active' : ''}" data-filter="pvp_delivery">PvP Delivery</button>
+            <button type="button" class="nexus-py-strip-pill t-pve_combat ${draftFilterMode === 'pve_combat' ? 'active' : ''}" data-filter="pve_combat">PvE Combat</button>
+            <button type="button" class="nexus-py-strip-pill t-pve_delivery ${draftFilterMode === 'pve_delivery' ? 'active' : ''}" data-filter="pve_delivery">PvE Delivery</button>
+          </div>
+        </div>
+
+        <!-- ZONE 2: BACKWARD-LOOKING PAST PERFORMANCE -->
+        <div class="nexus-py-zone">
+          <div class="nexus-py-zone-head">
+            <span class="nexus-py-zone-kicker">Your Past Performance (Last <span id="nexus-past-yield-desc-n">${currentCount}</span> Missions)</span>
+            <span id="nexus-past-yield-preview-sub" class="nexus-py-zone-meta">Loading...</span>
+          </div>
+
+          <div class="nexus-py-stat-grid">
+            <div class="nexus-py-stat-card">
+              <span class="nexus-py-stat-label">Claim MSU / Lithium</span>
+              <span id="nexus-past-yield-preview-val" class="nexus-py-stat-val claim">—</span>
+              <span class="nexus-py-stat-sub">Mission claims only</span>
+            </div>
+            <div class="nexus-py-stat-card">
+              <span class="nexus-py-stat-label">Effective MSU / Lithium</span>
+              <span id="nexus-past-yield-effective-val" class="nexus-py-stat-val">—</span>
+              <span id="nexus-past-yield-effective-sub" class="nexus-py-stat-sub">Includes scan costs</span>
+            </div>
+          </div>
+
+          <div class="nexus-py-controls-stack">
+            <div>
+              <label for="nexus-past-yield-input" class="nexus-py-mini-label">Past Missions Window</label>
+              <div class="nexus-past-yield-input-row">
+                <input
+                  id="nexus-past-yield-input"
+                  type="text"
+                  inputmode="numeric"
+                  pattern="[0-9]*"
+                  maxlength="4"
+                  value="${currentCount}"
+                  class="nexus-past-yield-input"
+                />
+                <div class="nexus-past-yield-presets">
+                  <button type="button" class="nexus-past-yield-preset ${currentCount === 15 ? 'active' : ''}" data-n="15">15</button>
+                  <button type="button" class="nexus-past-yield-preset ${currentCount === 30 ? 'active' : ''}" data-n="30">30</button>
+                  <button type="button" class="nexus-past-yield-preset ${currentCount === 50 ? 'active' : ''}" data-n="50">50</button>
+                  <button type="button" class="nexus-past-yield-preset ${currentCount === 100 ? 'active' : ''}" data-n="100">100</button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label class="nexus-py-mini-label">Scanner Header Badge</label>
+              <div class="nexus-past-yield-seg-group triple" id="nexus-past-yield-mode-group">
+                <button type="button" class="nexus-past-yield-seg violet ${draftDisplayMode === 'cutoff' ? 'active' : ''}" data-mode="cutoff">Optimal Cutoff</button>
+                <button type="button" class="nexus-past-yield-seg ${draftDisplayMode === 'claim' ? 'active' : ''}" data-mode="claim">Claim Yield</button>
+                <button type="button" class="nexus-past-yield-seg ${draftDisplayMode === 'effective' ? 'active' : ''}" data-mode="effective">Effective</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="nexus-py-v2-foot">
+        <span class="nexus-py-v2-foot-note">Header shows: <strong id="nexus-py-foot-mode">${draftDisplayMode === 'cutoff' ? 'Optimal Cutoff' : draftDisplayMode === 'effective' ? 'Effective Yield' : 'Claim Yield'}</strong></span>
+        <div class="nexus-past-yield-actions">
+          <button type="button" class="nexus-past-yield-btn-cancel">Cancel</button>
+          <button type="button" class="nexus-past-yield-btn-save">Save</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const inputEl = overlay.querySelector<HTMLInputElement>('#nexus-past-yield-input')!;
+  const descNumEl = overlay.querySelector<HTMLElement>('#nexus-past-yield-desc-n')!;
+  const valEl = overlay.querySelector<HTMLElement>('#nexus-past-yield-preview-val')!;
+  const subEl = overlay.querySelector<HTMLElement>('#nexus-past-yield-preview-sub')!;
+  const effValEl = overlay.querySelector<HTMLElement>('#nexus-past-yield-effective-val')!;
+  const effSubEl = overlay.querySelector<HTMLElement>('#nexus-past-yield-effective-sub')!;
+  const cutoffValEl = overlay.querySelector<HTMLElement>('#nexus-past-yield-cutoff-val')!;
+  const scannedMetaEl = overlay.querySelector<HTMLElement>('#nexus-past-yield-scanned-meta')!;
+  const footModeEl = overlay.querySelector<HTMLElement>('#nexus-py-foot-mode')!;
+  const presetBtns = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.nexus-past-yield-preset'));
+  const modeBtns = Array.from(overlay.querySelectorAll<HTMLButtonElement>('#nexus-past-yield-mode-group .nexus-past-yield-seg'));
+  const filterBtns = Array.from(overlay.querySelectorAll<HTMLButtonElement>('#nexus-advisor-filter-group .nexus-py-strip-pill'));
+
+  let latestStats: PastLithiumYieldStats = {
+    weightedYield: null,
+    effectiveYield: null,
+    totalScanLithium: 0,
+    totalClaimLithium: 0,
+    scanCount: 0,
+    scanSharePct: 0,
+    usedCount: 0,
+    totalAvailable: 0,
+    requestedCount: currentCount
+  };
+
+  const refreshCutoffPreview = (fMode: OrionPlaystyleFilter) => {
+    const maxResults = readScannerMaxResultsFromDom();
+    const settings = parseCurrentScannerSettings();
+    const playerId = document.querySelector<HTMLMetaElement>('meta[name="ogame-player-id"]')?.content?.trim() || '';
+    const universe = document.querySelector<HTMLMetaElement>('meta[name="ogame-universe"]')?.content?.trim() || '';
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+        chrome.runtime.sendMessage(
+          {
+            type: 'GET_ORION_SCAN_ADVISOR',
+            playerId,
+            universe,
+            maxResults,
+            filterMode: fMode,
+            currentScanCost: settings.scanCostLithium || 0,
+            currentMaxLevel: settings.scanLevelSetting || 0,
+          },
+          (res) => {
+            void chrome.runtime.lastError;
+            if (draftFilterMode !== fMode) return;
+            const adv: OrionScanCutoffResult | null = res?.success ? res.advisor : null;
+            if (adv && adv.ready) {
+              const cutStr = `${adv.eStar.toFixed(1)}x`;
+              cutoffValEl.textContent = `≥ ${cutStr}`;
+              scannedMetaEl.textContent = `${adv.sampleSize.toLocaleString()} scanned`;
+            } else if (adv) {
+              cutoffValEl.textContent = 'Learning';
+              scannedMetaEl.textContent = `${adv.sampleSize}/${adv.minSampleSize} scanned`;
+            } else {
+              cutoffValEl.textContent = '—';
+              scannedMetaEl.textContent = 'No scan data';
+            }
+          }
+        );
+      }
+    } catch {}
+  };
+
+  const refreshPreview = async (n: number) => {
+    const safeN = Math.max(1, Math.min(2000, Math.floor(n || DEFAULT_PAST_LITHIUM_YIELD_COUNT)));
+    draftCount = safeN;
+    descNumEl.textContent = String(safeN);
+    presetBtns.forEach((b) => b.classList.toggle('active', Number(b.getAttribute('data-n')) === safeN));
+
+    const stats = await fetchPastLithiumYieldStats(safeN);
+    if (draftCount !== safeN) return;
+    latestStats = stats;
+
+    if (stats.weightedYield !== null && stats.usedCount > 0) {
+      valEl.textContent = `${stats.weightedYield.toFixed(1)}x`;
+      subEl.textContent = `${stats.usedCount} of ${stats.totalAvailable}`;
+    } else {
+      valEl.textContent = '—';
+      subEl.textContent = 'No missions yet';
+    }
+
+    if (stats.effectiveYield !== null && stats.usedCount > 0) {
+      const share = stats.scanSharePct || 0;
+      const semanticClass = share >= 45 ? 'eff-bad' : share >= 25 ? 'eff-warn' : 'eff-good';
+      const semanticColor = share >= 45 ? '#f87171' : share >= 25 ? '#fbbf24' : '#34d399';
+      effValEl.textContent = `${stats.effectiveYield.toFixed(1)}x`;
+      effValEl.className = `nexus-py-stat-val ${semanticClass}`;
+      if (stats.scanCount > 0) {
+        effSubEl.innerHTML = `${stats.scanCount} scan${stats.scanCount === 1 ? '' : 's'} · <strong style="color:${semanticColor};">${share.toFixed(1)}% scan spend</strong>`;
+      } else {
+        effSubEl.textContent = 'No scans logged in window';
+      }
+    } else {
+      effValEl.textContent = '—';
+      effValEl.className = 'nexus-py-stat-val';
+      effSubEl.textContent = 'Includes scan costs';
+    }
+  };
+
+  refreshPreview(currentCount);
+  refreshCutoffPreview(draftFilterMode);
+
+  modeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const raw = btn.getAttribute('data-mode');
+      draftDisplayMode = raw === 'cutoff' || raw === 'effective' ? raw : 'claim';
+      modeBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      footModeEl.textContent = draftDisplayMode === 'cutoff' ? 'Optimal Cutoff' : draftDisplayMode === 'effective' ? 'Effective Yield' : 'Claim Yield';
+    });
+  });
+
+  filterBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const f = btn.getAttribute('data-filter') as OrionPlaystyleFilter;
+      draftFilterMode = (
+        f === 'pvp_combat' ||
+        f === 'pvp_delivery' ||
+        f === 'pve_combat' ||
+        f === 'pve_delivery'
+      ) ? f : 'all';
+      filterBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      refreshCutoffPreview(draftFilterMode);
+    });
+  });
+
+  inputEl.addEventListener('input', () => {
+    const digits = inputEl.value.replace(/\D/g, '');
+    if (digits !== inputEl.value) inputEl.value = digits;
+    const parsed = parseInt(digits, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      refreshPreview(parsed);
+    }
+  });
+
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      overlay.querySelector<HTMLButtonElement>('.nexus-past-yield-btn-save')?.click();
+    }
+  });
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const n = Number(btn.getAttribute('data-n')) || DEFAULT_PAST_LITHIUM_YIELD_COUNT;
+      inputEl.value = String(n);
+      refreshPreview(n);
+    });
+  });
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closeModal();
+  });
+  overlay.querySelector('.nexus-past-yield-close')?.addEventListener('click', closeModal);
+  overlay.querySelector('.nexus-past-yield-btn-cancel')?.addEventListener('click', closeModal);
+  overlay.querySelector('.nexus-past-yield-btn-save')?.addEventListener('click', async () => {
+    const parsed = parseInt(inputEl.value, 10);
+    const savedCount = setConfiguredPastYieldCount(Number.isFinite(parsed) ? parsed : draftCount);
+    setConfiguredPastYieldMode(draftDisplayMode);
+    setConfiguredAdvisorFilter(draftFilterMode);
+
+    const finalStats = latestStats.requestedCount === savedCount
+      ? latestStats
+      : await fetchPastLithiumYieldStats(savedCount);
+    cachedPastYieldStats = finalStats;
+    lastPastYieldFetchTs = Date.now();
+    cachedScanAdvisor = null;
+    lastScanAdvisorFetchTs = 0;
+
+    onSaved(finalStats);
+    fetchOrionScanAdvisor(true).then(() => {
+      injectPastLithiumYieldBadge(true);
+      initOrionScannerEnhancer(true, false);
+    });
+    closeModal();
+  });
+
+  inputEl.focus();
+  inputEl.select();
+}
+
+function injectPastLithiumYieldBadge(forceRefresh = false): void {
+  const titleHost = document.getElementById('scannerResultTitle');
+  if (!titleHost) return;
+
+  // Clean up any legacy placement inside #lithiumQuantity
+  const oldLithiumHost = document.getElementById('lithiumQuantity');
+  if (oldLithiumHost) {
+    oldLithiumHost.classList.remove('nexus-lithium-qty-host');
+    oldLithiumHost.querySelector('#nexus-past-lithium-yield')?.remove();
+  }
+
+  titleHost.classList.add('nexus-scanner-title-host');
+
+  const applyStatsToBadge = (stats: PastLithiumYieldStats) => {
+    const captionEl = document.querySelector<HTMLElement>('#nexus-past-lithium-yield .nexus-past-yield-caption');
+    const valEl = document.getElementById('nexus-past-yield-value');
+    const cogBtn = document.querySelector<HTMLElement>('#nexus-past-lithium-yield .nexus-past-yield-cog');
+    const displayMode = getConfiguredPastYieldMode();
+
+    if (displayMode === 'cutoff') {
+      const adv = cachedScanAdvisor;
+      if (captionEl) captionEl.textContent = 'Target Cutoff:';
+      if (valEl) {
+        valEl.textContent = adv && adv.ready
+          ? `≥ ${adv.eStar.toFixed(1)}x`
+          : adv
+            ? `Learning (${adv.sampleSize}/${adv.minSampleSize})`
+            : '—';
+      }
+      if (cogBtn) {
+        const tip = adv && adv.ready
+          ? `Optimal Scan Cutoff | Take missions ≥ ${adv.eStar.toFixed(1)}x MSU/Li (${adv.sampleSize.toLocaleString()} scanned). Click to configure.`
+          : `Optimal Scan Cutoff | Forward-looking threshold for Investigate verdicts. Click to configure.`;
+        cogBtn.setAttribute('data-nexus-tooltip-title', tip);
+      }
+      if (!adv) {
+        fetchOrionScanAdvisor(false).then((loaded) => {
+          if (loaded && getConfiguredPastYieldMode() === 'cutoff') {
+            applyStatsToBadge(stats);
+          }
+        });
+      }
+      return;
+    }
+
+    const shownVal = displayMode === 'effective' ? (stats.effectiveYield ?? stats.weightedYield) : stats.weightedYield;
+
+    if (captionEl) {
+      captionEl.textContent = displayMode === 'effective' ? 'Effective Yield:' : 'Past Lithium Yield:';
+    }
+    if (valEl) {
+      valEl.textContent = shownVal !== null && stats.usedCount > 0
+        ? `${shownVal.toFixed(1)}x`
+        : '—';
+    }
+    if (cogBtn) {
+      let tip: string;
+      if (stats.weightedYield !== null && stats.usedCount > 0) {
+        const effPart = stats.effectiveYield !== null && stats.scanCount > 0
+          ? ` · Effective (incl. ${stats.scanCount} scans): ${stats.effectiveYield.toFixed(1)}x (${stats.scanSharePct.toFixed(1)}% scan spend)`
+          : '';
+        tip = `Past Lithium Yield | Claim: ${stats.weightedYield.toFixed(1)}x across last ${stats.usedCount} missions${effPart}. Click to configure.`;
+      } else {
+        tip = `Past Lithium Yield | Averages MSU/Lithium over your last ${stats.requestedCount} Anomaly missions. Click to configure.`;
+      }
+      cogBtn.setAttribute('data-nexus-tooltip-title', tip);
+    }
+  };
+
+  let wrap = titleHost.querySelector<HTMLElement>('#nexus-past-lithium-yield');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.id = 'nexus-past-lithium-yield';
+    wrap.className = 'nexus-past-lithium-yield';
+    wrap.innerHTML = `
+      <span class="nexus-past-yield-caption">Past Lithium Yield:</span>
+      <span class="nexus-past-yield-num" id="nexus-past-yield-value">—</span>
+      <button
+        type="button"
+        class="nexus-past-yield-cog nexus-tooltip-trigger ogl_ready"
+        aria-label="Configure Past Lithium Yield window"
+        data-nexus-tooltip-title="Past Lithium Yield | Click to set how many past Anomaly missions are averaged."
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    `;
+    titleHost.appendChild(wrap);
+
+    const cogBtn = wrap.querySelector<HTMLButtonElement>('.nexus-past-yield-cog');
+    cogBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openPastLithiumYieldModal((updatedStats) => {
+        applyStatsToBadge(updatedStats);
+      });
+    });
+  }
+
+  const count = getConfiguredPastYieldCount();
+  const isFresh = !forceRefresh && cachedPastYieldStats && cachedPastYieldStats.requestedCount === count && (Date.now() - lastPastYieldFetchTs < 15_000);
+  if (isFresh && cachedPastYieldStats) {
+    applyStatsToBadge(cachedPastYieldStats);
+    return;
+  }
+
+  fetchPastLithiumYieldStats(count).then((stats) => {
+    cachedPastYieldStats = stats;
+    lastPastYieldFetchTs = Date.now();
+    applyStatsToBadge(stats);
+  });
+}
+
 function injectScannerRankingSwitcher(
   cardsContainer: HTMLElement,
-  mode: ScannerRankingMode
+  mode: ScannerRankingMode,
+  sortEnabled: boolean
 ): HTMLElement {
   // Purge any legacy standalone headers or advisor banners
   document.querySelector('#nexus-scanner-ranking-section')?.remove();
   document.querySelector('#nexus-scanner-advisor')?.remove();
 
-  let rankingCard = cardsContainer.querySelector<HTMLElement>('#nexus-scanner-ranking-card');
+  // Remove any legacy ranking card accidentally nested inside #scannerResultHolder
+  const nestedOld = cardsContainer.querySelector<HTMLElement>('#nexus-scanner-ranking-card');
+  if (nestedOld) nestedOld.remove();
+
+  const parent = cardsContainer.parentElement;
+  let rankingCard = (parent?.querySelector<HTMLElement>(':scope > #nexus-scanner-ranking-card'))
+    || document.querySelector<HTMLElement>('#nexus-scanner-ranking-card');
+
   if (!rankingCard) {
     rankingCard = document.createElement('div');
     rankingCard.id = 'nexus-scanner-ranking-card';
-    rankingCard.className = 'scannerResultCard nexus-scanner-ranking-card';
+    rankingCard.className = 'nexus-scanner-ranking-card';
+  } else {
+    rankingCard.className = 'nexus-scanner-ranking-card';
+  }
+
+  if (parent && cardsContainer.previousElementSibling !== rankingCard) {
+    parent.insertBefore(rankingCard, cardsContainer);
+  } else if (!parent && cardsContainer.firstChild !== rankingCard) {
     cardsContainer.prepend(rankingCard);
   }
 
-  // Prevent re-rendering and DOM thrashing if mode is unchanged (stops UI blinking)
-  const currentRenderedMode = rankingCard.getAttribute('data-nexus-ranking-mode');
-  if (currentRenderedMode === mode && rankingCard.querySelector('.nexus-ranking-switch-pill')) {
+  // Prevent re-rendering and DOM thrashing if mode & sortEnabled are unchanged (stops UI blinking)
+  const renderKey = `${mode}_${sortEnabled ? 'on' : 'off'}`;
+  const currentRenderedKey = rankingCard.getAttribute('data-nexus-ranking-mode');
+  if (currentRenderedKey === renderKey && rankingCard.querySelector('.nexus-ranking-switch-pill')) {
     return rankingCard;
   }
-  rankingCard.setAttribute('data-nexus-ranking-mode', mode);
+  rankingCard.setAttribute('data-nexus-ranking-mode', renderKey);
 
   const nexusIconUrl = (typeof chrome !== 'undefined' && chrome.runtime?.getURL)
     ? chrome.runtime.getURL('icons/nexus.png')
     : '';
 
   rankingCard.innerHTML = `
-    <div class="nexus-ranking-card-bar">
+    <div class="nexus-ranking-card-bar ${sortEnabled ? '' : 'nexus-sort-disabled'}">
       <div class="nexus-ranking-card-meta">
         <span class="nexus-ranking-title-label">Sort by:</span>
+        <button
+          type="button"
+          class="nexus-sort-toggle ${sortEnabled ? 'is-on' : 'is-off'} nexus-tooltip-trigger ogl_ready"
+          role="switch"
+          aria-checked="${sortEnabled ? 'true' : 'false'}"
+          data-nexus-tooltip-title="Auto-Sort Missions | ON: Nexus reorders cards by your chosen ranking mode. OFF: Keeps native or external addon card order while still showing Nexus rankings and Mission Briefings."
+        >
+          <span class="nexus-sort-toggle-track"><span class="nexus-sort-toggle-thumb"></span></span>
+          <span class="nexus-sort-toggle-text">${sortEnabled ? 'ON' : 'OFF'}</span>
+        </button>
       </div>
       <div class="nexus-ranking-switch-pill" role="tablist" aria-label="Anomaly Ranking Mode">
         <div class="nexus-ranking-switch-btn ${mode === 'yield' ? 'active' : ''}" role="button" tabindex="0" data-mode="yield">
@@ -5339,7 +6402,7 @@ function injectScannerRankingSwitcher(
             <span class="nexus-switch-text">Resource Yield</span>
           </div>
           <div class="nexus-switch-row-desc">
-            <span class="nexus-switch-metric">(MSU / Lith)</span>
+            <span class="nexus-switch-metric">(MSU / Lithium)</span>
             <div class="infoIcon nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="Resource Yield | Sorts anomalies by highest MSU return per Lithium fuel spent. Best for maximizing resource efficiency from every Lithium canister spent.">🛈</div>
           </div>
         </div>
@@ -5355,24 +6418,14 @@ function injectScannerRankingSwitcher(
           </div>
         </div>
 
-        <div class="nexus-ranking-switch-btn ${mode === 'recommended' ? 'active' : ''}" role="button" tabindex="0" data-mode="recommended">
+        <div class="nexus-ranking-switch-btn ${mode === 'level' ? 'active' : ''}" role="button" tabindex="0" data-mode="level">
           <div class="nexus-switch-row-title">
-            <span class="nexus-switch-icon"><img src="${nexusIconUrl}" class="nexus-switch-icon-img" alt="Nexus" style="width: 14px; height: 14px; vertical-align: middle; display: inline-block; object-fit: contain;" /></span>
-            <span class="nexus-switch-text">Nexus Recommended</span>
+            <span class="nexus-switch-icon"><img src="https://gf2.geo.gfsrv.net/cdn44/7ef2d95e5a8c85f029967869e8ac5b.png" class="nexus-switch-icon-img" alt="Anomaly" style="width: 14px; height: 14px; vertical-align: middle; display: inline-block; object-fit: contain; filter: sepia(1) saturate(700%) hue-rotate(-25deg) brightness(1.05);" /></span>
+            <span class="nexus-switch-text">Anomaly Level</span>
           </div>
           <div class="nexus-switch-row-desc">
-            <span class="nexus-switch-metric">(Optimal Balance)</span>
-            <div class="infoIcon nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="Nexus Recommended" data-nexus-tooltip-body="${escapeHtml(
-              `<div style="font-size: 11px; line-height: 1.45; color: #cbd5e1; margin-bottom: 6px;">Ranks missions by the optimal balance between fuel efficiency (MSU / Lith) and progression speed (MSU / h).</div>` +
-              `<div style="font-weight: 700; color: #38bdf8; margin-bottom: 4px; text-transform: uppercase; font-size: 9px; letter-spacing: 0.04em;">Key Ranking Factors:</div>` +
-              `<div style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #94a3b8; line-height: 1.35;">` +
-              `<div>• <strong style="color: #f1f5f9;">Mission Multiplier:</strong> S+ Fighter Armada (26x) / Chaos (25x) and S-Tier (20x) missions have the highest base payouts.</div>` +
-              `<div>• <strong style="color: #f1f5f9;">Wave Count:</strong> Multi-wave missions yield up to +17.6% compound bonus loot in a single flight.</div>` +
-              `<div>• <strong style="color: #f1f5f9;">Loot Roll:</strong> 100% High Rolls beat cut Low Rolls (37.5%).</div>` +
-              `<div>• <strong style="color: #f1f5f9;">Combat Sector:</strong> PvP sectors grant 4.0x loot for Generals vs 1.5x in PvE.</div>` +
-              `<div>• <strong style="color: #f1f5f9;">Flight Duration:</strong> Shorter flights yield higher hourly progression.</div>` +
-              `</div>`
-            )}" data-nexus-tooltip-html="true">🛈</div>
+            <span class="nexus-switch-metric">(Highest Lv)</span>
+            <div class="infoIcon nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="Anomaly Level | Puts the highest-level anomalies at the top (ties broken by MSU / Lith). Useful when you want the biggest missions or are pushing level.">🛈</div>
           </div>
         </div>
       </div>
@@ -5380,6 +6433,18 @@ function injectScannerRankingSwitcher(
 
     </div>
   `;
+
+  // Attach Sort ON/OFF toggle listener
+  const sortToggleBtn = rankingCard.querySelector<HTMLElement>('.nexus-sort-toggle');
+  sortToggleBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const nextEnabled = !sortEnabled;
+    try {
+      localStorage.setItem('ognexus_orion_scanner_sort_enabled', nextEnabled ? 'true' : 'false');
+    } catch {}
+    initOrionScannerEnhancer(true, nextEnabled);
+  });
 
   // Attach click listener to toggle buttons
   const buttons = rankingCard.querySelectorAll<HTMLElement>('.nexus-ranking-switch-btn');
@@ -5392,7 +6457,7 @@ function injectScannerRankingSwitcher(
       const newMode = btn.getAttribute('data-mode') as ScannerRankingMode;
       if (newMode && newMode !== mode) {
         localStorage.setItem('ognexus_orion_scanner_ranking_mode', newMode);
-        initOrionScannerEnhancer(true, true);
+        initOrionScannerEnhancer(true, sortEnabled);
       }
     });
     btn.addEventListener('keydown', (e) => {
@@ -5701,11 +6766,14 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
   const isPure = isPureResourceMission(c, card);
 
   // Guard against DOM thrashing on hover
+  const advisorFilter = getConfiguredAdvisorFilter();
+  const advisorSig = `${advisorFilter}_${cachedScanAdvisor?.ready ? cachedScanAdvisor.eStar.toFixed(2) : 'learn'}_${cachedPastYieldStats?.weightedYield?.toFixed(1) || '0'}`;
   const bonusSig = `${cachedEmpireAnomalyBonuses.metalLvl}_${cachedEmpireAnomalyBonuses.crystalLvl}_${cachedEmpireAnomalyBonuses.deutLvl}_${cachedEmpireAnomalyBonuses.shipsLvl}_${cachedEmpireAnomalyBonuses.artefactsLvl}`;
-  const cardStateKey = `${mode}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}_${cachedPlayerClassIntel.t18BonusPct}_${bonusSig}_${isPure ? 'pure' : 'mixed'}_v5`;
+  const cardStateKey = `${mode}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}_${cachedPlayerClassIntel.t18BonusPct}_${bonusSig}_${advisorSig}_${isPure ? 'pure' : 'mixed'}_v6`;
   const existingCardState = card.getAttribute('data-nexus-card-state');
   const hasIntelBar = card.querySelector('.nexus-briefing-intel-bar') !== null;
-  if (existingCardState === cardStateKey && hasIntelBar) {
+  const hasVerdictBadge = card.querySelector('.nexus-investigate-verdict') !== null;
+  if (existingCardState === cardStateKey && hasIntelBar && hasVerdictBadge) {
     return;
   }
   card.setAttribute('data-nexus-card-state', cardStateKey);
@@ -5715,7 +6783,7 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
   const isTopPick = c.rank === 1 && (
     (mode === 'yield' && c.yieldRatio >= 7.0) ||
     (mode === 'speed' && c.hourlyMsu >= 10_000_000) ||
-    (mode === 'recommended' && c.recommendedScore > 0)
+    (mode === 'level' && (c.level || 0) > 0)
   );
   if (isTopPick) {
     card.classList.add('nexus-top-pick');
@@ -6062,7 +7130,7 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
         </div>
         <div class="nexus-briefing-stats">
           <div class="nexus-stat-capsule ${mode === 'yield' ? 'active-capsule' : ''} nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="MSU / Lith | Resource return multiplier per Lithium fuel spent">
-            <span class="nexus-stat-label">MSU / Lith</span>
+            <span class="nexus-stat-label">MSU / Lithium</span>
             <span class="nexus-stat-value ${c.yieldRatio > 0 ? 'text-sky' : 'text-dim'}">${yieldText}</span>
           </div>
           <div class="nexus-stat-capsule ${mode === 'speed' ? 'active-capsule' : ''} nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="MSU / h | MSU resource progression rate per hour">
@@ -6178,10 +7246,117 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
   if (card.getAttribute('data-nexus-logged-key') !== loggedKey) {
     card.setAttribute('data-nexus-logged-key', loggedKey);
     saveScannedAnomalyToDB(record);
+    // Also mirror to the extension's background/dashboard IndexedDB
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+        chrome.runtime.sendMessage({ type: 'SAVE_SCANNED_ANOMALY', payload: record }, () => {
+          void chrome.runtime.lastError;
+        });
+      }
+    } catch {}
   }
 
   // Remove visible checkmark badge from UI if present (logging continues silently in background)
   card.querySelector('.nexus-scanner-logged-check')?.remove();
+
+  // 7. Inject clear Investigate Verdict label directly above the Investigate button
+  const btnContainer = card.querySelector<HTMLElement>('.scannerResultButtonContainer');
+  if (btnContainer) {
+    btnContainer.classList.add('nexus-verdict-btn-col');
+    const filterMode = getConfiguredAdvisorFilter();
+    const matches = matchesPlaystyleFilter({ category: c.category, environment: c.environment }, filterMode);
+    const fallbackPast = cachedPastYieldStats?.effectiveYield ?? cachedPastYieldStats?.weightedYield ?? 0;
+    const verdict = classifyMissionVerdict(c.yieldRatio, matches, cachedScanAdvisor, fallbackPast);
+
+    let verdictEl = btnContainer.querySelector<HTMLElement>('.nexus-investigate-verdict');
+    if (!verdictEl) {
+      verdictEl = document.createElement('div');
+      btnContainer.insertBefore(verdictEl, btnContainer.firstChild);
+    }
+
+    const iconPrefix =
+      verdict.kind === 'strong_take' ? '★ ' :
+      verdict.kind === 'worth_it' ? '✓ ' :
+      verdict.kind === 'skip' ? '✕ ' : '';
+
+    verdictEl.className = `nexus-investigate-verdict verdict-${verdict.kind} nexus-tooltip-trigger ogl_ready`;
+    verdictEl.textContent = `${iconPrefix}${verdict.label}`;
+
+    const filterLabelMap: Record<OrionPlaystyleFilter, string> = {
+      all: 'All Missions',
+      pvp: 'PvP Only',
+      pvp_combat: 'PvP Combats',
+      pvp_delivery: 'PvP Deliveries',
+      pve_combat: 'PvE Combats',
+      pve_delivery: 'PvE Deliveries',
+    };
+    const bonusNote = (hasArtifacts || nonResourceItems.length > 0)
+      ? ' Includes bonus items/artifacts not counted in MSU.'
+      : '';
+    const cutoffSource = verdict.isFallbackCutoff
+      ? `your Past Yield (${verdict.cutoffUsed.toFixed(1)}x — learning until ${verdict.minSampleSize} scanned missions)`
+      : `your ${verdict.cutoffUsed.toFixed(1)}x optimal cutoff (${filterLabelMap[filterMode]})`;
+
+    let tipTitle = 'Investigate Verdict | ';
+    if (verdict.kind === 'strong_take') {
+      tipTitle += `Great return (+${Math.round(verdict.deltaPct || 0)}% above ${cutoffSource}). Investigating this strongly boosts your Effective MSU/Lithium.${bonusNote}`;
+    } else if (verdict.kind === 'worth_it') {
+      tipTitle += `Above ${cutoffSource} (+${Math.round(verdict.deltaPct || 0)}%). Better to take this than spend more Lithium re-scanning.${bonusNote}`;
+    } else if (verdict.kind === 'skip') {
+      tipTitle += `Below ${cutoffSource} (${Math.round(verdict.deltaPct || 0)}%). Skipping and re-scanning earns more MSU per Lithium on average.${bonusNote}`;
+    } else if (verdict.kind === 'filtered') {
+      tipTitle += `Excluded by your active filter (${filterLabelMap[filterMode]}). Change filter via the Past Lithium Yield cogwheel.`;
+    } else {
+      tipTitle += `Collecting scanned mission history (${verdict.sampleSize}/${verdict.minSampleSize} scanned) to compute your personal optimal cutoff.`;
+    }
+    verdictEl.setAttribute('data-nexus-tooltip-title', tipTitle);
+  }
+}
+
+let scannedAnomaliesBridgeStarted = false;
+
+/**
+ * One-time passive bridge: copies historical `db.scannedAnomalies` rows from the OGame
+ * page's origin IndexedDB into the extension's background/dashboard IndexedDB so both
+ * the E* Scan Cutoff Advisor and the Anomalies -> Scan Costs tab immediately have full history.
+ */
+function bridgeContentScannedAnomaliesToExtensionDb(): void {
+  if (scannedAnomaliesBridgeStarted) return;
+  scannedAnomaliesBridgeStarted = true;
+  try {
+    const uni = document.querySelector<HTMLMetaElement>('meta[name="ogame-universe"]')?.content?.trim() || '';
+    const flagKey = `ognexus_scanned_anomalies_bridged_v1_${cleanUniverseId(uni) || 'default'}`;
+    if (localStorage.getItem(flagKey) === '1') return;
+    if (typeof chrome === 'undefined' || !chrome.runtime?.id) return;
+
+    getScannedAnomalies(uni || undefined).then((rows) => {
+      // Only bridge pre-v1.3.3 legacy rows logged in English UI (pre-v1.3.3 non-English
+      // rows may have misparsed category/ships/suffixes). All new v1.3.3+ scans in ANY
+      // language are saved directly to the extension DB cleanly via SAVE_SCANNED_ANOMALY.
+      const cleanEnglishRows = (rows || []).filter((r) => isEnglishOrionMissionName(r.name));
+      if (cleanEnglishRows.length === 0) {
+        localStorage.setItem(flagKey, '1');
+        return;
+      }
+      chrome.runtime.sendMessage(
+        { type: 'SYNC_SCANNED_ANOMALIES_BATCH', records: cleanEnglishRows },
+        (res) => {
+          void chrome.runtime.lastError;
+          if (res?.success) {
+            try { localStorage.setItem(flagKey, '1'); } catch {}
+            cachedPastYieldStats = null;
+            lastPastYieldFetchTs = 0;
+            cachedScanAdvisor = null;
+            lastScanAdvisorFetchTs = 0;
+            injectPastLithiumYieldBadge(true);
+            fetchOrionScanAdvisor(true).then(() => {
+              initOrionScannerEnhancer(true, false);
+            });
+          }
+        }
+      );
+    }).catch(() => {});
+  } catch {}
 }
 
 /**
@@ -6190,6 +7365,22 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
  */
 export function initOrionScannerEnhancer(force: boolean = false, animate: boolean = false): void {
   if (!isExtensionStillValid()) return;
+  // Passively bridge any pre-existing content-script scannedAnomalies into extension DB once
+  bridgeContentScannedAnomaliesToExtensionDb();
+  // Passively observe OGame's temporary .lithiumSpentIndicator for exact scan cost logging
+  initOrionScanSpendObserver();
+  // Inject right-aligned Past Lithium Yield badge inside #scannerResultTitle (works even before scanning)
+  injectPastLithiumYieldBadge(force);
+
+  // Refresh optimal cutoff E* in background; re-render cards once if cutoff changed
+  const prevEStar = cachedScanAdvisor?.ready ? cachedScanAdvisor.eStar : null;
+  fetchOrionScanAdvisor(false).then((adv) => {
+    const nextEStar = adv?.ready ? adv.eStar : null;
+    if (nextEStar !== prevEStar && document.querySelector('#scannerResultHolder .scannerResultCard')) {
+      initOrionScannerEnhancer(true, false);
+    }
+  });
+
   const scannerContainer = document.querySelector<HTMLElement>('#scanner, #scannerResult, #orionscanner, .scannerHolder, #scannerResultHolder, #content');
   if (!scannerContainer) return;
 
@@ -6217,23 +7408,13 @@ export function initOrionScannerEnhancer(force: boolean = false, animate: boolea
   // Retrieve current ranking mode (persisted in localStorage)
   let currentMode: ScannerRankingMode =
     (localStorage.getItem('ognexus_orion_scanner_ranking_mode') as ScannerRankingMode) || 'yield';
-  if ((currentMode as string) === 'lithium') {
-    currentMode = 'recommended';
-    localStorage.setItem('ognexus_orion_scanner_ranking_mode', 'recommended');
+  if ((currentMode as string) === 'lithium' || (currentMode as string) === 'recommended') {
+    currentMode = 'yield';
+    localStorage.setItem('ognexus_orion_scanner_ranking_mode', 'yield');
   }
 
   // Sort based on active mode
-  if (currentMode === 'recommended') {
-    parsedCards.sort((a, b) => {
-      if (b.recommendedScore !== a.recommendedScore) {
-        return b.recommendedScore - a.recommendedScore;
-      }
-      if (b.yieldRatio !== a.yieldRatio) {
-        return b.yieldRatio - a.yieldRatio;
-      }
-      return b.msu - a.msu;
-    });
-  } else if (currentMode === 'yield') {
+  if (currentMode === 'yield') {
     parsedCards.sort((a, b) => {
       if (b.yieldRatio !== a.yieldRatio) {
         return b.yieldRatio - a.yieldRatio;
@@ -6247,6 +7428,16 @@ export function initOrionScannerEnhancer(force: boolean = false, animate: boolea
       }
       return b.msu - a.msu;
     });
+  } else if (currentMode === 'level') {
+    parsedCards.sort((a, b) => {
+      if ((b.level || 0) !== (a.level || 0)) {
+        return (b.level || 0) - (a.level || 0);
+      }
+      if (b.yieldRatio !== a.yieldRatio) {
+        return b.yieldRatio - a.yieldRatio;
+      }
+      return b.msu - a.msu;
+    });
   }
 
   // Assign ranks (1 = best, N = worst)
@@ -6254,22 +7445,24 @@ export function initOrionScannerEnhancer(force: boolean = false, animate: boolea
     c.rank = idx + 1;
   });
 
-  const scannerKey = `${currentMode}_${cachedPlayerClassIntel.t18BonusPct}_${parsedCards.map((c) => `${c.id}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}`).join(';')}`;
+  const sortEnabled = isScannerSortEnabled();
+  const scannerKey = `${currentMode}_${sortEnabled ? 'sortOn' : 'sortOff'}_${cachedPlayerClassIntel.t18BonusPct}_${parsedCards.map((c) => `${c.id}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}`).join(';')}`;
   const existingKey = scannerContainer.getAttribute('data-nexus-scanner-state');
-  const existingRankingCard = cardsContainer.querySelector<HTMLElement>('#nexus-scanner-ranking-card');
+  const existingRankingCard = cardsContainer.parentElement?.querySelector<HTMLElement>(':scope > #nexus-scanner-ranking-card')
+    || document.querySelector<HTMLElement>('#nexus-scanner-ranking-card');
 
-  // Fast-path guard: if the scanner state is identical, ranking card is in place, and cards match, do zero DOM work
-  if (!force && existingKey === scannerKey && existingRankingCard && cardsContainer.firstChild === existingRankingCard) {
+  // Fast-path guard: if the scanner state is identical and ranking card is cleanly pinned above #scannerResultHolder, do zero DOM work
+  if (!force && existingKey === scannerKey && existingRankingCard && cardsContainer.previousElementSibling === existingRankingCard) {
     return;
   }
   scannerContainer.setAttribute('data-nexus-scanner-state', scannerKey);
 
-  // 1. Inject or update the ranking switcher card at the top of #scannerResultHolder
-  const rankingCard = injectScannerRankingSwitcher(cardsContainer, currentMode);
+  // 1. Inject or update the ranking switcher card directly ABOVE #scannerResultHolder (immune to external sort rebuilds)
+  const rankingCard = injectScannerRankingSwitcher(cardsContainer, currentMode, sortEnabled);
 
-  // Check if DOM reorder is needed
+  // Check if DOM reorder is needed (strictly skipped when user toggled Sort OFF)
   const currentDomCards = Array.from(cardsContainer.querySelectorAll<HTMLElement>('.scannerResultCard:not(#nexus-scanner-ranking-card)'));
-  const needsReorder = parsedCards.some((c, i) => currentDomCards[i] !== c.element);
+  const needsReorder = sortEnabled && parsedCards.some((c, i) => currentDomCards[i] !== c.element);
 
   if (animate && needsReorder) {
     // 1. Cancel in-flight animations and clean any residual transforms
@@ -6287,9 +7480,9 @@ export function initOrionScannerEnhancer(force: boolean = false, animate: boolea
       firstTops.set(c.element, c.element.getBoundingClientRect().top);
     });
 
-    // 3. Ensure ranking card is pinned at top
-    if (cardsContainer.firstChild !== rankingCard) {
-      cardsContainer.prepend(rankingCard);
+    // 3. Ensure ranking card stays pinned directly above #scannerResultHolder
+    if (cardsContainer.parentElement && cardsContainer.previousElementSibling !== rankingCard) {
+      cardsContainer.parentElement.insertBefore(rankingCard, cardsContainer);
     }
 
     // 4. Update DOM hierarchy to match new ranking order
@@ -6340,9 +7533,9 @@ export function initOrionScannerEnhancer(force: boolean = false, animate: boolea
       }
     });
   } else {
-    // Normal non-animated reorder (initial load or same order)
-    if (cardsContainer.firstChild !== rankingCard) {
-      cardsContainer.prepend(rankingCard);
+    // Normal non-animated reorder (or Sort OFF: keep ranking bar pinned above, never touch card order)
+    if (cardsContainer.parentElement && cardsContainer.previousElementSibling !== rankingCard) {
+      cardsContainer.parentElement.insertBefore(rankingCard, cardsContainer);
     }
     if (needsReorder) {
       parsedCards.forEach((c) => {

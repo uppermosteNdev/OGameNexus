@@ -1,5 +1,13 @@
-import { cleanUniverseId } from '../utils/universe';
+import { cleanUniverseId, isSameUniverse } from '../utils/universe';
 import { db, Planet } from '../db';
+import { getOrionLoca } from '../i18n/orionMissions';
+import {
+  FLYABLE_SHIP_IDS,
+  extractShipNameMapFromDom,
+  getShipNameMapStorageKey,
+  normalizeShipLabel,
+  resolveShipId
+} from '../utils/shipNameResolver';
 
 export interface FleetCoordinates {
   coords: string;
@@ -19,6 +27,7 @@ export interface FlyingFleet {
   origin: FleetCoordinates;
   destination: FleetCoordinates;
   ships: Record<string, number>; // ship name -> count
+  shipsById?: Record<number, number>; // canonical OGame ship tech ID (202-219) -> count
   totalShips: number;
   resources: {
     metal: number;
@@ -80,11 +89,15 @@ export interface FormattedFlyingFleet {
   destCoords?: string;
   arrival: string;
   returnTime?: string;
+  arrivalTimeMs?: number;
+  returnTimeMs?: number;
+  isReturn?: boolean;
   countdown: string;
   totalShips: number;
   shipsJSON: string;
   cargoJSON: string;
   ships: Record<string, number>;
+  shipsById?: Record<number, number>;
   cargo: {
     metal: number;
     crystal: number;
@@ -145,11 +158,15 @@ export function formatFlyingFleets(fleets: FlyingFleet[], playerId?: string, uni
       destCoords: f.destination?.coords,
       arrival: f.arrivalTime ? new Date(f.arrivalTime).toLocaleTimeString() : '?',
       returnTime: f.returnTime ? new Date(f.returnTime).toLocaleTimeString() : undefined,
+      arrivalTimeMs: f.arrivalTime || undefined,
+      returnTimeMs: f.returnTime || undefined,
+      isReturn: f.isReturn,
       countdown,
       totalShips: f.totalShips,
       shipsJSON: JSON.stringify(f.ships),
       cargoJSON: JSON.stringify(cargo),
       ships: f.ships,
+      shipsById: f.shipsById,
       cargo,
       playerId: playerId || undefined,
       universe: universe || undefined
@@ -158,6 +175,71 @@ export function formatFlyingFleets(fleets: FlyingFleet[], playerId?: string, uni
 }
 
 let memoryCache: FleetMovementsData | null = null;
+let learnedShipNameMap: Record<string, number> = {};
+let learnedShipNameLoadedUni = '';
+
+async function ensureLearnedShipNameMapLoaded(explicitUniverse?: string): Promise<Record<string, number>> {
+  const { universe } = getCurrentPlayerAndUniverse(undefined, explicitUniverse);
+  const uniKey = universe || '__default__';
+  if (learnedShipNameLoadedUni === uniKey && Object.keys(learnedShipNameMap).length > 0) {
+    return learnedShipNameMap;
+  }
+  try {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.storage?.local) {
+      const storageKey = getShipNameMapStorageKey(universe);
+      const res = await chrome.storage.local.get([storageKey, 'nexus_ship_name_map']);
+      const stored = res?.[storageKey] || res?.nexus_ship_name_map;
+      if (stored && typeof stored === 'object') {
+        learnedShipNameMap = { ...stored, ...learnedShipNameMap };
+      }
+      learnedShipNameLoadedUni = uniKey;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return learnedShipNameMap;
+}
+
+/**
+ * Passively learns localized ship names from OGame's own DOM (`data-technology="202..219"`)
+ * on Fleet Dispatch or Shipyard pages and caches them per universe. Zero network requests.
+ */
+export async function learnShipNamesFromDom(
+  doc: Document | Element = document,
+  explicitUniverse?: string
+): Promise<Record<string, number>> {
+  const discovered = extractShipNameMapFromDom(doc);
+  const discoveredEntries = Object.entries(discovered);
+  if (discoveredEntries.length === 0) return learnedShipNameMap;
+
+  const { universe } = getCurrentPlayerAndUniverse(undefined, explicitUniverse);
+  await ensureLearnedShipNameMapLoaded(universe);
+
+  let changed = false;
+  const merged: Record<string, number> = { ...learnedShipNameMap };
+  for (const [normName, shipId] of discoveredEntries) {
+    if (merged[normName] !== shipId) {
+      merged[normName] = shipId;
+      changed = true;
+    }
+  }
+
+  learnedShipNameMap = merged;
+  learnedShipNameLoadedUni = universe || '__default__';
+
+  if (changed) {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.storage?.local) {
+        const storageKey = getShipNameMapStorageKey(universe);
+        await chrome.storage.local.set({ [storageKey]: merged });
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  return merged;
+}
 
 const MISSION_NAMES: Record<number, string> = {
   1: 'Attack',
@@ -205,6 +287,7 @@ interface RawEventLeg {
   origin: FleetCoordinates;
   destination: FleetCoordinates;
   ships: Record<string, number>;
+  shipsById: Record<number, number>;
   totalShips: number;
   resources: {
     metal: number;
@@ -247,10 +330,17 @@ function mergeFleetLegGroup(legs: RawEventLeg[], id?: number): FlyingFleet {
   }
 
   const mergedShips: Record<string, number> = {};
+  const mergedShipsById: Record<number, number> = {};
   legs.forEach(l => {
     Object.entries(l.ships).forEach(([k, v]) => {
       if (v > (mergedShips[k] || 0)) mergedShips[k] = v;
     });
+    if (l.shipsById) {
+      Object.entries(l.shipsById).forEach(([idStr, v]) => {
+        const id = Number(idStr);
+        if (!isNaN(id) && v > (mergedShipsById[id] || 0)) mergedShipsById[id] = v;
+      });
+    }
   });
   const totalShips = Math.max(...legs.map(l => l.totalShips), Object.values(mergedShips).reduce((a, b) => a + b, 0));
 
@@ -273,6 +363,7 @@ function mergeFleetLegGroup(legs: RawEventLeg[], id?: number): FlyingFleet {
     origin: first.origin,
     destination: first.destination,
     ships: mergedShips,
+    shipsById: Object.keys(mergedShipsById).length > 0 ? mergedShipsById : undefined,
     totalShips,
     resources: mergedResources,
     isHostile: first.isHostile
@@ -367,6 +458,7 @@ export function consolidateFleetLegs(rawLegs: RawEventLeg[]): FlyingFleet[] {
       origin: leg.origin,
       destination: leg.destination,
       ships: leg.ships,
+      shipsById: Object.keys(leg.shipsById).length > 0 ? leg.shipsById : undefined,
       totalShips: leg.totalShips,
       resources: leg.resources,
       isHostile: true
@@ -465,6 +557,7 @@ export function parseEventListDom(root: Element | Document): FleetMovementsData 
 
       // Parse Ship and Cargo Tooltip
       const ships: Record<string, number> = {};
+      const shipsById: Record<number, number> = {};
       let totalShipsInFleet = 0;
       let fleetMetal = 0;
       let fleetCrystal = 0;
@@ -514,30 +607,79 @@ export function parseEventListDom(root: Element | Document): FleetMovementsData 
           const doc = parser.parseFromString(tooltipHtml, 'text/html');
           const infoRows = doc.querySelectorAll('table.fleetinfo tr, table tr');
 
+          // Live OGame locale labels for cargo resources (works in every OGame language)
+          const locaMetal = normalizeShipLabel(getOrionLoca('LOCA_ALL_METAL'));
+          const locaCrystal = normalizeShipLabel(getOrionLoca('LOCA_ALL_CRYSTAL'));
+          const locaDeut = normalizeShipLabel(getOrionLoca('LOCA_ALL_DEUTERIUM'));
+          const locaFood = normalizeShipLabel(getOrionLoca('LOCA_ALL_FOOD'));
+
+          const classifyResource = (normLabel: string): 'metal' | 'crystal' | 'deuterium' | 'food' | null => {
+            if (!normLabel) return null;
+            if (locaMetal && normLabel === locaMetal) return 'metal';
+            if (locaCrystal && normLabel === locaCrystal) return 'crystal';
+            if (locaDeut && normLabel === locaDeut) return 'deuterium';
+            if (locaFood && normLabel === locaFood) return 'food';
+
+            if (normLabel.includes('metal') || normLabel.includes('металл') || normLabel.includes('μεταλλ') || normLabel === 'fem' || normLabel === 'kov') return 'metal';
+            if (normLabel.includes('cryst') || normLabel.includes('crist') || normLabel.includes('krist') || normLabel.includes('кристалл') || normLabel.includes('krysz') || normLabel.includes('κρυσταλλ')) return 'crystal';
+            if (normLabel.includes('deut') || normLabel.includes('дейтерий') || normLabel.includes('δευτερι')) return 'deuterium';
+            if (normLabel.includes('food') || normLabel.includes('nahr') || normLabel.includes('nourr') || normLabel.includes('comid') || normLabel.includes('пища') || normLabel.includes('zyw') || normLabel.includes('hran') || normLabel.includes('yiyecek') || normLabel.includes('cibo') || normLabel.includes('voedsel') || normLabel.includes('elelem') || normLabel.includes('jidlo') || normLabel.includes('τροφ')) return 'food';
+            return null;
+          };
+
+          // table.fleetinfo has two <th> sections: 1 = Ships, >= 2 = Shipment/Cargo
+          let thSectionCount = 0;
+          let cargoRowIndex = 0;
+
           infoRows.forEach(tr => {
-            if (tr.querySelector('th')) return;
+            if (tr.querySelector('th')) {
+              thSectionCount++;
+              if (thSectionCount >= 2) cargoRowIndex = 0;
+              return;
+            }
 
             const labelTd = tr.querySelector('td:not(.value)') || tr.querySelector('td:first-child');
             const valTd = tr.querySelector('.value, td:last-child');
             if (!labelTd || !valTd || labelTd === valTd) return;
 
-            const name = labelTd.textContent?.trim().replace(':', '') || '';
-            const val = parseInt(valTd.textContent?.replace(/[,.\s]/g, '').trim() || '0', 10);
-            if (!name || isNaN(val) || val <= 0) return;
+            const name = labelTd.textContent?.trim().replace(/[:\uFF1A]\s*$/, '').trim() || '';
+            const val = parseInt(valTd.textContent?.replace(/[,.\s\u00A0]/g, '').trim() || '0', 10);
+            if (!name || isNaN(val)) return;
 
-            const lower = name.toLowerCase();
-            const isResource = lower.includes('metal') || lower.includes('metall') || lower.includes('métal') || lower.includes('металл')
-                            || lower.includes('cryst') || lower.includes('crist') || lower.includes('krist') || lower.includes('кристалл') || lower.includes('krysz')
-                            || lower.includes('deut') || lower.includes('дейтерий')
-                            || lower.includes('food') || lower.includes('nahr') || lower.includes('nourr') || lower.includes('comid') || lower.includes('пища') || lower.includes('żyw') || lower.includes('zyw');
+            const normName = normalizeShipLabel(name);
 
-            if (isResource) {
-              if (lower.includes('metal') || lower.includes('metall') || lower.includes('métal') || lower.includes('металл')) fleetMetal += val;
-              else if (lower.includes('cryst') || lower.includes('crist') || lower.includes('krist') || lower.includes('кристалл') || lower.includes('krysz')) fleetCrystal += val;
-              else if (lower.includes('deut') || lower.includes('дейтерий')) fleetDeut += val;
-              else if (lower.includes('food') || lower.includes('nahr') || lower.includes('nourr') || lower.includes('comid') || lower.includes('пища') || lower.includes('żyw') || lower.includes('zyw')) fleetFood += val;
-            } else {
-              ships[name] = val;
+            if (thSectionCount >= 2) {
+              // Structurally inside Shipment/Cargo section (language-independent)
+              const resKind = classifyResource(normName) || (['metal', 'crystal', 'deuterium', 'food'][cargoRowIndex] as 'metal' | 'crystal' | 'deuterium' | 'food' | undefined) || null;
+              cargoRowIndex++;
+              if (val > 0 && resKind) {
+                if (resKind === 'metal') fleetMetal += val;
+                else if (resKind === 'crystal') fleetCrystal += val;
+                else if (resKind === 'deuterium') fleetDeut += val;
+                else if (resKind === 'food') fleetFood += val;
+              }
+              return;
+            }
+
+            if (val <= 0) return;
+
+            // If tooltip had no <th> headers at all, guard against resource lines
+            if (thSectionCount === 0) {
+              const resKind = classifyResource(normName);
+              if (resKind) {
+                if (resKind === 'metal') fleetMetal += val;
+                else if (resKind === 'crystal') fleetCrystal += val;
+                else if (resKind === 'deuterium') fleetDeut += val;
+                else if (resKind === 'food') fleetFood += val;
+                return;
+              }
+            }
+
+            // Ship row (Section 1 or non-resource row)
+            ships[name] = (ships[name] || 0) + val;
+            const resolvedId = resolveShipId(name, learnedShipNameMap);
+            if (resolvedId !== null) {
+              shipsById[resolvedId] = (shipsById[resolvedId] || 0) + val;
             }
           });
         } catch (e) {
@@ -569,6 +711,7 @@ export function parseEventListDom(root: Element | Document): FleetMovementsData 
           name: destName || undefined
         },
         ships,
+        shipsById,
         totalShips: totalShipsInFleet,
         resources: {
           metal: fleetMetal,
@@ -688,7 +831,12 @@ export async function saveFleetMovements(
   }
 
   const dispatchKey = data.dispatchSlots ? `${data.dispatchSlots.usedExpeditionSlots}/${data.dispatchSlots.totalExpeditionSlots}_${data.dispatchSlots.usedFleetSlots}/${data.dispatchSlots.totalFleetSlots}` : 'none';
-  const fingerprint = `${pId}_${uni}_${data.fleets.length}_${data.summary.totalOwnShips}_${data.summary.expeditionCount}_${dispatchKey}_${data.fleets.map(f => f.id).join(',')}`;
+  // Include flight phase, arrivalTime, returnTime, and ship counts so fleet recalls
+  // and expedition ship finds ALWAYS invalidate the fingerprint and persist immediately.
+  const fleetsSignature = data.fleets
+    .map(f => `${f.id}:${f.flight || (f.isReturn ? 'R' : 'O')}:${f.arrivalTime}:${f.returnTime || 0}:${f.totalShips}`)
+    .join(',');
+  const fingerprint = `${pId}_${uni}_${data.fleets.length}_${data.summary.totalOwnShips}_${data.summary.expeditionCount}_${dispatchKey}_${fleetsSignature}`;
   
   if (fingerprint === lastSavedFingerprint && memoryCache && (!pId || memoryCache.playerId === pId)) {
     // No changes, avoid spamming storage and event listeners
@@ -702,18 +850,18 @@ export async function saveFleetMovements(
 
   try {
     if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.storage && chrome.storage.local) {
-      const updates: Record<string, any> = {
-        [STORAGE_KEY_FLEET_MOVEMENTS]: data,
-        [STORAGE_KEY_FLYING_FLEETS]: formattedFleets
-      };
-
-      if (pId) {
-        if (uni) {
-          updates[`${STORAGE_KEY_FLEET_MOVEMENTS}_${uni}_${pId}`] = data;
-          updates[`${STORAGE_KEY_FLYING_FLEETS}_${uni}_${pId}`] = formattedFleets;
-        }
+      // Strictly scope writes to universe + playerId when available so concurrent accounts/universes
+      // never overwrite or trigger storage listeners on each other.
+      const updates: Record<string, any> = {};
+      if (pId && uni) {
+        updates[`${STORAGE_KEY_FLEET_MOVEMENTS}_${uni}_${pId}`] = data;
+        updates[`${STORAGE_KEY_FLYING_FLEETS}_${uni}_${pId}`] = formattedFleets;
+      } else if (pId) {
         updates[`${STORAGE_KEY_FLEET_MOVEMENTS}_${pId}`] = data;
         updates[`${STORAGE_KEY_FLYING_FLEETS}_${pId}`] = formattedFleets;
+      } else {
+        updates[STORAGE_KEY_FLEET_MOVEMENTS] = data;
+        updates[STORAGE_KEY_FLYING_FLEETS] = formattedFleets;
       }
 
       await chrome.storage.local.set(updates);
@@ -852,7 +1000,12 @@ export async function getStoredFleetMovements(explicitPlayerId?: string, explici
 
   if (memoryCache && Date.now() - memoryCache.lastUpdated < 60000) {
     if (!pId || memoryCache.playerId === pId) {
-      memoryCache = pruneExpiredFleetMovements(memoryCache);
+      const prevLen = memoryCache.fleets.length;
+      const pruned = pruneExpiredFleetMovements(memoryCache);
+      memoryCache = pruned;
+      if (pruned.fleets.length !== prevLen) {
+        saveFleetMovements(pruned, pId, uni).catch(() => {});
+      }
       return memoryCache;
     }
   }
@@ -869,8 +1022,15 @@ export async function getStoredFleetMovements(explicitPlayerId?: string, explici
       for (const k of keysToTry) {
         if (res && res[k]) {
           const cached = res[k] as FleetMovementsData;
-          if (!pId || !cached.playerId || cached.playerId === pId) {
-            memoryCache = pruneExpiredFleetMovements(cached);
+          const matchesPlayer = !pId || !cached.playerId || String(cached.playerId) === String(pId);
+          const matchesUni = !uni || !cached.universe || isSameUniverse(cached.universe, uni);
+          if (matchesPlayer && matchesUni) {
+            const prevLen = Array.isArray(cached.fleets) ? cached.fleets.length : 0;
+            const pruned = pruneExpiredFleetMovements(cached);
+            memoryCache = pruned;
+            if (pruned.fleets.length !== prevLen) {
+              saveFleetMovements(pruned, pId, uni).catch(() => {});
+            }
             return memoryCache;
           }
         }
@@ -912,10 +1072,11 @@ export async function updateFleetMovementsFromHtml(
   }
 
   try {
+    const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse(explicitPlayerId, explicitUniverse);
+    await ensureLearnedShipNameMapLoaded(uni);
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, 'text/html');
     const data = parseEventListDom(doc);
-    const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse(explicitPlayerId, explicitUniverse);
     await saveFleetMovements(data, pId, uni);
     return data;
   } catch (e) {
@@ -966,6 +1127,8 @@ export async function syncFleetMovementsFromDom(
   explicitUniverse?: string
 ): Promise<FleetMovementsData | null> {
   const { playerId: pId, universe: uni } = getCurrentPlayerAndUniverse(explicitPlayerId, explicitUniverse);
+  await ensureLearnedShipNameMapLoaded(uni);
+
   const eventContainer =
     document.getElementById('eventContent') ||
     document.getElementById('eventListWrap') ||
@@ -990,7 +1153,8 @@ export async function syncFleetMovementsFromDom(
     }
   }
 
-  return memoryCache ? pruneExpiredFleetMovements(memoryCache) : null;
+  // Event box is collapsed or not yet rendered: load cached flights and persist expiry pruning
+  return await getStoredFleetMovements(pId, uni);
 }
 
 let eventBoxObserver: MutationObserver | null = null;
@@ -1267,7 +1431,9 @@ export async function scrapeAndSyncFleetDispatch(doc: Document = document): Prom
     }
   }
 
-  // 4. Scrape Ships from DOM (#military and #civil)
+  // 4. Passively learn localized ship names for this universe & scrape stationed flyable ships
+  learnShipNamesFromDom(doc).catch(() => {});
+
   const ships: Record<number, number> = {};
   const shipNodes = doc.querySelectorAll('#military li.technology[data-technology], #civil li.technology[data-technology]');
   shipNodes.forEach((node) => {
@@ -1289,9 +1455,9 @@ export async function scrapeAndSyncFleetDispatch(doc: Document = document): Prom
     ships[techId] = Math.max(0, count);
   });
 
-  // Ensure all standard warship and civil IDs are explicitly defined (0 if not stationed)
-  const ALL_KNOWN_SHIPS = [202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 217, 218, 219];
-  ALL_KNOWN_SHIPS.forEach((id) => {
+  // Only default flyable ship IDs to 0 (NEVER zero out 212 Solar Satellites or 217 Crawlers,
+  // which cannot fly and are omitted from OGame's fleetdispatch page).
+  FLYABLE_SHIP_IDS.forEach((id) => {
     if (ships[id] === undefined) ships[id] = 0;
   });
 
@@ -1327,17 +1493,23 @@ export async function scrapeAndSyncFleetDispatch(doc: Document = document): Prom
   const key = `${currentCoords}_${celestialType}`;
   cached.timestamp = Date.now();
 
+  // Preserve non-flyable ships (212 Solar Satellites, 217 Crawlers) already in cached entry
+  const prevCachedShips = cached.byCoordsType[key] || (targetId ? cached.byPlanetId[targetId] : null) || {};
+  const mergedCachedShips: Record<number, number> = { ...ships };
+  if (prevCachedShips[212] !== undefined) mergedCachedShips[212] = prevCachedShips[212];
+  if (prevCachedShips[217] !== undefined) mergedCachedShips[217] = prevCachedShips[217];
+
   // STRICT: ONLY update the active celestial body
-  cached.byCoordsType[key] = { ...ships };
+  cached.byCoordsType[key] = { ...mergedCachedShips };
   if (targetId) {
-    cached.byPlanetId[targetId] = { ...ships };
+    cached.byPlanetId[targetId] = { ...mergedCachedShips };
     cached.realIds[key] = targetId;
   }
 
   // Update or insert entity
   const entIndex = cached.entities.findIndex((e: any) => e.coords === currentCoords && e.type === celestialType);
   if (entIndex >= 0) {
-    cached.entities[entIndex].ships = { ...ships };
+    cached.entities[entIndex].ships = { ...mergedCachedShips };
     if (targetId) cached.entities[entIndex].id = targetId;
     if (name) cached.entities[entIndex].name = name;
   } else {
@@ -1346,7 +1518,7 @@ export async function scrapeAndSyncFleetDispatch(doc: Document = document): Prom
       name: name || (celestialType === 'moon' ? 'Moon' : 'Planet'),
       coords: currentCoords,
       type: celestialType,
-      ships: { ...ships }
+      ships: { ...mergedCachedShips }
     });
   }
 
@@ -1358,13 +1530,32 @@ export async function scrapeAndSyncFleetDispatch(doc: Document = document): Prom
     } catch {}
   }
 
-  // 6. Update Dexie DB (db.planets)
+  // 6. Forward live stationed flyable ships to extension background so extension-origin db.planets
+  // (read by ScrapOptimizer & Dashboard views) updates immediately with 0 network requests.
+  try {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+      chrome.runtime.sendMessage({
+        type: 'UPDATE_PLANET_SHIPS',
+        data: {
+          playerId,
+          planetId: targetId || undefined,
+          coords: currentCoords,
+          celestialType,
+          ships
+        }
+      }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
+  } catch {}
+
+  // Also keep page-origin db.planets in sync (preserving 212/217)
   try {
     const dbPlanets = await db.planets.where('playerId').equals(playerId).toArray();
     const match = dbPlanets.find((p: Planet) => (targetId && String(p.id) === String(targetId)) || (p.coords === currentCoords && p.type === celestialType));
     if (match) {
       await db.planets.update(match.id, {
-        ships: { ...(match.ships || {}), ...ships },
+        ships: { ...(match.ships || {}), ...mergedCachedShips },
         lastUpdated: Date.now()
       });
     }

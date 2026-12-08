@@ -242,6 +242,92 @@
     gap: 12px;
 }
 
+/* Ship Breakdown Info Icon & Hover Tooltip */
+.ship-breakdown-info-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    color: rgba(148, 163, 184, 0.75);
+    cursor: help;
+    transition: color 0.15s ease, background 0.15s ease;
+    margin-left: 2px;
+}
+
+.ship-breakdown-info-trigger:hover {
+    color: #00f2ff;
+    background: rgba(0, 242, 255, 0.12);
+}
+
+.ship-breakdown-tooltip {
+    position: fixed;
+    transform: translate(-50%, calc(-100% - 8px));
+    z-index: 9999;
+    pointer-events: none;
+    background: rgba(10, 15, 28, 0.96);
+    border: 1px solid rgba(0, 242, 255, 0.25);
+    border-radius: 10px;
+    padding: 8px 11px;
+    min-width: 148px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 14px rgba(0, 242, 255, 0.08);
+    backdrop-filter: blur(10px);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.ship-breakdown-tooltip-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.72rem;
+    line-height: 1.2;
+}
+
+.ship-breakdown-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.ship-breakdown-dot.sitting {
+    background: #94a3b8;
+}
+
+.ship-breakdown-dot.flying {
+    background: #00f2ff;
+    box-shadow: 0 0 6px rgba(0, 242, 255, 0.7);
+}
+
+.ship-breakdown-label {
+    color: rgba(203, 213, 225, 0.78);
+    font-weight: 600;
+}
+
+.ship-breakdown-val {
+    margin-left: auto;
+    color: #f8fafc;
+    font-weight: 700;
+    font-family: 'Space Grotesk', monospace;
+    font-variant-numeric: tabular-nums;
+}
+
+.ship-breakdown-val.flying {
+    color: #00f2ff;
+}
+
+.ship-breakdown-icon {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
 .priority-toggles {
     display: flex;
     align-items: center;

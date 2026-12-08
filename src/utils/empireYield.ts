@@ -202,21 +202,28 @@ export function calculateTotalEmpireDailyYield(params: {
         const calcResults = calculateEmpireProduction({ account: activeAccount, planets });
         if (calcResults) {
             planets.forEach(p => {
-                const prod = calcResults.planets[p.id]?.total;
-                if (prod) {
-                    totalMetalHourly += prod.metal || 0;
-                    totalCrystalHourly += prod.crystal || 0;
-                    totalDeutHourly += prod.deuterium || 0;
+                if (!p || p.type === 'moon') return;
+                const planetRes = calcResults.planets[p.id];
+                // Prefer OGame's exact server-computed hourly production (full float precision;
+                // OGame's Resource Packs sum full floats * 24 and floor the empire total)
+                if (planetRes?.serverTotal) {
+                    totalMetalHourly += planetRes.serverTotal.metal;
+                    totalCrystalHourly += planetRes.serverTotal.crystal;
+                    totalDeutHourly += planetRes.serverTotal.deuterium;
+                } else if (planetRes?.total) {
+                    totalMetalHourly += planetRes.total.metal || 0;
+                    totalCrystalHourly += planetRes.total.crystal || 0;
+                    totalDeutHourly += planetRes.total.deuterium || 0;
                 }
             });
         }
     }
 
     const mineHourlyMSU = (totalMetalHourly * mMultiplier) + (totalCrystalHourly * cMultiplier) + (totalDeutHourly * dMultiplier);
-    const mineDailyMSU = mineHourlyMSU * 24;
-    const mineDailyMetal = totalMetalHourly * 24;
-    const mineDailyCrystal = totalCrystalHourly * 24;
-    const mineDailyDeut = totalDeutHourly * 24;
+    const mineDailyMSU = Math.floor(mineHourlyMSU * 24);
+    const mineDailyMetal = Math.floor(totalMetalHourly * 24);
+    const mineDailyCrystal = Math.floor(totalCrystalHourly * 24);
+    const mineDailyDeut = Math.floor(totalDeutHourly * 24);
 
     const nowSec = Date.now() / 1000;
     const last7Days = nowSec - (7 * 24 * 60 * 60);

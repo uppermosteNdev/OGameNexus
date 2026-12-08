@@ -1,65 +1,258 @@
-import { Expedition } from '../db/index';
 import { SHIP_DATA } from '../db/staticData';
-
-// Utility to format numbers nicely (will use the imported ones)
 import { formatNumber, formatExactNumber } from './harvests';
 
 // Define the timeline ranges
 type Timeframe = 'D' | 'W' | 'M' | 'ALL';
+type AvgWindow = '7D' | '30D' | 'ALL';
+type DonutTab = 'expo' | 'anomaly';
+type ShipTab = 'all' | 'expo' | 'anomaly';
 
 let currentTimeframe: Timeframe = 'D';
-let currentReferenceDate: Date = new Date(); // The date currently being viewed
+let currentReferenceDate: Date = new Date();
+let currentAvgWindow: AvgWindow = '30D';
+let donutTabOverride: DonutTab | null = null; // null = auto-pick whichever has higher Gross Yield
+let currentShipTab: ShipTab = 'all';
+let showZeroShips = false;
+let hideEmptyRows = false;
+const expandedGroups: { expo: boolean; anomaly: boolean } = { expo: false, anomaly: false };
+
+interface AnalyticsUiPrefs {
+    avgWindow?: AvgWindow;
+    hideEmptyRows?: boolean;
+    expandExpo?: boolean;
+    expandAnomaly?: boolean;
+    showZeroShips?: boolean;
+    hiddenGroups?: string[];
+}
+
+let cachedPrefs: AnalyticsUiPrefs = {};
+let isPrefsLoaded = false;
 
 const CATEGORY_COLORS: Record<string, string> = {
-    Resources: '#4CAEE6',
-    Nothing: '#94a3b8',
-    Ships: '#22c55e',
+    Resources: '#38bdf8',
+    Nothing: '#64748b',
+    Ships: '#34d399',
     'Dark Matter': '#a855f7',
-    Duration: '#ef4444',
-    Battle: '#eab308',
-    Trader: '#f97316',
+    Duration: '#f87171',
+    Battle: '#facc15',
+    Trader: '#fb923c',
     Item: '#f59e0b',
     'Black hole': '#334155',
     'Aliens/Pirates': '#eab308',
 };
 
-// SVG Icons mapping (minimalistic paths for beautiful UI)
-const CATEGORY_ICONS: Record<string, string> = {
-    Resources: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>',
-    Nothing: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
-    Ships: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"></path></svg>',
-    'Dark Matter': '<img src="' + chrome.runtime.getURL('icons/resources/dark-matter-icon-medium.jpg') + '" style="width: 14px; height: 14px; border-radius: 2px;">',
-    Duration: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>',
-    Battle: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
-    Trader: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>',
-    Item: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path></svg>',
-    'Artifacts': '<img src="' + chrome.runtime.getURL('icons/lifeforms/artifact-icon-large.png') + '" style="width: 14px; height: 14px; border-radius: 2px;">',
-    'Black hole': '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="4"></circle></svg>'
+const ANOMALY_CAT_COLORS: Record<string, string> = {
+    Delivery: '#a855f7',
+    Combat: '#c084fc',
+    Other: '#818cf8',
 };
+
+const CATEGORY_ICONS: Record<string, string> = {
+    Resources: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>',
+    Nothing: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
+    Ships: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"></path></svg>',
+    'Dark Matter': '<img src="' + chrome.runtime.getURL('icons/resources/dark-matter-icon-medium.jpg') + '" style="width: 13px; height: 13px; border-radius: 2px; object-fit: cover;">',
+    Duration: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>',
+    Battle: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"></path><path d="M13 19l6-6"></path><path d="M16 16l4 4"></path></svg>',
+    Trader: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>',
+    Item: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path></svg>',
+    Artifacts: '<img src="' + chrome.runtime.getURL('icons/lifeforms/artifact-icon-large.png') + '" style="width: 13px; height: 13px; border-radius: 2px; object-fit: cover;">',
+    'Black hole': '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="4"></circle></svg>',
+};
+
+const ANOMALY_CAT_ICONS: Record<string, string> = {
+    Delivery: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline></svg>',
+    Combat: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"></path><path d="M13 19l6-6"></path><path d="M16 16l4 4"></path></svg>',
+    Other: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v4l3 2"></path></svg>',
+};
+
+interface AnomalyWaveEvent {
+    timestamp: number; // unix seconds
+    category: 'Delivery' | 'Combat' | 'Other';
+    metal: number;
+    crystal: number;
+    deuterium: number;
+    resMsu: number;
+    shipMetal: number;
+    shipCrystal: number;
+    shipDeuterium: number;
+    shipMsu: number;
+    shipCounts: Record<number, number>;
+    artifacts: number;
+    lithiumCost: number;
+    hasResources: boolean;
+    hasShips: boolean;
+}
 
 interface AnalyticsDataAggregate {
     totalExpeditions: number;
     totalCombats: number;
     totalDebris: number;
+    totalAnomalies: number;
+    anomalyResEvents: number;
+    anomalyShipEvents: number;
+    anomalyLithiumSpent: number;
     categories: Record<string, number>;
-    expeditionsResources: { metal: number, crystal: number, deuterium: number, msu: number, darkMatter: number, artifacts: number };
-    combatsResources: { metal: number, crystal: number, deuterium: number, msu: number, darkMatter: number, artifacts: number };
-    debrisResources: { metal: number, crystal: number, deuterium: number, msu: number, darkMatter: number, artifacts: number };
+    anomalyCategories: Record<string, number>;
+    expeditionsResources: { metal: number; crystal: number; deuterium: number; msu: number; darkMatter: number; artifacts: number };
+    combatsResources: { metal: number; crystal: number; deuterium: number; msu: number; darkMatter: number; artifacts: number };
+    debrisResources: { metal: number; crystal: number; deuterium: number; msu: number; darkMatter: number; artifacts: number };
+    anomalyResources: { metal: number; crystal: number; deuterium: number; msu: number; artifacts: number };
+    anomalyShips: { metal: number; crystal: number; deuterium: number; msu: number };
     shipsMap: Record<number, number>;
-    timeline: { expeditions: number, combats: number, debris: number, total: number }[];
+    anomalyShipsMap: Record<number, number>;
+    timeline: { expeditions: number; combats: number; debris: number; anomalies: number; total: number }[];
     trackingDays: number;
 }
 
 const SHIP_COSTS: Record<number, { metal: number; crystal: number; deuterium: number }> = {};
+const SHIP_ID_BY_NAME: Record<string, number> = {};
 SHIP_DATA.forEach(s => {
     if (s.metadata?.cost) {
         SHIP_COSTS[s.id] = {
             metal: s.metadata.cost.metal || 0,
             crystal: s.metadata.cost.crystal || 0,
-            deuterium: s.metadata.cost.deuterium || 0
+            deuterium: s.metadata.cost.deuterium || 0,
         };
     }
+    if (s.name) {
+        SHIP_ID_BY_NAME[s.name.toLowerCase()] = s.id;
+    }
 });
+
+const SHIP_ORDER = [
+    202, // Small Cargo
+    203, // Large Cargo
+    204, // Light Fighter
+    205, // Heavy Fighter
+    206, // Cruiser
+    207, // Battleship
+    208, // Colony Ship
+    209, // Recycler
+    210, // Espionage Probe
+    211, // Bomber
+    213, // Destroyer
+    214, // Deathstar
+    215, // Battlecruiser
+    218, // Reaper
+    219, // Pathfinder
+];
+
+function extractAnomalyWaveEvents(anomalyMissions: any[]): AnomalyWaveEvent[] {
+    if (!Array.isArray(anomalyMissions) || anomalyMissions.length === 0) return [];
+    const events: AnomalyWaveEvent[] = [];
+
+    const toSec = (v: any): number => {
+        const n = Number(v) || 0;
+        if (n <= 0) return 0;
+        return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
+    };
+
+    const normalizeCategory = (raw: any): 'Delivery' | 'Combat' | 'Other' => {
+        const s = String(raw || '').toLowerCase();
+        if (s === 'delivery') return 'Delivery';
+        if (s === 'combat') return 'Combat';
+        return 'Other';
+    };
+
+    const sumShips = (shipsObj: any) => {
+        let shipMetal = 0;
+        let shipCrystal = 0;
+        let shipDeuterium = 0;
+        const shipCounts: Record<number, number> = {};
+        if (shipsObj && typeof shipsObj === 'object') {
+            Object.entries(shipsObj).forEach(([key, rawCnt]) => {
+                const cnt = Number(rawCnt) || 0;
+                if (cnt <= 0) return;
+                const parsed = parseInt(key, 10);
+                const sid = !isNaN(parsed) && SHIP_COSTS[parsed] ? parsed : SHIP_ID_BY_NAME[key.toLowerCase()];
+                if (sid && SHIP_COSTS[sid]) {
+                    const cost = SHIP_COSTS[sid];
+                    shipMetal += cost.metal * cnt;
+                    shipCrystal += cost.crystal * cnt;
+                    shipDeuterium += cost.deuterium * cnt;
+                    shipCounts[sid] = (shipCounts[sid] || 0) + cnt;
+                }
+            });
+        }
+        const shipMsu = shipMetal + shipCrystal * 1.5 + shipDeuterium * 3;
+        return { shipMetal, shipCrystal, shipDeuterium, shipMsu, shipCounts };
+    };
+
+    anomalyMissions.forEach((m) => {
+        if (!m) return;
+        const missionTsSec = toSec(m.updatedAt || m.createdAt || m.spawnedTimestamp);
+        const category = normalizeCategory(m.category);
+        const rawWaves = Array.isArray(m.waves) ? m.waves : [];
+
+        if (rawWaves.length > 0) {
+            const uniqueMap = new Map<number, any>();
+            rawWaves.forEach((w: any) => {
+                const wn = Number(w?.waveNumber) || 0;
+                const cur = uniqueMap.get(wn);
+                if (!cur || (w.claimMethod === 'modal_confirmation' && cur.claimMethod !== 'modal_confirmation')) {
+                    uniqueMap.set(wn, w);
+                }
+            });
+            uniqueMap.forEach((w) => {
+                const ts = toSec(w.claimedAt) || missionTsSec;
+                if (ts <= 0) return;
+                const metal = Number(w.metal) || 0;
+                const crystal = Number(w.crystal) || 0;
+                const deuterium = Number(w.deuterium) || 0;
+                const artifacts = Number(w.artifacts) || 0;
+                const lithiumCost = Number(w.lithiumCost) || 0;
+                const resMsu = metal + crystal * 1.5 + deuterium * 3;
+                const ships = sumShips(w.ships);
+                const hasResources = resMsu > 0 || artifacts > 0;
+                const hasShips = ships.shipMsu > 0;
+                if (hasResources || hasShips) {
+                    events.push({
+                        timestamp: ts,
+                        category,
+                        metal,
+                        crystal,
+                        deuterium,
+                        resMsu,
+                        ...ships,
+                        artifacts,
+                        lithiumCost,
+                        hasResources,
+                        hasShips,
+                    });
+                }
+            });
+        } else if (m.cumulativeRewards && missionTsSec > 0) {
+            const cr = m.cumulativeRewards;
+            const metal = Number(cr.metal) || 0;
+            const crystal = Number(cr.crystal) || 0;
+            const deuterium = Number(cr.deuterium) || 0;
+            const artifacts = Number(cr.artifacts) || 0;
+            const lithiumCost = Number(m.totalClaimedLithium) || 0;
+            const resMsu = metal + crystal * 1.5 + deuterium * 3;
+            const ships = sumShips(cr.ships);
+            const hasResources = resMsu > 0 || artifacts > 0;
+            const hasShips = ships.shipMsu > 0;
+            if (hasResources || hasShips) {
+                events.push({
+                    timestamp: missionTsSec,
+                    category,
+                    metal,
+                    crystal,
+                    deuterium,
+                    resMsu,
+                    ...ships,
+                    artifacts,
+                    lithiumCost,
+                    hasResources,
+                    hasShips,
+                });
+            }
+        }
+    });
+
+    return events;
+}
 
 function getExpeditionShipsResources(shipsMap: Record<number, number>) {
     let metal = 0;
@@ -67,7 +260,7 @@ function getExpeditionShipsResources(shipsMap: Record<number, number>) {
     let deuterium = 0;
 
     Object.keys(shipsMap).forEach(k => {
-        const id = parseInt(k);
+        const id = parseInt(k, 10);
         const amount = shipsMap[id] || 0;
         const cost = SHIP_COSTS[id];
         if (cost && amount > 0) {
@@ -78,82 +271,565 @@ function getExpeditionShipsResources(shipsMap: Record<number, number>) {
     });
 
     const msu = metal + crystal * 1.5 + deuterium * 3;
-
     return { metal, crystal, deuterium, msu };
 }
 
-interface OptionalRowConfig {
-    id: string;
-    enabled: boolean;
+function saveUiPrefs() {
+    cachedPrefs = {
+        avgWindow: currentAvgWindow,
+        hideEmptyRows,
+        expandExpo: expandedGroups.expo,
+        expandAnomaly: expandedGroups.anomaly,
+        showZeroShips,
+        hiddenGroups: cachedPrefs.hiddenGroups || [],
+    };
+    try {
+        chrome.storage.local.set({ nexusAtAGlancePrefsV2: cachedPrefs });
+    } catch {
+        // Ignore storage errors outside extension context
+    }
 }
 
-const DEFAULT_ROWS_CONFIG: OptionalRowConfig[] = [
-    { id: 'expoResources', enabled: true },
-    { id: 'expoShips', enabled: true },
-    { id: 'expoTotal', enabled: true },
-    { id: 'combats', enabled: true },
-    { id: 'debrisFields', enabled: true },
-    { id: 'totalToday', enabled: true },
-    { id: 'avgExpo', enabled: true },
-    { id: 'avgExpo7D', enabled: false },
-    { id: 'avgExpo30D', enabled: false },
-    { id: 'avgCombat', enabled: true },
-    { id: 'avgCombat7D', enabled: false },
-    { id: 'avgCombat30D', enabled: false },
-    { id: 'avgAll', enabled: true },
-    { id: 'avgAll7D', enabled: false },
-    { id: 'avgAll30D', enabled: false }
-];
+function ensureAnalyticsStyles() {
+    if (document.getElementById('og-nexus-analytics-v2-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'og-nexus-analytics-v2-styles';
+    style.textContent = `
+        .nag-root {
+            width: 100%;
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+            font-variant-numeric: tabular-nums;
+            -webkit-font-smoothing: antialiased;
+        }
+        .nag-root * { box-sizing: border-box; }
 
-let cachedRowsConfig: OptionalRowConfig[] | null = null;
-let isConfigLoaded = false;
-let dragSourceIndex = -1;
+        .nag-topbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding-bottom: 14px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .nag-topbar-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .nag-seg-group {
+            display: inline-flex;
+            align-items: center;
+            background: rgba(2, 6, 15, 0.55);
+            border: 1px solid rgba(255, 255, 255, 0.065);
+            border-radius: 7px;
+            padding: 2px;
+            gap: 1px;
+        }
+        .nag-seg-btn {
+            padding: 4px 10px;
+            border-radius: 5px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #64748b;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            transition: color 0.15s ease, background 0.15s ease;
+            white-space: nowrap;
+            line-height: 1.3;
+        }
+        .nag-seg-btn:hover { color: #cbd5e1; }
+        .nag-seg-btn.active { background: rgba(255, 255, 255, 0.09); color: #f8fafc; }
+        .nag-seg-btn.active-cyan { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
 
-export function renderAnalyticsTab(container: HTMLElement, expeditions: any[], lifeforms: any[] = [], combats: any[] = [], debrisHarvests: any[] = []) {
+        .nag-date-nav {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .nag-nav-btn {
+            width: 26px;
+            height: 26px;
+            border-radius: 5px;
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            background: rgba(255, 255, 255, 0.03);
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s ease;
+        }
+        .nag-nav-btn:hover { background: rgba(255, 255, 255, 0.09); color: #f8fafc; }
+        .nag-date-label {
+            font-size: 13px;
+            font-weight: 600;
+            color: #f1f5f9;
+            min-width: 124px;
+            text-align: center;
+            letter-spacing: 0.01em;
+        }
+        .nag-today-btn {
+            padding: 3px 8px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 600;
+            color: #fbbf24;
+            background: rgba(251, 191, 36, 0.1);
+            border: 1px solid rgba(251, 191, 36, 0.22);
+            cursor: pointer;
+            transition: background 0.15s ease;
+        }
+        .nag-today-btn:hover { background: rgba(251, 191, 36, 0.2); }
+
+        .nag-legend {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+            font-size: 11.5px;
+            color: #94a3b8;
+        }
+        .nag-legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .nag-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            display: inline-block;
+        }
+
+        /* Integrated Timeline Strip */
+        .nag-timeline {
+            display: flex;
+            align-items: flex-end;
+            gap: 3px;
+            padding: 14px 0 14px;
+            margin-bottom: 18px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .nag-t-slot {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-end;
+            min-width: 0;
+            cursor: pointer;
+        }
+        .nag-t-track {
+            width: 100%;
+            height: 44px;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.025);
+            display: flex;
+            align-items: flex-end;
+            padding: 1px;
+            transition: background 0.15s ease;
+        }
+        .nag-t-slot:hover .nag-t-track { background: rgba(255, 255, 255, 0.075); }
+        .nag-t-slot.selected .nag-t-track {
+            background: rgba(251, 191, 36, 0.1);
+            box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.65);
+        }
+        .nag-t-day {
+            font-size: 10px;
+            font-weight: 600;
+            color: #475569;
+            margin-top: 5px;
+            line-height: 1;
+        }
+        .nag-t-slot:hover .nag-t-day { color: #94a3b8; }
+        .nag-t-slot.selected .nag-t-day { color: #fbbf24; }
+
+        /* 3-Card Bento Grid */
+        .nag-bento {
+            display: grid;
+            grid-template-columns: minmax(210px, 3fr) minmax(300px, 5fr) minmax(260px, 4fr);
+            gap: 14px;
+            margin-bottom: 18px;
+            align-items: stretch;
+        }
+        @media (max-width: 960px) {
+            .nag-bento {
+                grid-template-columns: 1fr;
+            }
+        }
+        .nag-panel {
+            background: rgba(15, 23, 42, 0.38);
+            border: 1px solid rgba(255, 255, 255, 0.055);
+            border-radius: 12px;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            min-width: 0;
+        }
+
+        /* Text Tabs inside cards */
+        .nag-card-hdr {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding-bottom: 8px;
+            margin-bottom: 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        .nag-text-tabs {
+            display: inline-flex;
+            align-items: center;
+            gap: 14px;
+        }
+        .nag-text-tab {
+            position: relative;
+            padding: 2px 0 6px;
+            margin-bottom: -9px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #64748b;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            transition: color 0.15s ease;
+            white-space: nowrap;
+        }
+        .nag-text-tab:hover { color: #cbd5e1; }
+        .nag-text-tab.active { color: #f8fafc; }
+        .nag-text-tab.active::after {
+            content: "";
+            position: absolute;
+            left: 0; right: 0; bottom: 0;
+            height: 1.5px;
+            border-radius: 2px;
+            background: var(--nag-tab-accent, #38bdf8);
+        }
+
+        /* Profit Mix Card */
+        .nag-mix-total {
+            font-size: 22px;
+            font-weight: 800;
+            color: #f8fafc;
+            letter-spacing: -0.02em;
+            line-height: 1.15;
+            margin: 4px 0 12px;
+        }
+        .nag-mix-bar {
+            width: 100%;
+            height: 7px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.05);
+            overflow: hidden;
+            display: flex;
+            gap: 2px;
+            margin-bottom: 14px;
+        }
+        .nag-mix-rows {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+        .nag-mix-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 12px;
+        }
+
+        /* Donut Card */
+        .nag-donut-body {
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            flex: 1;
+        }
+        .nag-donut-ring {
+            width: 122px;
+            height: 122px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .nag-donut-hole {
+            width: 92px;
+            height: 92px;
+            border-radius: 50%;
+            background: #0c1424;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+        }
+        .nag-donut-legend {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .nag-donut-footer {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px solid rgba(255, 255, 255, 0.05);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 11.5px;
+            color: #94a3b8;
+        }
+
+        /* Ships Card */
+        .nag-ships-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 6px;
+            flex: 1;
+            align-content: start;
+        }
+        .nag-ship-chip {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 4px 7px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.025);
+            border: 1px solid rgba(255, 255, 255, 0.045);
+            height: 32px;
+            transition: background 0.15s ease, border-color 0.15s ease;
+            cursor: default;
+            min-width: 0;
+        }
+        .nag-ship-chip:hover {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: rgba(255, 255, 255, 0.12);
+        }
+        .nag-ship-chip.is-zero { opacity: 0.28; }
+        .nag-ship-img {
+            width: 22px;
+            height: 22px;
+            border-radius: 3px;
+            object-fit: cover;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            flex-shrink: 0;
+        }
+        .nag-ships-footer {
+            margin-top: 10px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(255, 255, 255, 0.04);
+            display: flex;
+            justify-content: flex-end;
+        }
+        .nag-quiet-link {
+            background: none;
+            border: none;
+            padding: 0;
+            font-size: 11px;
+            font-weight: 500;
+            color: #64748b;
+            cursor: pointer;
+            transition: color 0.15s ease;
+        }
+        .nag-quiet-link:hover { color: #cbd5e1; }
+        .nag-quiet-link.active { color: #38bdf8; }
+
+        /* Financial-Grade Profit Table */
+        .nag-table-wrap {
+            overflow-x: auto;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.055);
+            background: rgba(2, 6, 15, 0.26);
+        }
+        .nag-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12.5px;
+        }
+        .nag-table th {
+            padding: 10px 13px;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            color: #64748b;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+            text-align: right;
+            white-space: nowrap;
+        }
+        .nag-table th:first-child { text-align: left; padding-left: 16px; }
+        .nag-th-inner {
+            display: inline-flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 5px;
+        }
+        .nag-th-icon {
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+            object-fit: cover;
+            opacity: 0.9;
+        }
+        .nag-table td {
+            padding: 10px 13px;
+            text-align: right;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+            white-space: nowrap;
+            font-weight: 500;
+        }
+        .nag-table td:first-child {
+            text-align: left;
+            padding-left: 16px;
+            color: #e2e8f0;
+            font-weight: 600;
+        }
+        .nag-table tr.nag-row-main:hover td { background: rgba(255, 255, 255, 0.025); }
+        .nag-table tr.nag-row-sub td {
+            padding-top: 7px;
+            padding-bottom: 7px;
+            font-size: 12px;
+            background: rgba(2, 6, 15, 0.28);
+            color: #94a3b8;
+        }
+        .nag-table tr.nag-row-sub td:first-child {
+            padding-left: 40px;
+            font-weight: 500;
+            color: #94a3b8;
+        }
+        .nag-table tr.nag-row-grand td {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            background: rgba(255, 255, 255, 0.035);
+            border-top: 1px solid rgba(255, 255, 255, 0.11);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.11);
+            font-size: 13px;
+            font-weight: 700;
+        }
+        .nag-table tr.nag-row-divider td {
+            padding: 13px 16px 8px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            background: transparent;
+        }
+        .nag-val-muted { color: rgba(148, 163, 184, 0.24) !important; font-weight: 400 !important; }
+        .nag-msu-col { color: #f8fafc; font-weight: 700; }
+        .nag-chevron {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 14px;
+            height: 14px;
+            color: #64748b;
+            transition: transform 0.16s ease, color 0.15s ease;
+            flex-shrink: 0;
+        }
+        .nag-chevron.open { transform: rotate(90deg); color: #cbd5e1; }
+
+        /* Floating Timeline Tooltip */
+        #og-nexus-nag-tooltip {
+            position: fixed;
+            z-index: 999999;
+            pointer-events: none;
+            background: rgba(8, 13, 24, 0.96);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 9px;
+            padding: 9px 12px;
+            font-size: 12px;
+            color: #e2e8f0;
+            box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72);
+            min-width: 172px;
+            display: none;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+            font-variant-numeric: tabular-nums;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
+function getOrCreateFloatingTooltip(): HTMLElement {
+    let tip = document.getElementById('og-nexus-nag-tooltip');
+    if (!tip) {
+        tip = document.createElement('div');
+        tip.id = 'og-nexus-nag-tooltip';
+        document.body.appendChild(tip);
+    }
+    return tip;
+}
+
+function formatCellValue(n: number | null | undefined, color: string): string {
+    if (n === null || n === undefined) return '<span class="nag-val-muted">—</span>';
+    const rounded = Math.round(n);
+    if (rounded === 0) return '<span class="nag-val-muted">0</span>';
+    return `<span style="color:${color};">${formatNumber(rounded, 0)}</span>`;
+}
+
+export function renderAnalyticsTab(
+    container: HTMLElement,
+    expeditions: any[],
+    lifeforms: any[] = [],
+    combats: any[] = [],
+    debrisHarvests: any[] = [],
+    anomalyMissions: any[] = []
+) {
+    ensureAnalyticsStyles();
     container.innerHTML = '';
 
-    if (!isConfigLoaded) {
-        cachedRowsConfig = [...DEFAULT_ROWS_CONFIG];
-        isConfigLoaded = true;
+    if (!isPrefsLoaded) {
+        isPrefsLoaded = true;
         try {
-            chrome.storage.local.get(['nexusTerminalRowsConfig'], (res) => {
-                if (res && res.nexusTerminalRowsConfig) {
-                    const loadedConfig = res.nexusTerminalRowsConfig as OptionalRowConfig[];
-                    const merged = [...loadedConfig];
-                    DEFAULT_ROWS_CONFIG.forEach(d => {
-                        if (!merged.find(m => m.id === d.id)) {
-                            merged.push(d);
-                        }
-                    });
-                    cachedRowsConfig = merged;
-                    renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests);
+            chrome.storage.local.get(['nexusAtAGlancePrefsV2'], (res) => {
+                const p = res?.nexusAtAGlancePrefsV2 as AnalyticsUiPrefs | undefined;
+                if (p) {
+                    cachedPrefs = p;
+                    if (p.avgWindow) currentAvgWindow = p.avgWindow;
+                    if (typeof p.hideEmptyRows === 'boolean') hideEmptyRows = p.hideEmptyRows;
+                    if (typeof p.expandExpo === 'boolean') expandedGroups.expo = p.expandExpo;
+                    if (typeof p.expandAnomaly === 'boolean') expandedGroups.anomaly = p.expandAnomaly;
+                    if (typeof p.showZeroShips === 'boolean') showZeroShips = p.showZeroShips;
+                    renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions);
                 }
             });
-        } catch (e) {
-            console.error("Error loading row config", e);
+        } catch {
+            // Non-extension context fallback
         }
     }
+
+    const rerender = () => renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions);
+    const anomalyEvents = extractAnomalyWaveEvents(anomalyMissions);
 
     // 1. Month bounds for the timeline bars
     const mBounds = getMonthBounds(currentReferenceDate);
     const filterByMonth = (items: any[]) => items.filter(item => {
-        const tsMs = item.timestamp * 1000;
+        const tsMs = (Number(item.timestamp) || 0) * 1000;
         return tsMs >= mBounds.startMs && tsMs <= mBounds.endMs;
     });
 
     const monthExpeditions = filterByMonth(expeditions);
     const monthCombats = filterByMonth(combats);
     const monthDebris = filterByMonth(debrisHarvests);
+    const monthAnomalies = filterByMonth(anomalyEvents);
 
-    // 2. Specific timeframe bounds for stats (pie chart, table, etc)
+    // 2. Timeframe bounds for active period
     const bounds = getTimeframeBounds(currentTimeframe, currentReferenceDate);
     const startMs = bounds ? bounds.startMs : 0;
     const endMs = bounds ? bounds.endMs : 0;
-    const label = bounds ? bounds.label : 'All Time';
+    const periodLabel = bounds ? bounds.label : 'All Recorded History';
 
     const filterByTimeframe = (items: any[]) => items.filter(item => {
         if (currentTimeframe === 'ALL') return true;
-        const tsMs = item.timestamp * 1000;
+        const tsMs = (Number(item.timestamp) || 0) * 1000;
         return tsMs >= startMs && tsMs <= endMs;
     });
 
@@ -161,120 +837,181 @@ export function renderAnalyticsTab(container: HTMLElement, expeditions: any[], l
     const tfLifeforms = filterByTimeframe(lifeforms);
     const tfCombats = filterByTimeframe(combats);
     const tfDebris = filterByTimeframe(debrisHarvests);
+    const tfAnomalies = filterByTimeframe(anomalyEvents);
 
     let earliestTs = Date.now();
     const checkEarliest = (arr: any[]) => {
-        arr.forEach(a => { if (a.timestamp && a.timestamp * 1000 < earliestTs) earliestTs = a.timestamp * 1000; });
+        arr.forEach(a => {
+            if (a.timestamp && a.timestamp * 1000 < earliestTs) earliestTs = a.timestamp * 1000;
+        });
     };
     checkEarliest(expeditions);
     checkEarliest(combats);
     checkEarliest(debrisHarvests);
+    checkEarliest(anomalyEvents);
     const trackingDays = Math.max(1, Math.ceil((Date.now() - earliestTs) / (1000 * 3600 * 24)));
 
-    const aggregate = processAnalyticsData(tfExpeditions, monthExpeditions, currentReferenceDate, trackingDays, tfLifeforms, tfCombats, tfDebris, monthCombats, monthDebris);
+    const aggregate = processAnalyticsData(
+        tfExpeditions,
+        monthExpeditions,
+        currentReferenceDate,
+        trackingDays,
+        tfLifeforms,
+        tfCombats,
+        tfDebris,
+        monthCombats,
+        monthDebris,
+        tfAnomalies,
+        monthAnomalies
+    );
+    const globalAggregate = processAnalyticsData(
+        expeditions,
+        expeditions,
+        currentReferenceDate,
+        trackingDays,
+        lifeforms,
+        combats,
+        debrisHarvests,
+        combats,
+        debrisHarvests,
+        anomalyEvents,
+        anomalyEvents
+    );
 
-    // Build Layout
-    const headerWrapper = document.createElement('div');
-    headerWrapper.style.cssText = `
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 24px;
-        background: rgba(15, 23, 42, 0.4);
-        padding: 12px 20px;
-        border-radius: 8px;
-        border: 1px solid rgba(255,255,255,0.05);
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-        backdrop-filter: blur(8px);
-    `;
+    const root = document.createElement('div');
+    root.className = 'nag-root';
 
-    // Timeframe selector
-    const tfControls = document.createElement('div');
-    tfControls.style.cssText = `display: flex; gap: 8px; align-items: center;`;
+    // =========================================================================
+    // ZONE 1: UNIFIED CONTROL, ACTIVE DATE & LEGEND STRIP
+    // =========================================================================
+    const topBar = document.createElement('div');
+    topBar.className = 'nag-topbar';
 
-    ['D', 'W', 'M', 'ALL'].forEach(tf => {
+    const leftCluster = document.createElement('div');
+    leftCluster.className = 'nag-topbar-left';
+
+    const tfGroup = document.createElement('div');
+    tfGroup.className = 'nag-seg-group';
+    (['D', 'W', 'M', 'ALL'] as Timeframe[]).forEach(tf => {
         const btn = document.createElement('button');
+        btn.className = `nag-seg-btn ${currentTimeframe === tf ? 'active-cyan' : ''}`;
         btn.textContent = tf;
-        btn.style.cssText = `
-            background: ${currentTimeframe === tf ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.05)'};
-            color: ${currentTimeframe === tf ? '#38bdf8' : '#94a3b8'};
-            border: 1px solid ${currentTimeframe === tf ? 'rgba(56, 189, 248, 0.3)' : 'transparent'};
-            padding: 4px 12px;
-            border-radius: 4px;
-            font-size: 13px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s;
-        `;
         btn.onclick = () => {
-            currentTimeframe = tf as Timeframe;
-            renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests);
+            currentTimeframe = tf;
+            donutTabOverride = null;
+            rerender();
         };
-        tfControls.appendChild(btn);
+        tfGroup.appendChild(btn);
     });
+    leftCluster.appendChild(tfGroup);
 
-    // Date Navigation
     const dateNav = document.createElement('div');
-    dateNav.style.cssText = `display: flex; gap: 12px; align-items: center; margin-left: 24px; border-left: 1px solid rgba(255,255,255,0.1); padding-left: 24px;`;
+    dateNav.className = 'nag-date-nav';
 
     if (currentTimeframe !== 'ALL') {
         const prevBtn = document.createElement('button');
+        prevBtn.className = 'nag-nav-btn';
         prevBtn.innerHTML = '&lt;';
-        prevBtn.style.cssText = `background: rgba(255,255,255,0.05); color: #fff; border: 1px solid rgba(255,255,255,0.1); width: 28px; height: 28px; border-radius: 4px; cursor: pointer;`;
-        prevBtn.onclick = () => adjustDate(-1, container, expeditions, lifeforms, combats, debrisHarvests);
-
-        const dateLabel = document.createElement('div');
-        dateLabel.textContent = getPickerLabel(currentTimeframe, currentReferenceDate);
-        dateLabel.style.cssText = `color: #e2e8f0; font-weight: 600; font-size: 14px; min-width: 100px; text-align: center;`;
-
-        const nextBtn = document.createElement('button');
-        nextBtn.innerHTML = '&gt;';
-        nextBtn.style.cssText = `background: rgba(255,255,255,0.05); color: #fff; border: 1px solid rgba(255,255,255,0.1); width: 28px; height: 28px; border-radius: 4px; cursor: pointer;`;
-        nextBtn.onclick = () => adjustDate(1, container, expeditions, lifeforms, combats, debrisHarvests);
-
+        prevBtn.title = currentTimeframe === 'D' ? 'Previous month' : 'Previous period';
+        prevBtn.onclick = () => {
+            currentReferenceDate.setMonth(currentReferenceDate.getMonth() - 1);
+            donutTabOverride = null;
+            rerender();
+        };
         dateNav.appendChild(prevBtn);
-        dateNav.appendChild(dateLabel);
+    }
+
+    const dateLbl = document.createElement('div');
+    dateLbl.className = 'nag-date-label';
+    dateLbl.textContent = periodLabel;
+    dateNav.appendChild(dateLbl);
+
+    if (currentTimeframe !== 'ALL') {
+        const nextBtn = document.createElement('button');
+        nextBtn.className = 'nag-nav-btn';
+        nextBtn.innerHTML = '&gt;';
+        nextBtn.title = currentTimeframe === 'D' ? 'Next month' : 'Next period';
+        nextBtn.onclick = () => {
+            currentReferenceDate.setMonth(currentReferenceDate.getMonth() + 1);
+            donutTabOverride = null;
+            rerender();
+        };
         dateNav.appendChild(nextBtn);
     }
 
-    tfControls.appendChild(dateNav);
-    headerWrapper.appendChild(tfControls);
+    const today = new Date();
+    const isViewingToday =
+        currentTimeframe === 'D' &&
+        currentReferenceDate.getFullYear() === today.getFullYear() &&
+        currentReferenceDate.getMonth() === today.getMonth() &&
+        currentReferenceDate.getDate() === today.getDate();
 
-    container.appendChild(headerWrapper);
-
-    // Bar Chart Timeline
-    if (currentTimeframe !== 'ALL') {
-        renderTimelineChart(container, aggregate.timeline, expeditions, lifeforms, combats, debrisHarvests);
+    if (!isViewingToday) {
+        const todayBtn = document.createElement('button');
+        todayBtn.className = 'nag-today-btn';
+        todayBtn.textContent = 'Today';
+        todayBtn.onclick = () => {
+            currentTimeframe = 'D';
+            currentReferenceDate = new Date();
+            donutTabOverride = null;
+            rerender();
+        };
+        dateNav.appendChild(todayBtn);
     }
 
-    // Title Date Row
-    const titleRow = document.createElement('div');
-    titleRow.style.cssText = `text-align: center; margin: 20px 0; color: #fbbf24; font-weight: 700; font-size: 15px; letter-spacing: 0.5px;`;
-    titleRow.textContent = label;
-    container.appendChild(titleRow);
+    leftCluster.appendChild(dateNav);
+    topBar.appendChild(leftCluster);
 
-    // Layout for Pie Chart and Ships
-    const midSection = document.createElement('div');
-    midSection.style.cssText = `
-        display: flex;
-        gap: 24px;
-        margin-bottom: 24px;
-        align-items: stretch;
+    // Quiet inline timeline legend
+    const legend = document.createElement('div');
+    legend.className = 'nag-legend';
+    legend.innerHTML = `
+        <span class="nag-legend-item"><span class="nag-dot" style="background:#38bdf8;"></span>Expeditions</span>
+        <span class="nag-legend-item"><span class="nag-dot" style="background:#a855f7;"></span>Anomalies</span>
+        <span class="nag-legend-item"><span class="nag-dot" style="background:#f87171;"></span>Combats</span>
+        <span class="nag-legend-item"><span class="nag-dot" style="background:#34d399;"></span>Debris</span>
     `;
+    topBar.appendChild(legend);
+    root.appendChild(topBar);
 
-    const pieCardDiv = renderPieChartCard(aggregate);
-    midSection.appendChild(pieCardDiv);
+    // =========================================================================
+    // INTEGRATED TIMELINE BAR STRIP
+    // =========================================================================
+    if (currentTimeframe !== 'ALL') {
+        root.appendChild(renderTimelineStrip(aggregate.timeline, rerender));
+    } else {
+        const spacer = document.createElement('div');
+        spacer.style.height = '18px';
+        root.appendChild(spacer);
+    }
 
-    // Ships Display
-    const shipsCardDiv = renderShipsCard(aggregate);
-    midSection.appendChild(shipsCardDiv);
+    // =========================================================================
+    // ZONE 2: POLISHED 3-CARD BENTO (Profit Mix | Outcome Donut | Ships)
+    // =========================================================================
+    const bento = document.createElement('div');
+    bento.className = 'nag-bento';
+    bento.appendChild(renderProfitMixCard(aggregate));
+    bento.appendChild(renderOutcomeDonutCard(aggregate, rerender));
+    bento.appendChild(renderShipsCard(aggregate, rerender));
+    root.appendChild(bento);
 
-    container.appendChild(midSection);
+    // =========================================================================
+    // ZONE 3: FINANCIAL-GRADE COLLAPSIBLE PROFIT TABLE + UNIFIED AVERAGES
+    // =========================================================================
+    root.appendChild(
+        renderTotalsTable(
+            aggregate,
+            globalAggregate,
+            expeditions,
+            lifeforms,
+            combats,
+            debrisHarvests,
+            anomalyEvents,
+            rerender
+        )
+    );
 
-    // Bottom Table
-    const globalAggregate = processAnalyticsData(expeditions, expeditions, currentReferenceDate, trackingDays, lifeforms, combats, debrisHarvests, combats, debrisHarvests);
-    const tableDiv = renderTotalsTable(aggregate, globalAggregate, expeditions, lifeforms, combats, debrisHarvests, container);
-    container.appendChild(tableDiv);
+    container.appendChild(root);
 }
 
 function classifyResultType(res: string, detail: any): string {
@@ -297,18 +1034,38 @@ function classifyResultType(res: string, detail: any): string {
     return 'Nothing';
 }
 
-function processAnalyticsData(tfExp: any[], monthExp: any[], refDate: Date, trackingDays: number, tfLf: any[] = [], tfCombats: any[] = [], tfDebris: any[] = [], monthCombats: any[] = [], monthDebris: any[] = []): AnalyticsDataAggregate {
+function processAnalyticsData(
+    tfExp: any[],
+    monthExp: any[],
+    refDate: Date,
+    trackingDays: number,
+    tfLf: any[] = [],
+    tfCombats: any[] = [],
+    tfDebris: any[] = [],
+    monthCombats: any[] = [],
+    monthDebris: any[] = [],
+    tfAnomalies: AnomalyWaveEvent[] = [],
+    monthAnomalies: AnomalyWaveEvent[] = []
+): AnalyticsDataAggregate {
     const aggregate: AnalyticsDataAggregate = {
         totalExpeditions: tfExp.length,
         totalCombats: tfCombats.length,
         totalDebris: tfDebris.length,
+        totalAnomalies: tfAnomalies.length,
+        anomalyResEvents: 0,
+        anomalyShipEvents: 0,
+        anomalyLithiumSpent: 0,
         categories: {},
+        anomalyCategories: {},
         expeditionsResources: { metal: 0, crystal: 0, deuterium: 0, msu: 0, darkMatter: 0, artifacts: 0 },
         combatsResources: { metal: 0, crystal: 0, deuterium: 0, msu: 0, darkMatter: 0, artifacts: 0 },
         debrisResources: { metal: 0, crystal: 0, deuterium: 0, msu: 0, darkMatter: 0, artifacts: 0 },
+        anomalyResources: { metal: 0, crystal: 0, deuterium: 0, msu: 0, artifacts: 0 },
+        anomalyShips: { metal: 0, crystal: 0, deuterium: 0, msu: 0 },
         shipsMap: {},
+        anomalyShipsMap: {},
         timeline: [],
-        trackingDays
+        trackingDays,
     };
 
     const daysInMonth = new Date(refDate.getFullYear(), refDate.getMonth() + 1, 0).getDate();
@@ -316,11 +1073,11 @@ function processAnalyticsData(tfExp: any[], monthExp: any[], refDate: Date, trac
         expeditions: 0,
         combats: 0,
         debris: 0,
-        total: 0
+        anomalies: 0,
+        total: 0,
     }));
 
-    // Timeline bars always use the month set for events
-    const processMonthTimeline = (items: any[], type: 'expeditions' | 'combats' | 'debris') => {
+    const processMonthTimeline = (items: any[], type: 'expeditions' | 'combats' | 'debris' | 'anomalies') => {
         items.forEach(item => {
             const date = new Date(item.timestamp * 1000);
             const idx = date.getDate() - 1;
@@ -334,8 +1091,8 @@ function processAnalyticsData(tfExp: any[], monthExp: any[], refDate: Date, trac
     processMonthTimeline(monthExp, 'expeditions');
     processMonthTimeline(monthCombats, 'combats');
     processMonthTimeline(monthDebris, 'debris');
+    processMonthTimeline(monthAnomalies, 'anomalies');
 
-    // Stats use the TF-filtered set
     tfExp.forEach(exp => {
         const type = classifyResultType(exp.result || '', exp.resultDetails);
         aggregate.categories[type] = (aggregate.categories[type] || 0) + 1;
@@ -343,14 +1100,13 @@ function processAnalyticsData(tfExp: any[], monthExp: any[], refDate: Date, trac
         const det = exp.resultDetails;
         if (det && typeof det === 'object') {
             if (type === 'Resources') {
-                aggregate.expeditionsResources.metal += (det.metal || 0);
-                aggregate.expeditionsResources.crystal += (det.crystal || 0);
-                aggregate.expeditionsResources.deuterium += (det.deuterium || 0);
-
+                aggregate.expeditionsResources.metal += det.metal || 0;
+                aggregate.expeditionsResources.crystal += det.crystal || 0;
+                aggregate.expeditionsResources.deuterium += det.deuterium || 0;
                 aggregate.expeditionsResources.msu += (det.metal || 0) + (det.crystal || 0) * 1.5 + (det.deuterium || 0) * 3;
             }
             if (type === 'Dark Matter' || det.darkMatter) {
-                aggregate.expeditionsResources.darkMatter += (det.darkmatter || det.darkMatter || 0);
+                aggregate.expeditionsResources.darkMatter += det.darkmatter || det.darkMatter || 0;
             }
             if (det.artifacts) {
                 aggregate.expeditionsResources.artifacts += det.artifacts;
@@ -358,14 +1114,11 @@ function processAnalyticsData(tfExp: any[], monthExp: any[], refDate: Date, trac
 
             if (type === 'Ships') {
                 Object.keys(det).forEach(k => {
-                    const id = parseInt(k);
+                    const id = parseInt(k, 10);
                     if (!isNaN(id) && id >= 200 && id <= 220) {
-                        let amount = 0;
-                        if (typeof det[k] === 'object' && det[k] !== null && 'amount' in det[k]) {
-                            amount = parseInt(det[k].amount);
-                        } else {
-                            amount = parseInt(det[k]);
-                        }
+                        const amount = typeof det[k] === 'object' && det[k] !== null && 'amount' in det[k]
+                            ? parseInt(det[k].amount, 10)
+                            : parseInt(det[k], 10);
                         if (!isNaN(amount) && amount > 0) {
                             aggregate.shipsMap[id] = (aggregate.shipsMap[id] || 0) + amount;
                         }
@@ -375,29 +1128,51 @@ function processAnalyticsData(tfExp: any[], monthExp: any[], refDate: Date, trac
         }
     });
 
-    // Add lifeform artifacts to the resources aggregate
     tfLf.forEach(disc => {
         if (disc.discoveryType === 'artifacts') {
-            aggregate.expeditionsResources.artifacts += (disc.artifactsFound || 0);
+            aggregate.expeditionsResources.artifacts += disc.artifactsFound || 0;
         }
     });
 
-    // Process Combats stats
     tfCombats.forEach(combat => {
         const loot = combat.loot || {};
-        aggregate.combatsResources.metal += (loot.metal || 0);
-        aggregate.combatsResources.crystal += (loot.crystal || 0);
-        aggregate.combatsResources.deuterium += (loot.deuterium || 0);
+        aggregate.combatsResources.metal += loot.metal || 0;
+        aggregate.combatsResources.crystal += loot.crystal || 0;
+        aggregate.combatsResources.deuterium += loot.deuterium || 0;
         aggregate.combatsResources.msu += (loot.metal || 0) + (loot.crystal || 0) * 1.5 + (loot.deuterium || 0) * 3;
     });
 
-    // Process Debris stats
     tfDebris.forEach(harvest => {
         const res = harvest.recycledResources || {};
-        aggregate.debrisResources.metal += (res.metal || 0);
-        aggregate.debrisResources.crystal += (res.crystal || 0);
-        aggregate.debrisResources.deuterium += (res.deuterium || 0);
+        aggregate.debrisResources.metal += res.metal || 0;
+        aggregate.debrisResources.crystal += res.crystal || 0;
+        aggregate.debrisResources.deuterium += res.deuterium || 0;
         aggregate.debrisResources.msu += (res.metal || 0) + (res.crystal || 0) * 1.5 + (res.deuterium || 0) * 3;
+    });
+
+    tfAnomalies.forEach(ev => {
+        if (ev.hasResources) aggregate.anomalyResEvents++;
+        if (ev.hasShips) aggregate.anomalyShipEvents++;
+        aggregate.anomalyLithiumSpent += ev.lithiumCost || 0;
+        aggregate.anomalyCategories[ev.category] = (aggregate.anomalyCategories[ev.category] || 0) + 1;
+
+        aggregate.anomalyResources.metal += ev.metal;
+        aggregate.anomalyResources.crystal += ev.crystal;
+        aggregate.anomalyResources.deuterium += ev.deuterium;
+        aggregate.anomalyResources.msu += ev.resMsu;
+        aggregate.anomalyResources.artifacts += ev.artifacts;
+
+        aggregate.anomalyShips.metal += ev.shipMetal;
+        aggregate.anomalyShips.crystal += ev.shipCrystal;
+        aggregate.anomalyShips.deuterium += ev.shipDeuterium;
+        aggregate.anomalyShips.msu += ev.shipMsu;
+
+        Object.entries(ev.shipCounts).forEach(([sidStr, cnt]) => {
+            const sid = parseInt(sidStr, 10);
+            if (!isNaN(sid) && cnt > 0) {
+                aggregate.anomalyShipsMap[sid] = (aggregate.anomalyShipsMap[sid] || 0) + cnt;
+            }
+        });
     });
 
     return aggregate;
@@ -409,432 +1184,419 @@ function getMonthBounds(refDate: Date) {
     return { startMs: start.getTime(), endMs: end.getTime() };
 }
 
-function adjustDate(delta: number, container: HTMLElement, expeditions: any[], lifeforms: any[], combats: any[], debrisHarvests: any[]) {
-    // Navigational arrows always adjust by month
-    currentReferenceDate.setMonth(currentReferenceDate.getMonth() + delta);
-    renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests);
-}
-
 function getTimeframeBounds(tf: Timeframe, refDate: Date) {
-    let startMs = 0;
-    let endMs = 0;
-    let label = '';
-
     const d = new Date(refDate.getTime());
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     if (tf === 'M') {
         d.setDate(1);
         d.setHours(0, 0, 0, 0);
-        startMs = d.getTime();
-
+        const startMs = d.getTime();
         const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
-        endMs = end.getTime();
-
-        const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        label = `${monthNames[d.getMonth()]} 1, ${d.getFullYear()} -> ${monthNames[end.getMonth()]} ${end.getDate()}, ${end.getFullYear()}`;
-    } else if (tf === 'W') {
+        return { startMs, endMs: end.getTime(), label: `${monthNames[d.getMonth()]} ${d.getFullYear()}` };
+    }
+    if (tf === 'W') {
         const day = d.getDay() || 7;
         if (day !== 1) d.setHours(-24 * (day - 1));
         d.setHours(0, 0, 0, 0);
-        startMs = d.getTime();
-
+        const startMs = d.getTime();
         const end = new Date(d.getTime() + 6 * 24 * 60 * 60 * 1000);
         end.setHours(23, 59, 59, 999);
-        endMs = end.getTime();
-
-        const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        label = `${monthNames[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()} -> ${monthNames[end.getMonth()]} ${end.getDate()}, ${end.getFullYear()}`;
-    } else if (tf === 'D') {
-        d.setHours(0, 0, 0, 0);
-        startMs = d.getTime();
-        d.setHours(23, 59, 59, 999);
-        endMs = d.getTime();
-
-        const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        label = `${monthNames[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
-    } else {
-        return null;
+        return {
+            startMs,
+            endMs: end.getTime(),
+            label: `${shortMonths[d.getMonth()]} ${d.getDate()} – ${shortMonths[end.getMonth()]} ${end.getDate()}, ${end.getFullYear()}`,
+        };
     }
-
-    return { startMs, endMs, label };
+    if (tf === 'D') {
+        d.setHours(0, 0, 0, 0);
+        const startMs = d.getTime();
+        d.setHours(23, 59, 59, 999);
+        return { startMs, endMs: d.getTime(), label: `${monthNames[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}` };
+    }
+    return null;
 }
 
-function getPickerLabel(tf: Timeframe, refDate: Date) {
-    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    // Always return Month Year regardless of timeframe D/W/M
-    return `${monthNames[refDate.getMonth()]} ${refDate.getFullYear()}`;
-}
-
-function renderTimelineChart(container: HTMLElement, timeline: any[], expeditions: any[], lifeforms: any[], combats: any[], debrisHarvests: any[]) {
+function renderTimelineStrip(
+    timeline: AnalyticsDataAggregate['timeline'],
+    rerender: () => void
+): HTMLElement {
     const maxVal = Math.max(...timeline.map(t => t.total), 1);
-
-    const wrapper = document.createElement('div');
-    wrapper.style.cssText = `
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        height: 80px;
-        background: rgba(15, 23, 42, 0.4);
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        border-radius: 8px;
-        padding: 12px 16px;
-        margin-bottom: 8px;
-        backdrop-filter: blur(8px);
-    `;
-
     const bounds = getTimeframeBounds(currentTimeframe, currentReferenceDate);
+    const tip = getOrCreateFloatingTooltip();
+    const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const mName = shortMonths[currentReferenceDate.getMonth()];
+    const year = currentReferenceDate.getFullYear();
+
+    const strip = document.createElement('div');
+    strip.className = 'nag-timeline';
 
     timeline.forEach((val, idx) => {
-        const pct = (val.total / maxVal) * 100;
-        const col = document.createElement('div');
-        col.style.cssText = `
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            flex: 1;
-            height: 100%;
-            justify-content: flex-end;
-            margin: 0 2px;
-            position: relative;
-        `;
-
-        const barDate = new Date(currentReferenceDate.getFullYear(), currentReferenceDate.getMonth(), idx + 1);
+        const dayNum = idx + 1;
+        const barDate = new Date(year, currentReferenceDate.getMonth(), dayNum);
         const barTs = barDate.getTime();
 
         let inBounds = false;
         if (bounds && currentTimeframe !== 'ALL') {
-            const startOfDay = new Date(bounds.startMs);
-            startOfDay.setHours(0, 0, 0, 0);
-            const endOfDay = new Date(bounds.endMs);
-            endOfDay.setHours(23, 59, 59, 999);
-            inBounds = barTs >= startOfDay.getTime() && barTs <= endOfDay.getTime();
+            const s = new Date(bounds.startMs);
+            s.setHours(0, 0, 0, 0);
+            const e = new Date(bounds.endMs);
+            e.setHours(23, 59, 59, 999);
+            inBounds = barTs >= s.getTime() && barTs <= e.getTime();
         }
 
-        const barContainer = document.createElement('div');
-        barContainer.className = 'nexus-tooltip';
-        let tipText = `Day ${idx + 1}: ${val.total} Events`;
-        barContainer.setAttribute('data-nexus-tooltip', tipText);
+        const pct = (val.total / maxVal) * 100;
+        const slot = document.createElement('div');
+        slot.className = `nag-t-slot ${inBounds ? 'selected' : ''}`;
 
-        barContainer.style.cssText = `
-            width: 100%;
-            height: 100%;
-            background: rgba(0,0,0,0.3);
-            border-radius: 4px;
-            display: flex;
-            align-items: flex-end;
-            cursor: pointer;
-            box-shadow: inset 0 2px 4px rgba(0,0,0,0.3);
-            padding: 2px;
-            ${inBounds ? 'border: 2px solid #fbbf24; background: rgba(251, 191, 36, 0.1); box-shadow: 0 0 15px rgba(251, 191, 36, 0.2); z-index: 5;' : 'border: 1px solid rgba(255,255,255,0.05);'}
-            transition: all 0.2s;
-        `;
-
-        barContainer.onmouseover = () => {
-            barContainer.style.background = inBounds ? 'rgba(251, 191, 36, 0.2)' : 'rgba(255,255,255,0.1)';
-            barContainer.style.transform = 'translateY(-2px)';
-        };
-        barContainer.onmouseout = () => {
-            barContainer.style.background = inBounds ? 'rgba(251, 191, 36, 0.1)' : 'rgba(0,0,0,0.3)';
-            barContainer.style.transform = 'none';
-        };
-        barContainer.onclick = () => {
-            if (currentTimeframe === 'ALL') {
-                currentTimeframe = 'D';
-            }
-            currentReferenceDate = new Date(currentReferenceDate.getFullYear(), currentReferenceDate.getMonth(), idx + 1);
-            renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests);
-        };
-
-        const fill = document.createElement('div');
-        fill.style.cssText = `
-            width: 100%;
-            height: ${pct}%;
-            display: flex;
-            flex-direction: column-reverse;
-            border-radius: 2px;
-            overflow: hidden;
-            transition: height 0.3s;
-        `;
-
+        let segs = '';
         if (val.total > 0) {
-            const categories = [
-                { count: val.expeditions, color: '#00f2ff' }, // cyan as Expeditions
-                { count: val.combats, color: '#ef4444' }, // orange red as Combats
-                { count: val.debris, color: '#6ee7b7' } // same green as now for Debris Fields
-            ];
-
-            categories.forEach(cat => {
-                if (cat.count > 0) {
-                    const segment = document.createElement('div');
-                    const segPct = (cat.count / val.total) * 100;
-                    segment.style.cssText = `
-                        width: 100%;
-                        height: ${segPct}%;
-                        background: ${cat.color};
-                    `;
-                    fill.appendChild(segment);
+            [
+                { c: val.expeditions, bg: '#38bdf8' },
+                { c: val.anomalies || 0, bg: '#a855f7' },
+                { c: val.combats, bg: '#f87171' },
+                { c: val.debris, bg: '#34d399' },
+            ].forEach(seg => {
+                if (seg.c > 0) {
+                    segs += `<div style="width:100%; height:${(seg.c / val.total) * 100}%; background:${seg.bg};"></div>`;
                 }
             });
         }
 
-        barContainer.appendChild(fill);
+        slot.innerHTML = `
+            <div class="nag-t-track">
+                <div style="width:100%; height:${pct}%; display:flex; flex-direction:column-reverse; border-radius:2px; overflow:hidden; transition:height 0.25s;">${segs}</div>
+            </div>
+            <div class="nag-t-day">${dayNum}</div>
+        `;
 
-        const lbl = document.createElement('div');
-        lbl.style.cssText = `font-size: 10px; color: #64748b; margin-top: 6px; font-weight: 600;`;
-        lbl.textContent = (idx + 1).toString();
+        slot.addEventListener('mouseenter', (e) => {
+            tip.innerHTML = `
+                <div style="font-weight:600; color:#f1f5f9; margin-bottom:6px; padding-bottom:5px; border-bottom:1px solid rgba(255,255,255,0.09);">
+                    ${mName} ${dayNum}, ${year} · <span style="color:#94a3b8;">${val.total} events</span>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:4px; font-size:11.5px;">
+                    <div style="display:flex; justify-content:space-between; gap:18px;">
+                        <span style="color:#94a3b8; display:flex; align-items:center; gap:6px;"><span class="nag-dot" style="background:#38bdf8;"></span>Expeditions</span>
+                        <strong style="color:#f8fafc;">${val.expeditions}</strong>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; gap:18px;">
+                        <span style="color:#94a3b8; display:flex; align-items:center; gap:6px;"><span class="nag-dot" style="background:#a855f7;"></span>Anomalies</span>
+                        <strong style="color:#f8fafc;">${val.anomalies || 0}</strong>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; gap:18px;">
+                        <span style="color:#94a3b8; display:flex; align-items:center; gap:6px;"><span class="nag-dot" style="background:#f87171;"></span>Combats</span>
+                        <strong style="color:#f8fafc;">${val.combats}</strong>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; gap:18px;">
+                        <span style="color:#94a3b8; display:flex; align-items:center; gap:6px;"><span class="nag-dot" style="background:#34d399;"></span>Debris</span>
+                        <strong style="color:#f8fafc;">${val.debris}</strong>
+                    </div>
+                </div>
+            `;
+            tip.style.display = 'block';
+            tip.style.left = Math.min(window.innerWidth - 195, e.clientX + 14) + 'px';
+            tip.style.top = Math.max(12, e.clientY - 118) + 'px';
+        });
+        slot.addEventListener('mousemove', (e) => {
+            tip.style.left = Math.min(window.innerWidth - 195, e.clientX + 14) + 'px';
+            tip.style.top = Math.max(12, e.clientY - 118) + 'px';
+        });
+        slot.addEventListener('mouseleave', () => {
+            tip.style.display = 'none';
+        });
+        slot.onclick = () => {
+            tip.style.display = 'none';
+            currentTimeframe = 'D';
+            currentReferenceDate = new Date(year, currentReferenceDate.getMonth(), dayNum);
+            donutTabOverride = null;
+            rerender();
+        };
 
-        col.appendChild(barContainer);
-        col.appendChild(lbl);
-        wrapper.appendChild(col);
+        strip.appendChild(slot);
     });
 
-    container.appendChild(wrapper);
+    return strip;
 }
 
-function renderPieChartCard(aggregate: AnalyticsDataAggregate) {
+function renderProfitMixCard(ag: AnalyticsDataAggregate): HTMLElement {
     const card = document.createElement('div');
-    card.style.cssText = `
-        flex: 1.2;
-        background: rgba(15, 23, 42, 0.4);
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        border-radius: 8px;
-        padding: 24px;
-        display: flex;
-        gap: 32px;
-        align-items: center;
-        backdrop-filter: blur(8px);
+    card.className = 'nag-panel';
+
+    const shipRes = getExpeditionShipsResources(ag.shipsMap);
+    const expoMsu = ag.expeditionsResources.msu + shipRes.msu;
+    const anomMsu = ag.anomalyResources.msu + ag.anomalyShips.msu;
+    const combMsu = ag.combatsResources.msu;
+    const debMsu = ag.debrisResources.msu;
+    const totalMsu = expoMsu + anomMsu + combMsu + debMsu;
+    const safeTotal = Math.max(1, totalMsu);
+    const totalEvents = ag.totalExpeditions + ag.totalAnomalies + ag.totalCombats + ag.totalDebris;
+
+    const sources = [
+        { label: 'Expeditions', msu: expoMsu, color: '#38bdf8' },
+        { label: 'Anomalies (Gross)', msu: anomMsu, color: '#a855f7' },
+        { label: 'Combats', msu: combMsu, color: '#f87171' },
+        { label: 'Debris Fields', msu: debMsu, color: '#34d399' },
+    ];
+
+    const barSegs = sources
+        .filter(s => s.msu > 0)
+        .map(s => `<div style="width:${(s.msu / safeTotal) * 100}%; background:${s.color}; height:100%;"></div>`)
+        .join('');
+
+    card.innerHTML = `
+        <div>
+            <div style="display:flex; align-items:baseline; justify-content:space-between; gap:8px;">
+                <span style="font-size:12px; font-weight:600; color:#94a3b8;">Profit Mix</span>
+                <span style="font-size:11px; color:#64748b;">${formatExactNumber(totalEvents)} events</span>
+            </div>
+            <div class="nag-mix-total">
+                ${totalMsu > 0 ? formatNumber(Math.round(totalMsu), 0) : '0'}
+                <span style="font-size:11.5px; font-weight:600; color:#64748b; margin-left:3px;">MSU</span>
+            </div>
+            <div class="nag-mix-bar">
+                ${barSegs || '<div style="width:100%; height:100%; background:rgba(255,255,255,0.04);"></div>'}
+            </div>
+        </div>
+        <div class="nag-mix-rows">
+            ${sources.map(s => {
+                const pct = totalMsu > 0 ? Math.round((s.msu / safeTotal) * 100) : 0;
+                const isZero = s.msu <= 0;
+                return `
+                    <div class="nag-mix-row" style="${isZero ? 'opacity:0.35;' : ''}">
+                        <span style="display:inline-flex; align-items:center; gap:7px; color:#cbd5e1;">
+                            <span class="nag-dot" style="background:${s.color};"></span>
+                            ${s.label}
+                        </span>
+                        <span style="display:inline-flex; align-items:baseline; gap:8px;">
+                            <strong style="color:#f1f5f9;">${isZero ? '0' : formatNumber(Math.round(s.msu), 0)}</strong>
+                            <span style="font-size:11px; color:#64748b; width:30px; text-align:right;">${pct}%</span>
+                        </span>
+                    </div>
+                `;
+            }).join('')}
+        </div>
     `;
 
-    const total = aggregate.totalExpeditions;
-    const sortedCats = Object.entries(aggregate.categories).sort((a, b) => b[1] - a[1]);
+    return card;
+}
+
+function renderOutcomeDonutCard(ag: AnalyticsDataAggregate, rerender: () => void): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'nag-panel';
+
+    const shipRes = getExpeditionShipsResources(ag.shipsMap);
+    const expoMsu = ag.expeditionsResources.msu + shipRes.msu;
+    const anomMsu = ag.anomalyResources.msu + ag.anomalyShips.msu;
+
+    // Auto-select whichever source has higher Gross Yield unless user explicitly clicked a tab
+    const activeTab: DonutTab = donutTabOverride ?? (anomMsu > expoMsu ? 'anomaly' : 'expo');
+    const isAnom = activeTab === 'anomaly';
+
+    const total = isAnom ? ag.totalAnomalies : ag.totalExpeditions;
+    const subLabel = isAnom ? 'Waves' : 'Expeditions';
+    const sortedEntries = Object.entries(isAnom ? ag.anomalyCategories : ag.categories).sort((a, b) => b[1] - a[1]);
 
     let conicGradients = '';
     let currPct = 0;
-
-    sortedCats.forEach(([cat, val]) => {
+    sortedEntries.forEach(([cat, val]) => {
         const pct = (val / Math.max(total, 1)) * 100;
-        const color = CATEGORY_COLORS[cat] || '#94a3b8';
+        const color = isAnom ? (ANOMALY_CAT_COLORS[cat] || '#a855f7') : (CATEGORY_COLORS[cat] || '#94a3b8');
         if (conicGradients.length > 0) conicGradients += ', ';
         conicGradients += `${color} ${currPct}% ${currPct + pct}%`;
         currPct += pct;
     });
+    if (!conicGradients) conicGradients = 'rgba(255,255,255,0.06) 0% 100%';
 
-    if (!conicGradients) conicGradients = 'rgba(255,255,255,0.05) 0% 100%';
+    const legendHTML = total === 0
+        ? `<div style="font-size:12px; color:#64748b; padding:12px 0;">No ${isAnom ? 'anomaly waves' : 'expeditions'} recorded for this period.</div>`
+        : sortedEntries.map(([cat, val]) => {
+            const pctl = ((val / Math.max(total, 1)) * 100).toFixed(1);
+            const color = isAnom ? (ANOMALY_CAT_COLORS[cat] || '#a855f7') : (CATEGORY_COLORS[cat] || '#94a3b8');
+            const iconRaw = isAnom ? (ANOMALY_CAT_ICONS[cat] || '') : (CATEGORY_ICONS[cat] || '');
+            return `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px;">
+                    <span style="display:inline-flex; align-items:center; gap:7px; color:#cbd5e1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                        <span style="color:${color}; display:inline-flex; flex-shrink:0;">${iconRaw}</span>
+                        <span style="overflow:hidden; text-overflow:ellipsis;">${cat}</span>
+                    </span>
+                    <span style="display:inline-flex; align-items:baseline; gap:10px; flex-shrink:0;">
+                        <strong style="color:#f8fafc;">${formatExactNumber(val)}</strong>
+                        <span style="font-size:11px; color:#64748b; width:38px; text-align:right;">${pctl}%</span>
+                    </span>
+                </div>
+            `;
+        }).join('');
 
-    const chartWrapper = document.createElement('div');
-    chartWrapper.style.cssText = `
-        position: relative;
-        width: 150px;
-        height: 150px;
-        border-radius: 50%;
-        background: conic-gradient(${conicGradients});
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-    `;
+    let footerHTML = '';
+    if (total > 0) {
+        if (isAnom) {
+            const effText = ag.anomalyLithiumSpent > 0
+                ? `${(anomMsu / ag.anomalyLithiumSpent).toFixed(1)} MSU/Li`
+                : `${formatNumber(Math.round(anomMsu / Math.max(1, total)), 0)} MSU/wave`;
+            footerHTML = `
+                <div class="nag-donut-footer">
+                    <span>Gross Yield <strong style="color:#f8fafc; margin-left:4px;">${formatNumber(Math.round(anomMsu), 0)} MSU</strong></span>
+                    <span>Efficiency <strong style="color:#d8b4fe; margin-left:4px;">${effText}</strong></span>
+                </div>
+            `;
+        } else {
+            const effPerWave = formatNumber(Math.round(expoMsu / Math.max(1, total)), 0);
+            footerHTML = `
+                <div class="nag-donut-footer">
+                    <span>Gross Yield <strong style="color:#f8fafc; margin-left:4px;">${formatNumber(Math.round(expoMsu), 0)} MSU</strong></span>
+                    <span>Efficiency <strong style="color:#38bdf8; margin-left:4px;">${effPerWave} MSU/wave</strong></span>
+                </div>
+            `;
+        }
+    }
 
-    // Inner circle for donut
-    const innerChart = document.createElement('div');
-    innerChart.style.cssText = `
-        width: 110px;
-        height: 110px;
-        border-radius: 50%;
-        background: #1e293b;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        box-shadow: inset 0 2px 8px rgba(0,0,0,0.5);
-    `;
-
-    innerChart.innerHTML = `
-        <div style="font-size: 20px; font-weight: 700; color: #f8fafc;">${formatExactNumber(total)}</div>
-        <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">Expeditions</div>
-    `;
-
-    chartWrapper.appendChild(innerChart);
-    card.appendChild(chartWrapper);
-
-    // Legend
-    const legendWrapper = document.createElement('div');
-    legendWrapper.style.cssText = `display: flex; flex-direction: column; gap: 8px; flex-grow: 1;`;
-
-    sortedCats.forEach(([cat, val]) => {
-        const pctl = ((val / Math.max(total, 1)) * 100).toFixed(2);
-        const color = CATEGORY_COLORS[cat] || '#94a3b8';
-        const iconRaw = CATEGORY_ICONS[cat] || '';
-
-        const legItem = document.createElement('div');
-        legItem.style.cssText = `display: flex; align-items: center; justify-content: space-between; font-size: 13px;`;
-
-        legItem.innerHTML = `
-            <div style="display: flex; align-items: center; gap: 8px; color: #e2e8f0; font-weight: 500;">
-                <span style="color: ${color}; display: flex;">${iconRaw}</span>
-                ${cat}
+    card.innerHTML = `
+        <div class="nag-card-hdr">
+            <div class="nag-text-tabs">
+                <button class="nag-text-tab ${!isAnom ? 'active' : ''}" style="--nag-tab-accent:#38bdf8;" data-dtab="expo">
+                    Expeditions <span style="color:#64748b; font-weight:500; margin-left:2px;">${formatExactNumber(ag.totalExpeditions)}</span>
+                </button>
+                <button class="nag-text-tab ${isAnom ? 'active' : ''}" style="--nag-tab-accent:#a855f7;" data-dtab="anomaly">
+                    Anomalies <span style="color:#64748b; font-weight:500; margin-left:2px;">${formatExactNumber(ag.totalAnomalies)}</span>
+                </button>
             </div>
-            <div style="display: flex; gap: 12px; align-items: baseline;">
-                <span style="font-weight: 700; color: #f8fafc;">${formatExactNumber(val)}</span>
-                <span style="font-size: 11px; color: #64748b; width: 40px; text-align: right;">${pctl}%</span>
+            <span style="font-size:11px; color:#64748b;">Outcomes</span>
+        </div>
+        <div class="nag-donut-body">
+            <div class="nag-donut-ring" style="background:conic-gradient(${conicGradients});">
+                <div class="nag-donut-hole">
+                    <div style="font-size:18px; font-weight:800; color:#f8fafc; line-height:1.1;">${formatExactNumber(total)}</div>
+                    <div style="font-size:10.5px; color:#64748b; margin-top:2px;">${subLabel}</div>
+                </div>
             </div>
-        `;
-        legendWrapper.appendChild(legItem);
+            <div class="nag-donut-legend">${legendHTML}</div>
+        </div>
+        ${footerHTML}
+    `;
+
+    card.querySelectorAll('[data-dtab]').forEach(btn => {
+        (btn as HTMLButtonElement).onclick = () => {
+            donutTabOverride = (btn as HTMLElement).dataset.dtab as DonutTab;
+            rerender();
+        };
     });
 
-    card.appendChild(legendWrapper);
     return card;
 }
 
-function renderShipsCard(aggregate: AnalyticsDataAggregate) {
+function renderShipsCard(ag: AnalyticsDataAggregate, rerender: () => void): HTMLElement {
     const card = document.createElement('div');
-    card.style.cssText = `
-        flex: 1;
-        background: rgba(15, 23, 42, 0.4);
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        border-radius: 8px;
-        padding: 8px 12px;
-        display: flex;
-        flex-direction: column;
-        backdrop-filter: blur(8px);
-        overflow: hidden;
-        min-height: 120px;
-        transition: border-color 0.3s;
-    `;
+    card.className = 'nag-panel';
 
-    const grid = document.createElement('div');
-    grid.style.cssText = `
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 6px;
-        width: 100%;
-    `;
+    const expoShipRes = getExpeditionShipsResources(ag.shipsMap);
+    const shipMsu = currentShipTab === 'expo'
+        ? expoShipRes.msu
+        : currentShipTab === 'anomaly'
+            ? ag.anomalyShips.msu
+            : (expoShipRes.msu + ag.anomalyShips.msu);
 
-    // 15 ships specified by user in the correct order
-    const SHIP_ORDER = [
-        202, // Small Cargo
-        203, // Large Cargo
-        204, // Light Fighter
-        205, // Heavy Fighter
-        206, // Cruiser
-        207, // Battleship
-        208, // Colony Ship
-        209, // Recycler
-        210, // Espionage Probe
-        211, // Bomber
-        213, // Destroyer
-        214, // Deathstar
-        215, // Battlecruiser
-        218, // Reaper
-        219  // Pathfinder
-    ];
-
-    SHIP_ORDER.forEach(shipId => {
-        const count = aggregate.shipsMap[shipId] || 0;
-        let sName = 'Ship ' + shipId;
-        let sIcon = '';
-        const shipInfo = SHIP_DATA.find(s => s.id === shipId);
-        if (shipInfo) {
-            sName = shipInfo.name;
-            sIcon = shipInfo.icon;
-        }
-
-        // Civilian vs Light Combat vs Heavy Combat configurations
-        let shipConfig = {
-            color: '#ef4444',
-            glow: 'rgba(239, 68, 68, 0.2)',
-            border: 'rgba(239, 68, 68, 0.3)'
-        };
-
-        if (shipId === 202 || shipId === 203 || shipId === 210 || shipId === 219 || shipId === 208 || shipId === 209) {
-            // Civilian/Utility (Teal/Ice-Blue)
-            shipConfig = {
-                color: '#00f2ff',
-                glow: 'rgba(0, 242, 255, 0.2)',
-                border: 'rgba(0, 242, 255, 0.3)'
-            };
-        } else if (shipId === 204 || shipId === 205 || shipId === 206) {
-            // Light/Medium Combat (Amber)
-            shipConfig = {
-                color: '#f59e0b',
-                glow: 'rgba(245, 158, 11, 0.2)',
-                border: 'rgba(245, 158, 11, 0.3)'
-            };
-        }
-
-        const isZero = count === 0;
-
-        const item = document.createElement('div');
-        item.className = 'nexus-tooltip';
-        item.setAttribute('data-nexus-tooltip', `${sName}: ${count.toLocaleString()}`);
-        item.setAttribute('title', `${sName}: ${count.toLocaleString()}`);
-
-        item.style.cssText = `
-            display: flex;
-            flex-direction: row;
-            align-items: center;
-            justify-content: flex-start;
-            background: rgba(30, 41, 59, 0.15);
-            border: 1px solid rgba(255, 255, 255, 0.03);
-            border-left: 2px solid ${shipConfig.color};
-            border-radius: 4px;
-            padding: 4px 8px;
-            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-            cursor: pointer;
-            position: relative;
-            box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
-            opacity: ${isZero ? '0.45' : '1'};
-            gap: 8px;
-            height: 32px;
-        `;
-
-        item.innerHTML = `
-            ${sIcon ? `<img src="${chrome.runtime.getURL(sIcon)}" style="width: 24px; height: 24px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.1); filter: ${isZero ? 'grayscale(0.8)' : 'grayscale(0.15)'}; transition: all 0.2s; object-fit: cover; flex-shrink: 0;"/>` : ''}
-            <div class="ship-count" style="font-weight: 700; color: ${shipConfig.color}; font-size: 12px; text-shadow: 0 0 4px ${shipConfig.glow}; transition: all 0.2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${formatNumber(count)}</div>
-        `;
-
-        const img = item.querySelector('img') as HTMLImageElement | null;
-        const countDiv = item.querySelector('.ship-count') as HTMLDivElement | null;
-
-        item.onmouseover = () => {
-            item.style.background = 'rgba(255, 255, 255, 0.05)';
-            item.style.borderColor = shipConfig.border;
-            item.style.borderLeftColor = shipConfig.color;
-            item.style.boxShadow = `0 4px 10px ${shipConfig.glow}, inset 0 1px 0 rgba(255,255,255,0.05)`;
-            item.style.transform = 'translateY(-1px) scale(1.02)';
-            item.style.opacity = '1';
-            if (img) {
-                img.style.filter = 'none';
-                img.style.borderColor = shipConfig.color;
-            }
-            if (countDiv) {
-                countDiv.style.color = '#ffffff';
-                countDiv.style.textShadow = `0 0 8px ${shipConfig.color}`;
-            }
-        };
-
-        item.onmouseout = () => {
-            item.style.background = 'rgba(30, 41, 59, 0.15)';
-            item.style.borderColor = 'rgba(255, 255, 255, 0.03)';
-            item.style.borderLeftColor = shipConfig.color;
-            item.style.boxShadow = 'none';
-            item.style.transform = 'none';
-            item.style.opacity = isZero ? '0.45' : '1';
-            if (img) {
-                img.style.filter = isZero ? 'grayscale(0.8)' : 'grayscale(0.15)';
-                img.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-            }
-            if (countDiv) {
-                countDiv.style.color = shipConfig.color;
-                countDiv.style.textShadow = `0 0 4px ${shipConfig.glow}`;
-            }
-        };
-
-        grid.appendChild(item);
+    const counts: Record<number, number> = {};
+    SHIP_ORDER.forEach(id => {
+        const e = ag.shipsMap[id] || 0;
+        const a = ag.anomalyShipsMap[id] || 0;
+        counts[id] = currentShipTab === 'expo' ? e : currentShipTab === 'anomaly' ? a : (e + a);
     });
 
-    card.appendChild(grid);
+    const nonZeroIds = SHIP_ORDER.filter(id => counts[id] > 0);
+    const zeroCount = SHIP_ORDER.length - nonZeroIds.length;
+    const displayIds = showZeroShips ? SHIP_ORDER : nonZeroIds;
+
+    const getShipDotColor = (shipId: number): string => {
+        if (shipId === 202 || shipId === 203 || shipId === 210 || shipId === 219 || shipId === 208 || shipId === 209) return '#38bdf8';
+        if (shipId === 204 || shipId === 205 || shipId === 206) return '#fbbf24';
+        return '#f87171';
+    };
+
+    const gridHTML = displayIds.length === 0
+        ? `<div style="grid-column:1/-1; font-size:12px; color:#64748b; text-align:center; padding:26px 0;">No reward ships for this source.</div>`
+        : displayIds.map(shipId => {
+            const count = counts[shipId] || 0;
+            const eCnt = ag.shipsMap[shipId] || 0;
+            const aCnt = ag.anomalyShipsMap[shipId] || 0;
+            const isZero = count === 0;
+            const shipInfo = SHIP_DATA.find(s => s.id === shipId);
+            const sName = shipInfo ? shipInfo.name : `Ship ${shipId}`;
+            const sIcon = shipInfo?.icon ? chrome.runtime.getURL(shipInfo.icon) : '';
+            const dotColor = getShipDotColor(shipId);
+            const tooltip = currentShipTab === 'all' && aCnt > 0
+                ? `${sName}: ${count.toLocaleString()} (Expo: ${eCnt.toLocaleString()} · Anomaly: ${aCnt.toLocaleString()})`
+                : `${sName}: ${count.toLocaleString()}`;
+
+            return `
+                <div class="nag-ship-chip ${isZero ? 'is-zero' : ''}" title="${tooltip}">
+                    <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+                        ${sIcon
+                            ? `<img class="nag-ship-img" src="${sIcon}" alt="${sName}" style="${isZero ? 'filter:grayscale(0.85);' : ''}" />`
+                            : `<span class="nag-dot" style="background:${dotColor};"></span>`}
+                    </div>
+                    <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+                        ${currentShipTab === 'all' && aCnt > 0 ? '<span class="nag-dot" style="width:5px; height:5px; background:#a855f7;" title="Includes Anomaly reward ships"></span>' : ''}
+                        <span style="font-size:12px; font-weight:700; color:${isZero ? '#64748b' : '#f1f5f9'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            ${formatNumber(count)}
+                        </span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+    card.innerHTML = `
+        <div class="nag-card-hdr">
+            <div class="nag-text-tabs">
+                <button class="nag-text-tab ${currentShipTab === 'all' ? 'active' : ''}" style="--nag-tab-accent:#38bdf8;" data-stab="all">Ships</button>
+                <button class="nag-text-tab ${currentShipTab === 'expo' ? 'active' : ''}" style="--nag-tab-accent:#38bdf8;" data-stab="expo">Expo</button>
+                <button class="nag-text-tab ${currentShipTab === 'anomaly' ? 'active' : ''}" style="--nag-tab-accent:#a855f7;" data-stab="anomaly">Anom</button>
+            </div>
+            <span style="font-size:12px; font-weight:600; color:#cbd5e1;">
+                ${shipMsu > 0 ? formatNumber(Math.round(shipMsu), 0) : '0'} <span style="font-size:10.5px; color:#64748b; font-weight:500;">MSU</span>
+            </span>
+        </div>
+        <div class="nag-ships-grid">${gridHTML}</div>
+        ${zeroCount > 0 ? `
+            <div class="nag-ships-footer">
+                <button class="nag-quiet-link" data-role="toggle-zeros">
+                    ${showZeroShips ? 'Hide empty ships' : `Show ${zeroCount} empty ship types`}
+                </button>
+            </div>
+        ` : ''}
+    `;
+
+    card.querySelectorAll('[data-stab]').forEach(btn => {
+        (btn as HTMLButtonElement).onclick = () => {
+            currentShipTab = (btn as HTMLElement).dataset.stab as ShipTab;
+            rerender();
+        };
+    });
+    const tz = card.querySelector('[data-role="toggle-zeros"]') as HTMLButtonElement | null;
+    if (tz) {
+        tz.onclick = () => {
+            showZeroShips = !showZeroShips;
+            saveUiPrefs();
+            rerender();
+        };
+    }
+
     return card;
+}
+
+interface ProfitRowSpec {
+    title: string;
+    dot?: string;
+    tier?: 'main' | 'sub' | 'grand';
+    expandKey?: 'expo' | 'anomaly';
+    events: number;
+    metal: number;
+    crystal: number;
+    deuterium: number;
+    msu: number;
+    dm: number | null;
+    artifacts: number | null;
 }
 
 function renderTotalsTable(
@@ -844,651 +1606,378 @@ function renderTotalsTable(
     lifeforms: any[],
     combats: any[],
     debrisHarvests: any[],
-    container: HTMLElement
-) {
-    const card = document.createElement('div');
-    card.style.cssText = `
-        background: rgba(15, 23, 42, 0.4);
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        border-radius: 8px;
-        overflow: visible;
-        backdrop-filter: blur(8px);
-        position: relative;
-    `;
+    anomalyEvents: AnomalyWaveEvent[],
+    rerender: () => void
+): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'nag-table-wrap';
 
-    // Inject styles once if not present
-    if (!document.getElementById('og-nexus-totals-styles')) {
-        const style = document.createElement('style');
-        style.id = 'og-nexus-totals-styles';
-        style.textContent = `
-            .nexus-cog-row-item {
-                transition: transform 0.2s, background-color 0.2s, border-color 0.2s;
-            }
-            .nexus-cog-row-item:hover {
-                background: rgba(255, 255, 255, 0.06) !important;
-                border-color: rgba(0, 242, 255, 0.3) !important;
-                box-shadow: 0 0 10px rgba(0, 242, 255, 0.1);
-            }
-            .nexus-cog-row-item:active {
-                cursor: grabbing !important;
-            }
-        `;
-        document.head.appendChild(style);
-    }
+    // Calm high-contrast resource colors
+    const C_METAL = '#e2a366';
+    const C_CRYSTAL = '#7cc4eb';
+    const C_DEUT = '#6dd18a';
+    const C_DM = '#c4a1f5';
+    const C_ART = '#e6c56c';
 
-    const t = document.createElement('table');
-    t.style.cssText = `width: 100%; border-collapse: collapse; text-align: right; color: #e2e8f0; font-size: 13px;`;
+    // Current period aggregates
+    const expoShipRes = getExpeditionShipsResources(ag.shipsMap);
+    const expoTot = {
+        events: (ag.categories['Resources'] || 0) + (ag.categories['Ships'] || 0),
+        metal: ag.expeditionsResources.metal + expoShipRes.metal,
+        crystal: ag.expeditionsResources.crystal + expoShipRes.crystal,
+        deuterium: ag.expeditionsResources.deuterium + expoShipRes.deuterium,
+        msu: ag.expeditionsResources.msu + expoShipRes.msu,
+        dm: ag.expeditionsResources.darkMatter,
+        artifacts: ag.expeditionsResources.artifacts,
+    };
+    const anomTot = {
+        events: ag.totalAnomalies,
+        metal: ag.anomalyResources.metal + ag.anomalyShips.metal,
+        crystal: ag.anomalyResources.crystal + ag.anomalyShips.crystal,
+        deuterium: ag.anomalyResources.deuterium + ag.anomalyShips.deuterium,
+        msu: ag.anomalyResources.msu + ag.anomalyShips.msu,
+        dm: null as number | null,
+        artifacts: ag.anomalyResources.artifacts,
+    };
+    const grand = {
+        events: ag.totalExpeditions + ag.totalAnomalies + ag.totalCombats + ag.totalDebris,
+        metal: expoTot.metal + anomTot.metal + ag.combatsResources.metal + ag.debrisResources.metal,
+        crystal: expoTot.crystal + anomTot.crystal + ag.combatsResources.crystal + ag.debrisResources.crystal,
+        deuterium: expoTot.deuterium + anomTot.deuterium + ag.combatsResources.deuterium + ag.debrisResources.deuterium,
+        msu: expoTot.msu + anomTot.msu + ag.combatsResources.msu + ag.debrisResources.msu,
+        dm: expoTot.dm,
+        artifacts: expoTot.artifacts + anomTot.artifacts,
+    };
 
-    const tr = document.createElement('tr');
-    tr.style.cssText = `background: rgba(0,0,0,0.3); border-bottom: 2px solid rgba(255,255,255,0.05);`;
-
-    const hdrs = [
-        '',
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>',
-        '<img src="' + chrome.runtime.getURL('icons/resources/metal-icon-medium.jpg') + '" style="width: 24px; filter: grayscale(0.2); border-radius: 2px;">',
-        '<img src="' + chrome.runtime.getURL('icons/resources/crystal-icon-medium.jpg') + '" style="width: 24px; filter: grayscale(0.2); border-radius: 2px;">',
-        '<img src="' + chrome.runtime.getURL('icons/resources/deuterium-icon-medium.jpg') + '" style="width: 24px; filter: grayscale(0.2); border-radius: 2px;">',
-        '<span style="color: #94a3b8; font-weight: 800; font-size: 14px;">MSU</span>',
-        '<img src="' + chrome.runtime.getURL('icons/resources/dark-matter-icon-medium.jpg') + '" style="width: 24px; filter: grayscale(0.2); border-radius: 2px;">',
-        '<img src="' + chrome.runtime.getURL('icons/lifeforms/artifact-icon-large.png') + '" style="width: 24px; filter: grayscale(0.2); border-radius: 2px;">'
-    ];
-
-    hdrs.forEach((h, idx) => {
-        const th = document.createElement('th');
-        th.style.cssText = `padding: 12px; border-right: 1px solid rgba(255,255,255,0.03); ${h ? 'text-align: center;' : 'width: 312px; min-width: 312px; position: relative;'}`;
-        if (idx === 0) {
-            th.innerHTML = `
-                <div class="og-nexus-totals-settings-cog" style="cursor: pointer; display: flex; align-items: center; justify-content: center; color: #64748b; transition: color 0.2s; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 10;" title="Configure Rows">
-                    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="3"></circle>
-                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                    </svg>
-                </div>
-            `;
-            const cog = th.querySelector('.og-nexus-totals-settings-cog') as HTMLElement;
-            if (cog) {
-                cog.onmouseenter = () => { cog.style.color = '#00f2ff'; };
-                cog.onmouseleave = () => { cog.style.color = '#64748b'; };
-                cog.onclick = (e) => {
-                    e.stopPropagation();
-                    toggleSettingsModal(card, container, expeditions, lifeforms, combats, debrisHarvests);
-                };
-            }
-        } else {
-            th.innerHTML = h;
-        }
-        tr.appendChild(th);
-    });
-    t.appendChild(tr);
-
-    // 7D and 30D aggregate setups
-    const ts7D = Date.now() / 1000 - 7 * 24 * 3600;
-    const ts30D = Date.now() / 1000 - 30 * 24 * 3600;
-
-    const exps7D = expeditions.filter(e => e.timestamp >= ts7D);
-    const combats7D = combats.filter(c => c.timestamp >= ts7D);
-    const debris7D = debrisHarvests.filter(d => d.timestamp >= ts7D);
-    const lf7D = lifeforms.filter(l => l.timestamp >= ts7D);
-
-    const exps30D = expeditions.filter(e => e.timestamp >= ts30D);
-    const combats30D = combats.filter(c => c.timestamp >= ts30D);
-    const debris30D = debrisHarvests.filter(d => d.timestamp >= ts30D);
-    const lf30D = lifeforms.filter(l => l.timestamp >= ts30D);
-
-    const trackingDays7D = Math.max(1, Math.min(7, globalAg.trackingDays));
-    const trackingDays30D = Math.max(1, Math.min(30, globalAg.trackingDays));
-
-    const ag7D = processAnalyticsData(exps7D, exps7D, currentReferenceDate, trackingDays7D, lf7D, combats7D, debris7D, combats7D, debris7D);
-    const ag30D = processAnalyticsData(exps30D, exps30D, currentReferenceDate, trackingDays30D, lf30D, combats30D, debris30D, combats30D, debris30D);
-
-    const avgDenominator = globalAg.trackingDays;
-
-    // Render configured optional rows in order
-    const currentRows = cachedRowsConfig || DEFAULT_ROWS_CONFIG;
-    currentRows.forEach((rowConf) => {
-        if (!rowConf.enabled) return;
-        const rowData = getRowMetadata(rowConf.id, ag, globalAg, ag7D, ag30D, avgDenominator, trackingDays7D, trackingDays30D);
-        if (!rowData) return;
-
-        const rowTr = document.createElement('tr');
-        rowTr.style.background = rowData.bg;
-        rowTr.style.borderBottom = '1px solid rgba(255,255,255,0.03)';
-        rowTr.innerHTML = `
-            <td style="padding: 14px 16px; text-align: center; font-weight: bold; color: #f8fafc; border-right: 1px solid rgba(255,255,255,0.05); width: 312px; min-width: 312px; white-space: nowrap;">${rowData.title}</td>
-            <td style="padding: 14px 12px; text-align: center; color: #cbd5e1; font-weight: bold;">${formatNumber(rowData.events, 0) || '-'}</td>
-            <td style="padding: 14px 12px; text-align: center; font-weight: 700; color: #E6953C;">${formatNumber(Math.round(rowData.metal), 0) || '-'}</td>
-            <td style="padding: 14px 12px; text-align: center; font-weight: 700; color: #4CAEE6;">${formatNumber(Math.round(rowData.crystal), 0) || '-'}</td>
-            <td style="padding: 14px 12px; text-align: center; font-weight: 700; color: #43D159;">${formatNumber(Math.round(rowData.deuterium), 0) || '-'}</td>
-            <td style="padding: 14px 12px; text-align: center; font-weight: 700; color: #94a3b8; border-left: 1px solid rgba(255,255,255,0.05); border-right: 1px solid rgba(255,255,255,0.05); background: rgba(0,0,0,0.1);">${formatNumber(Math.round(rowData.msu), 0) || '-'}</td>
-            <td style="padding: 14px 12px; text-align: center; font-weight: 700; color: #a855f7;">${rowData.dm !== null ? formatNumber(Math.round(rowData.dm)) : '-'}</td>
-            <td style="padding: 14px 12px; text-align: center; font-weight: 700; color: #fbbf24;">${rowData.artifacts !== null ? formatNumber(Math.round(rowData.artifacts)) : '-'}</td>
-        `;
-        t.appendChild(rowTr);
-    });
-
-    card.appendChild(t);
-    return card;
-}
-
-function getRowName(id: string): string {
-    switch (id) {
-        case 'expoResources': return 'Expedition Resources';
-        case 'expoShips': return 'Expedition Ships';
-        case 'expoTotal': return 'Expeditions Total (Res + Ships)';
-        case 'combats': return 'Combats';
-        case 'debrisFields': return 'Debris Fields';
-        case 'totalToday': return '∑ Today';
-        case 'avgExpo': return 'Average Expo Events';
-        case 'avgExpo7D': return 'Average Expo Events (7D)';
-        case 'avgExpo30D': return 'Average Expo Events (30D)';
-        case 'avgCombat': return 'Average Combat Events';
-        case 'avgCombat7D': return 'Average Combat Events (7D)';
-        case 'avgCombat30D': return 'Average Combat Events (30D)';
-        case 'avgAll': return 'Average All Events';
-        case 'avgAll7D': return 'Average All Events (7D)';
-        case 'avgAll30D': return 'Average All Events (30D)';
-        default: return id;
-    }
-}
-
-function getRowColor(id: string): string {
-    if (id === 'expoResources') return '#00f2ff';
-    if (id === 'expoShips') return '#10b981';
-    if (id === 'expoTotal') return '#38bdf8';
-    if (id === 'combats') return '#ef4444';
-    if (id === 'debrisFields') return '#22c55e';
-    if (id === 'totalToday') return '#ec4899';
-    if (id.startsWith('avgExpo')) return '#00f2ff';
-    if (id.startsWith('avgCombat')) return '#ef4444';
-    if (id.startsWith('avgAll')) return '#eab308';
-    return '#94a3b8';
-}
-
-function getRowMetadata(
-    rowId: string,
-    ag: AnalyticsDataAggregate,
-    globalAg: AnalyticsDataAggregate,
-    ag7D: AnalyticsDataAggregate,
-    ag30D: AnalyticsDataAggregate,
-    avgDenominator: number,
-    trackingDays7D: number,
-    trackingDays30D: number
-) {
-    const shipRes = getExpeditionShipsResources(ag.shipsMap);
-    const totalEvents = ag.totalExpeditions + ag.totalCombats + ag.totalDebris;
-    const totalMetal = ag.expeditionsResources.metal + shipRes.metal + ag.combatsResources.metal + ag.debrisResources.metal;
-    const totalCrystal = ag.expeditionsResources.crystal + shipRes.crystal + ag.combatsResources.crystal + ag.debrisResources.crystal;
-    const totalDeuterium = ag.expeditionsResources.deuterium + shipRes.deuterium + ag.combatsResources.deuterium + ag.debrisResources.deuterium;
-    const totalMsu = ag.expeditionsResources.msu + shipRes.msu + ag.combatsResources.msu + ag.debrisResources.msu;
-    const totalDarkMatter = ag.expeditionsResources.darkMatter;
-    const totalArtifacts = ag.expeditionsResources.artifacts;
-
-    const globalShipRes = getExpeditionShipsResources(globalAg.shipsMap);
-    const globalEvents = globalAg.totalExpeditions + globalAg.totalCombats + globalAg.totalDebris;
-    const globalMetal = globalAg.expeditionsResources.metal + globalShipRes.metal + globalAg.combatsResources.metal + globalAg.debrisResources.metal;
-    const globalCrystal = globalAg.expeditionsResources.crystal + globalShipRes.crystal + globalAg.combatsResources.crystal + globalAg.debrisResources.crystal;
-    const globalDeuterium = globalAg.expeditionsResources.deuterium + globalShipRes.deuterium + globalAg.combatsResources.deuterium + globalAg.debrisResources.deuterium;
-    const globalMsu = globalAg.expeditionsResources.msu + globalShipRes.msu + globalAg.combatsResources.msu + globalAg.debrisResources.msu;
-    const globalDarkMatter = globalAg.expeditionsResources.darkMatter;
-    const globalArtifacts = globalAg.expeditionsResources.artifacts;
-
-    switch (rowId) {
-        case 'expoResources':
+    // Averages computation for selected window (7D | 30D | ALL)
+    const nowSec = Date.now() / 1000;
+    const buildWindowAvg = (win: AvgWindow) => {
+        if (win === 'ALL') {
+            const d = Math.max(1, globalAg.trackingDays);
+            const gShip = getExpeditionShipsResources(globalAg.shipsMap);
             return {
-                title: 'Expedition Resources',
-                bg: 'rgba(0, 242, 255, 0.08)',
-                color: '#00f2ff',
+                expo: {
+                    events: globalAg.totalExpeditions / d,
+                    metal: (globalAg.expeditionsResources.metal + gShip.metal) / d,
+                    crystal: (globalAg.expeditionsResources.crystal + gShip.crystal) / d,
+                    deuterium: (globalAg.expeditionsResources.deuterium + gShip.deuterium) / d,
+                    msu: (globalAg.expeditionsResources.msu + gShip.msu) / d,
+                    dm: globalAg.expeditionsResources.darkMatter / d,
+                    artifacts: globalAg.expeditionsResources.artifacts / d,
+                },
+                anomaly: {
+                    events: globalAg.totalAnomalies / d,
+                    metal: (globalAg.anomalyResources.metal + globalAg.anomalyShips.metal) / d,
+                    crystal: (globalAg.anomalyResources.crystal + globalAg.anomalyShips.crystal) / d,
+                    deuterium: (globalAg.anomalyResources.deuterium + globalAg.anomalyShips.deuterium) / d,
+                    msu: (globalAg.anomalyResources.msu + globalAg.anomalyShips.msu) / d,
+                    dm: null as number | null,
+                    artifacts: globalAg.anomalyResources.artifacts / d,
+                },
+                combat: {
+                    events: globalAg.totalCombats / d,
+                    metal: globalAg.combatsResources.metal / d,
+                    crystal: globalAg.combatsResources.crystal / d,
+                    deuterium: globalAg.combatsResources.deuterium / d,
+                    msu: globalAg.combatsResources.msu / d,
+                    dm: null as number | null,
+                    artifacts: null as number | null,
+                },
+                all: {
+                    events: (globalAg.totalExpeditions + globalAg.totalAnomalies + globalAg.totalCombats + globalAg.totalDebris) / d,
+                    metal: (globalAg.expeditionsResources.metal + gShip.metal + globalAg.anomalyResources.metal + globalAg.anomalyShips.metal + globalAg.combatsResources.metal + globalAg.debrisResources.metal) / d,
+                    crystal: (globalAg.expeditionsResources.crystal + gShip.crystal + globalAg.anomalyResources.crystal + globalAg.anomalyShips.crystal + globalAg.combatsResources.crystal + globalAg.debrisResources.crystal) / d,
+                    deuterium: (globalAg.expeditionsResources.deuterium + gShip.deuterium + globalAg.anomalyResources.deuterium + globalAg.anomalyShips.deuterium + globalAg.combatsResources.deuterium + globalAg.debrisResources.deuterium) / d,
+                    msu: (globalAg.expeditionsResources.msu + gShip.msu + globalAg.anomalyResources.msu + globalAg.anomalyShips.msu + globalAg.combatsResources.msu + globalAg.debrisResources.msu) / d,
+                    dm: globalAg.expeditionsResources.darkMatter / d,
+                    artifacts: (globalAg.expeditionsResources.artifacts + globalAg.anomalyResources.artifacts) / d,
+                },
+            };
+        }
+        const days = win === '7D' ? 7 : 30;
+        const cutoff = nowSec - days * 24 * 3600;
+        const wDays = Math.max(1, Math.min(days, globalAg.trackingDays));
+        const wAg = processAnalyticsData(
+            expeditions.filter(e => e.timestamp >= cutoff),
+            [],
+            currentReferenceDate,
+            wDays,
+            lifeforms.filter(l => l.timestamp >= cutoff),
+            combats.filter(c => c.timestamp >= cutoff),
+            debrisHarvests.filter(db => db.timestamp >= cutoff),
+            [],
+            [],
+            anomalyEvents.filter(a => a.timestamp >= cutoff),
+            []
+        );
+        const wShip = getExpeditionShipsResources(wAg.shipsMap);
+        return {
+            expo: {
+                events: wAg.totalExpeditions / wDays,
+                metal: (wAg.expeditionsResources.metal + wShip.metal) / wDays,
+                crystal: (wAg.expeditionsResources.crystal + wShip.crystal) / wDays,
+                deuterium: (wAg.expeditionsResources.deuterium + wShip.deuterium) / wDays,
+                msu: (wAg.expeditionsResources.msu + wShip.msu) / wDays,
+                dm: wAg.expeditionsResources.darkMatter / wDays,
+                artifacts: wAg.expeditionsResources.artifacts / wDays,
+            },
+            anomaly: {
+                events: wAg.totalAnomalies / wDays,
+                metal: (wAg.anomalyResources.metal + wAg.anomalyShips.metal) / wDays,
+                crystal: (wAg.anomalyResources.crystal + wAg.anomalyShips.crystal) / wDays,
+                deuterium: (wAg.anomalyResources.deuterium + wAg.anomalyShips.deuterium) / wDays,
+                msu: (wAg.anomalyResources.msu + wAg.anomalyShips.msu) / wDays,
+                dm: null as number | null,
+                artifacts: wAg.anomalyResources.artifacts / wDays,
+            },
+            combat: {
+                events: wAg.totalCombats / wDays,
+                metal: wAg.combatsResources.metal / wDays,
+                crystal: wAg.combatsResources.crystal / wDays,
+                deuterium: wAg.combatsResources.deuterium / wDays,
+                msu: wAg.combatsResources.msu / wDays,
+                dm: null as number | null,
+                artifacts: null as number | null,
+            },
+            all: {
+                events: (wAg.totalExpeditions + wAg.totalAnomalies + wAg.totalCombats + wAg.totalDebris) / wDays,
+                metal: (wAg.expeditionsResources.metal + wShip.metal + wAg.anomalyResources.metal + wAg.anomalyShips.metal + wAg.combatsResources.metal + wAg.debrisResources.metal) / wDays,
+                crystal: (wAg.expeditionsResources.crystal + wShip.crystal + wAg.anomalyResources.crystal + wAg.anomalyShips.crystal + wAg.combatsResources.crystal + wAg.debrisResources.crystal) / wDays,
+                deuterium: (wAg.expeditionsResources.deuterium + wShip.deuterium + wAg.anomalyResources.deuterium + wAg.anomalyShips.deuterium + wAg.combatsResources.deuterium + wAg.debrisResources.deuterium) / wDays,
+                msu: (wAg.expeditionsResources.msu + wShip.msu + wAg.anomalyResources.msu + wAg.anomalyShips.msu + wAg.combatsResources.msu + wAg.debrisResources.msu) / wDays,
+                dm: wAg.expeditionsResources.darkMatter / wDays,
+                artifacts: (wAg.expeditionsResources.artifacts + wAg.anomalyResources.artifacts) / wDays,
+            },
+        };
+    };
+
+    const av = buildWindowAvg(currentAvgWindow);
+    const tfTotalLabel =
+        currentTimeframe === 'D' ? 'Σ Day Total' :
+        currentTimeframe === 'W' ? 'Σ Week Total' :
+        currentTimeframe === 'M' ? 'Σ Month Total' :
+        'Σ All-Time Total';
+
+    const renderRow = (r: ProfitRowSpec): string => {
+        const cls = r.tier === 'grand' ? 'nag-row-grand' : r.tier === 'sub' ? 'nag-row-sub' : 'nag-row-main';
+        const clickAttr = r.expandKey ? `data-expand="${r.expandKey}" style="cursor:pointer;"` : '';
+        const prefix = r.expandKey
+            ? `<span class="nag-chevron ${expandedGroups[r.expandKey] ? 'open' : ''}">
+                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+               </span>`
+            : (r.tier === 'sub' ? '' : '<span style="display:inline-block; width:14px;"></span>');
+        const dot = r.dot ? `<span class="nag-dot" style="background:${r.dot};"></span>` : '';
+        const msuRounded = Math.round(r.msu);
+
+        return `
+            <tr class="${cls}" ${clickAttr}>
+                <td>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        ${prefix}${dot}
+                        <span>${r.title}</span>
+                    </div>
+                </td>
+                <td>${formatCellValue(r.events, '#cbd5e1')}</td>
+                <td>${formatCellValue(r.metal, C_METAL)}</td>
+                <td>${formatCellValue(r.crystal, C_CRYSTAL)}</td>
+                <td>${formatCellValue(r.deuterium, C_DEUT)}</td>
+                <td class="nag-msu-col">${msuRounded === 0 ? '<span class="nag-val-muted">0</span>' : formatNumber(msuRounded, 0)}</td>
+                <td>${formatCellValue(r.dm, C_DM)}</td>
+                <td>${formatCellValue(r.artifacts, C_ART)}</td>
+            </tr>
+        `;
+    };
+
+    let bodyHTML = '';
+    const addGroup = (mainRow: ProfitRowSpec, subRows: ProfitRowSpec[]) => {
+        if (hideEmptyRows && Math.round(mainRow.events) === 0 && Math.round(mainRow.msu) === 0) return;
+        bodyHTML += renderRow(mainRow);
+        if (mainRow.expandKey && expandedGroups[mainRow.expandKey]) {
+            subRows.forEach(sr => {
+                bodyHTML += renderRow({ ...sr, tier: 'sub' });
+            });
+        }
+    };
+
+    addGroup(
+        { title: 'Expeditions', dot: '#38bdf8', expandKey: 'expo', ...expoTot },
+        [
+            {
+                title: 'Resources',
                 events: ag.categories['Resources'] || 0,
                 metal: ag.expeditionsResources.metal,
                 crystal: ag.expeditionsResources.crystal,
                 deuterium: ag.expeditionsResources.deuterium,
                 msu: ag.expeditionsResources.msu,
                 dm: ag.expeditionsResources.darkMatter,
-                artifacts: ag.expeditionsResources.artifacts
-            };
-        case 'expoShips': {
-            const shipRes = getExpeditionShipsResources(ag.shipsMap);
-            return {
-                title: 'Expedition Ships',
-                bg: 'rgba(16, 185, 129, 0.08)',
-                color: '#10b981',
+                artifacts: ag.expeditionsResources.artifacts,
+            },
+            {
+                title: 'Ships',
                 events: ag.categories['Ships'] || 0,
-                metal: shipRes.metal,
-                crystal: shipRes.crystal,
-                deuterium: shipRes.deuterium,
-                msu: shipRes.msu,
+                metal: expoShipRes.metal,
+                crystal: expoShipRes.crystal,
+                deuterium: expoShipRes.deuterium,
+                msu: expoShipRes.msu,
                 dm: null,
-                artifacts: null
-            };
-        }
-        case 'expoTotal': {
-            const shipRes = getExpeditionShipsResources(ag.shipsMap);
-            return {
-                title: 'Expeditions Total (Res + Ships)',
-                bg: 'rgba(56, 189, 248, 0.08)',
-                color: '#38bdf8',
-                events: (ag.categories['Resources'] || 0) + (ag.categories['Ships'] || 0),
-                metal: ag.expeditionsResources.metal + shipRes.metal,
-                crystal: ag.expeditionsResources.crystal + shipRes.crystal,
-                deuterium: ag.expeditionsResources.deuterium + shipRes.deuterium,
-                msu: ag.expeditionsResources.msu + shipRes.msu,
-                dm: ag.expeditionsResources.darkMatter,
-                artifacts: ag.expeditionsResources.artifacts
-            };
-        }
-        case 'combats':
-            return {
-                title: 'Combats',
-                bg: 'rgba(239, 68, 68, 0.08)',
-                color: '#ef4444',
-                events: ag.totalCombats,
-                metal: ag.combatsResources.metal,
-                crystal: ag.combatsResources.crystal,
-                deuterium: ag.combatsResources.deuterium,
-                msu: ag.combatsResources.msu,
+                artifacts: null,
+            },
+        ]
+    );
+
+    addGroup(
+        { title: 'Anomalies (Gross)', dot: '#a855f7', expandKey: 'anomaly', ...anomTot },
+        [
+            {
+                title: 'Resources',
+                events: ag.anomalyResEvents,
+                metal: ag.anomalyResources.metal,
+                crystal: ag.anomalyResources.crystal,
+                deuterium: ag.anomalyResources.deuterium,
+                msu: ag.anomalyResources.msu,
                 dm: null,
-                artifacts: null
-            };
-        case 'debrisFields':
-            return {
-                title: 'Debris Fields',
-                bg: 'rgba(34, 197, 94, 0.08)',
-                color: '#22c55e',
-                events: ag.totalDebris,
-                metal: ag.debrisResources.metal,
-                crystal: ag.debrisResources.crystal,
-                deuterium: ag.debrisResources.deuterium,
-                msu: ag.debrisResources.msu,
+                artifacts: ag.anomalyResources.artifacts,
+            },
+            {
+                title: 'Ships',
+                events: ag.anomalyShipEvents,
+                metal: ag.anomalyShips.metal,
+                crystal: ag.anomalyShips.crystal,
+                deuterium: ag.anomalyShips.deuterium,
+                msu: ag.anomalyShips.msu,
                 dm: null,
-                artifacts: null
-            };
-        case 'totalToday':
-            return {
-                title: '∑ Today',
-                bg: 'rgba(236, 72, 153, 0.08)',
-                color: '#ec4899',
-                events: totalEvents,
-                metal: totalMetal,
-                crystal: totalCrystal,
-                deuterium: totalDeuterium,
-                msu: totalMsu,
-                dm: totalDarkMatter,
-                artifacts: totalArtifacts
-            };
-        case 'avgExpo':
-            return {
-                title: 'Average Expo Events',
-                bg: 'rgba(0, 242, 255, 0.08)',
-                color: '#00f2ff',
-                events: globalAg.totalExpeditions / avgDenominator,
-                metal: globalAg.expeditionsResources.metal / avgDenominator,
-                crystal: globalAg.expeditionsResources.crystal / avgDenominator,
-                deuterium: globalAg.expeditionsResources.deuterium / avgDenominator,
-                msu: globalAg.expeditionsResources.msu / avgDenominator,
-                dm: globalAg.expeditionsResources.darkMatter / avgDenominator,
-                artifacts: globalAg.expeditionsResources.artifacts / avgDenominator
-            };
-        case 'avgExpo7D':
-            return {
-                title: 'Average Expo Events (7D)',
-                bg: 'rgba(0, 242, 255, 0.08)',
-                color: '#00f2ff',
-                events: ag7D.totalExpeditions / trackingDays7D,
-                metal: ag7D.expeditionsResources.metal / trackingDays7D,
-                crystal: ag7D.expeditionsResources.crystal / trackingDays7D,
-                deuterium: ag7D.expeditionsResources.deuterium / trackingDays7D,
-                msu: ag7D.expeditionsResources.msu / trackingDays7D,
-                dm: ag7D.expeditionsResources.darkMatter / trackingDays7D,
-                artifacts: ag7D.expeditionsResources.artifacts / trackingDays7D
-            };
-        case 'avgExpo30D':
-            return {
-                title: 'Average Expo Events (30D)',
-                bg: 'rgba(0, 242, 255, 0.08)',
-                color: '#00f2ff',
-                events: ag30D.totalExpeditions / trackingDays30D,
-                metal: ag30D.expeditionsResources.metal / trackingDays30D,
-                crystal: ag30D.expeditionsResources.crystal / trackingDays30D,
-                deuterium: ag30D.expeditionsResources.deuterium / trackingDays30D,
-                msu: ag30D.expeditionsResources.msu / trackingDays30D,
-                dm: ag30D.expeditionsResources.darkMatter / trackingDays30D,
-                artifacts: ag30D.expeditionsResources.artifacts / trackingDays30D
-            };
-        case 'avgCombat':
-            return {
-                title: 'Average Combat Events',
-                bg: 'rgba(239, 68, 68, 0.08)',
-                color: '#ef4444',
-                events: globalAg.totalCombats / avgDenominator,
-                metal: globalAg.combatsResources.metal / avgDenominator,
-                crystal: globalAg.combatsResources.crystal / avgDenominator,
-                deuterium: globalAg.combatsResources.deuterium / avgDenominator,
-                msu: globalAg.combatsResources.msu / avgDenominator,
-                dm: null,
-                artifacts: null
-            };
-        case 'avgCombat7D':
-            return {
-                title: 'Average Combat Events (7D)',
-                bg: 'rgba(239, 68, 68, 0.08)',
-                color: '#ef4444',
-                events: ag7D.totalCombats / trackingDays7D,
-                metal: ag7D.combatsResources.metal / trackingDays7D,
-                crystal: ag7D.combatsResources.crystal / trackingDays7D,
-                deuterium: ag7D.combatsResources.deuterium / trackingDays7D,
-                msu: ag7D.combatsResources.msu / trackingDays7D,
-                dm: null,
-                artifacts: null
-            };
-        case 'avgCombat30D':
-            return {
-                title: 'Average Combat Events (30D)',
-                bg: 'rgba(239, 68, 68, 0.08)',
-                color: '#ef4444',
-                events: ag30D.totalCombats / trackingDays30D,
-                metal: ag30D.combatsResources.metal / trackingDays30D,
-                crystal: ag30D.combatsResources.crystal / trackingDays30D,
-                deuterium: ag30D.combatsResources.deuterium / trackingDays30D,
-                msu: ag30D.combatsResources.msu / trackingDays30D,
-                dm: null,
-                artifacts: null
-            };
-        case 'avgAll':
-            return {
-                title: 'Average All Events',
-                bg: 'rgba(234, 179, 8, 0.08)',
-                color: '#eab308',
-                events: globalEvents / avgDenominator,
-                metal: globalMetal / avgDenominator,
-                crystal: globalCrystal / avgDenominator,
-                deuterium: globalDeuterium / avgDenominator,
-                msu: globalMsu / avgDenominator,
-                dm: globalDarkMatter / avgDenominator,
-                artifacts: globalArtifacts / avgDenominator
-            };
-        case 'avgAll7D': {
-            const shipRes7D = getExpeditionShipsResources(ag7D.shipsMap);
-            return {
-                title: 'Average All Events (7D)',
-                bg: 'rgba(234, 179, 8, 0.08)',
-                color: '#eab308',
-                events: (ag7D.totalExpeditions + ag7D.totalCombats + ag7D.totalDebris) / trackingDays7D,
-                metal: (ag7D.expeditionsResources.metal + shipRes7D.metal + ag7D.combatsResources.metal + ag7D.debrisResources.metal) / trackingDays7D,
-                crystal: (ag7D.expeditionsResources.crystal + shipRes7D.crystal + ag7D.combatsResources.crystal + ag7D.debrisResources.crystal) / trackingDays7D,
-                deuterium: (ag7D.expeditionsResources.deuterium + shipRes7D.deuterium + ag7D.combatsResources.deuterium + ag7D.debrisResources.deuterium) / trackingDays7D,
-                msu: (ag7D.expeditionsResources.msu + shipRes7D.msu + ag7D.combatsResources.msu + ag7D.debrisResources.msu) / trackingDays7D,
-                dm: ag7D.expeditionsResources.darkMatter / trackingDays7D,
-                artifacts: ag7D.expeditionsResources.artifacts / trackingDays7D
-            };
-        }
-        case 'avgAll30D': {
-            const shipRes30D = getExpeditionShipsResources(ag30D.shipsMap);
-            return {
-                title: 'Average All Events (30D)',
-                bg: 'rgba(234, 179, 8, 0.08)',
-                color: '#eab308',
-                events: (ag30D.totalExpeditions + ag30D.totalCombats + ag30D.totalDebris) / trackingDays30D,
-                metal: (ag30D.expeditionsResources.metal + shipRes30D.metal + ag30D.combatsResources.metal + ag30D.debrisResources.metal) / trackingDays30D,
-                crystal: (ag30D.expeditionsResources.crystal + shipRes30D.crystal + ag30D.combatsResources.crystal + ag30D.debrisResources.crystal) / trackingDays30D,
-                deuterium: (ag30D.expeditionsResources.deuterium + shipRes30D.deuterium + ag30D.combatsResources.deuterium + ag30D.debrisResources.deuterium) / trackingDays30D,
-                msu: (ag30D.expeditionsResources.msu + shipRes30D.msu + ag30D.combatsResources.msu + ag30D.debrisResources.msu) / trackingDays30D,
-                dm: ag30D.expeditionsResources.darkMatter / trackingDays30D,
-                artifacts: ag30D.expeditionsResources.artifacts / trackingDays30D
-            };
-        }
-        default:
-            return null;
-    }
-}
+                artifacts: null,
+            },
+        ]
+    );
 
-function renderDragList(listContainer: HTMLElement, config: OptionalRowConfig[], onUpdate: (c: OptionalRowConfig[]) => void) {
-    listContainer.innerHTML = '';
-    config.forEach((item, idx) => {
-        const rowItem = document.createElement('div');
-        rowItem.className = 'nexus-cog-row-item';
-        rowItem.draggable = true;
-        rowItem.style.cssText = `
-            display: flex;
-            align-items: center;
-            padding: 8px 12px;
-            margin-bottom: 6px;
-            background: ${item.enabled ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.2)'};
-            border: 1px solid ${item.enabled ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.02)'};
-            border-radius: 6px;
-            cursor: grab;
-            user-select: none;
-            gap: 12px;
-            opacity: ${item.enabled ? '1' : '0.45'};
-            transition: opacity 0.2s, background-color 0.2s, border-color 0.2s;
-        `;
+    addGroup(
+        {
+            title: 'Combats',
+            dot: '#f87171',
+            events: ag.totalCombats,
+            metal: ag.combatsResources.metal,
+            crystal: ag.combatsResources.crystal,
+            deuterium: ag.combatsResources.deuterium,
+            msu: ag.combatsResources.msu,
+            dm: null,
+            artifacts: null,
+        },
+        []
+    );
 
-        rowItem.addEventListener('dragstart', (e) => {
-            dragSourceIndex = idx;
-            rowItem.style.opacity = '0.4';
-            if (e.dataTransfer) {
-                e.dataTransfer.effectAllowed = 'move';
-            }
-        });
-        rowItem.addEventListener('dragend', () => {
-            rowItem.style.opacity = item.enabled ? '1' : '0.45';
-        });
-        rowItem.addEventListener('dragenter', () => {
-            if (dragSourceIndex !== -1 && dragSourceIndex !== idx) {
-                if (dragSourceIndex > idx) {
-                    rowItem.style.boxShadow = '0 -3px 0 0 #00f2ff, 0 -3px 8px 0 rgba(0, 242, 255, 0.4)';
-                } else {
-                    rowItem.style.boxShadow = '0 3px 0 0 #00f2ff, 0 3px 8px 0 rgba(0, 242, 255, 0.4)';
-                }
-            }
-        });
-        rowItem.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            if (dragSourceIndex !== -1 && dragSourceIndex !== idx) {
-                if (dragSourceIndex > idx) {
-                    rowItem.style.boxShadow = '0 -3px 0 0 #00f2ff, 0 -3px 8px 0 rgba(0, 242, 255, 0.4)';
-                } else {
-                    rowItem.style.boxShadow = '0 3px 0 0 #00f2ff, 0 3px 8px 0 rgba(0, 242, 255, 0.4)';
-                }
-            }
-        });
-        rowItem.addEventListener('dragleave', () => {
-            rowItem.style.boxShadow = 'none';
-        });
-        rowItem.addEventListener('drop', (e) => {
-            e.preventDefault();
-            rowItem.style.boxShadow = 'none';
-            if (dragSourceIndex !== -1 && dragSourceIndex !== idx) {
-                const updated = [...config];
-                const draggedItem = updated[dragSourceIndex];
-                updated.splice(dragSourceIndex, 1);
-                updated.splice(idx, 0, draggedItem);
-                onUpdate(updated);
-            }
-        });
+    addGroup(
+        {
+            title: 'Debris Fields',
+            dot: '#34d399',
+            events: ag.totalDebris,
+            metal: ag.debrisResources.metal,
+            crystal: ag.debrisResources.crystal,
+            deuterium: ag.debrisResources.deuterium,
+            msu: ag.debrisResources.msu,
+            dm: null,
+            artifacts: null,
+        },
+        []
+    );
 
-        const handle = document.createElement('span');
-        handle.innerHTML = '&#8942;&#8942;';
-        handle.style.cssText = 'color: #64748b; cursor: grab; font-weight: bold; font-size: 14px;';
-        rowItem.appendChild(handle);
+    const allExpanded = expandedGroups.expo && expandedGroups.anomaly;
 
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = item.enabled;
-        checkbox.style.cssText = 'cursor: pointer; width: 14px; height: 14px;';
-        checkbox.addEventListener('change', () => {
-            const updated = [...config];
-            updated[idx] = { ...updated[idx], enabled: checkbox.checked };
-            onUpdate(updated);
-        });
-        rowItem.appendChild(checkbox);
+    const metalIcon = chrome.runtime.getURL('icons/resources/metal-icon-medium.jpg');
+    const crystalIcon = chrome.runtime.getURL('icons/resources/crystal-icon-medium.jpg');
+    const deutIcon = chrome.runtime.getURL('icons/resources/deuterium-icon-medium.jpg');
+    const dmIcon = chrome.runtime.getURL('icons/resources/dark-matter-icon-medium.jpg');
+    const artIcon = chrome.runtime.getURL('icons/lifeforms/artifact-icon-large.png');
 
-        const dot = document.createElement('div');
-        const color = getRowColor(item.id);
-        dot.style.cssText = `width: 8px; height: 8px; border-radius: 50%; background: ${color}; box-shadow: 0 0 6px ${color}; flex-shrink: 0;`;
-        rowItem.appendChild(dot);
+    const table = document.createElement('table');
+    table.className = 'nag-table';
+    table.innerHTML = `
+        <thead>
+            <tr>
+                <th style="min-width:240px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                        <span>Source</span>
+                        <span style="display:inline-flex; align-items:center; gap:8px; text-transform:none; letter-spacing:normal;">
+                            <button class="nag-quiet-link" data-role="expand-all">${allExpanded ? 'Collapse' : 'Expand all'}</button>
+                            <span style="color:#334155;">·</span>
+                            <button class="nag-quiet-link ${hideEmptyRows ? 'active' : ''}" data-role="hide-empty">${hideEmptyRows ? 'Empty hidden' : 'Hide empty'}</button>
+                        </span>
+                    </div>
+                </th>
+                <th>
+                    <span class="nag-th-inner">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+                        <span>Events</span>
+                    </span>
+                </th>
+                <th style="color:${C_METAL};"><span class="nag-th-inner"><img class="nag-th-icon" src="${metalIcon}" alt="Metal"/>Metal</span></th>
+                <th style="color:${C_CRYSTAL};"><span class="nag-th-inner"><img class="nag-th-icon" src="${crystalIcon}" alt="Crystal"/>Crystal</span></th>
+                <th style="color:${C_DEUT};"><span class="nag-th-inner"><img class="nag-th-icon" src="${deutIcon}" alt="Deuterium"/>Deut</span></th>
+                <th style="color:#e2e8f0;">MSU</th>
+                <th style="color:${C_DM};"><span class="nag-th-inner"><img class="nag-th-icon" src="${dmIcon}" alt="DM"/>DM</span></th>
+                <th style="color:${C_ART};"><span class="nag-th-inner"><img class="nag-th-icon" src="${artIcon}" alt="Artifacts"/>Art</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            ${bodyHTML}
+            ${renderRow({ title: tfTotalLabel, dot: '#f472b6', tier: 'grand', ...grand })}
 
-        const name = document.createElement('span');
-        name.textContent = getRowName(item.id);
-        name.style.cssText = 'color: #e2e8f0; font-size: 13px; font-weight: 500;';
-        rowItem.appendChild(name);
-
-        listContainer.appendChild(rowItem);
-    });
-}
-
-let isSettingsModalOpen = false;
-
-function toggleSettingsModal(
-    card: HTMLElement,
-    container: HTMLElement,
-    expeditions: any[],
-    lifeforms: any[],
-    combats: any[],
-    debrisHarvests: any[]
-) {
-    const existing = document.querySelector('.og-nexus-totals-settings-modal');
-    if (existing) {
-        existing.remove();
-        isSettingsModalOpen = false;
-        return;
-    }
-
-    isSettingsModalOpen = true;
-
-    const cog = card.querySelector('.og-nexus-totals-settings-cog');
-    const rect = cog ? cog.getBoundingClientRect() : { left: 100, bottom: 200 };
-    let leftPos = rect.left;
-    if (leftPos + 320 > window.innerWidth) {
-        leftPos = window.innerWidth - 340;
-    }
-    if (leftPos < 20) leftPos = 20;
-
-    const modal = document.createElement('div');
-    modal.className = 'og-nexus-totals-settings-modal';
-    modal.style.cssText = `
-        position: fixed;
-        left: ${leftPos}px;
-        top: ${rect.bottom + 8}px;
-        background: rgba(10, 16, 27, 0.98);
-        backdrop-filter: blur(16px);
-        border: 1px solid rgba(0, 242, 255, 0.25);
-        border-radius: 12px;
-        padding: 16px;
-        z-index: 9999999;
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7), 0 0 15px rgba(0, 242, 255, 0.15);
-        width: 320px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
+            <tr class="nag-row-divider">
+                <td colspan="8">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                        <span style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; color:#64748b;">Daily Averages</span>
+                        <div class="nag-seg-group" data-role="avg-pills">
+                            <button class="nag-seg-btn ${currentAvgWindow === '7D' ? 'active' : ''}" data-aw="7D">7D</button>
+                            <button class="nag-seg-btn ${currentAvgWindow === '30D' ? 'active' : ''}" data-aw="30D">30D</button>
+                            <button class="nag-seg-btn ${currentAvgWindow === 'ALL' ? 'active' : ''}" data-aw="ALL">ALL</button>
+                        </div>
+                    </div>
+                </td>
+            </tr>
+            ${renderRow({ title: 'Expeditions', dot: '#38bdf8', ...av.expo })}
+            ${renderRow({ title: 'Anomalies (Gross)', dot: '#a855f7', ...av.anomaly })}
+            ${renderRow({ title: 'Combats', dot: '#f87171', ...av.combat })}
+            ${renderRow({ title: 'All Events', dot: '#eab308', tier: 'grand', ...av.all })}
+        </tbody>
     `;
 
-    const header = document.createElement('div');
-    header.style.cssText = 'display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 8px;';
-
-    const title = document.createElement('span');
-    title.textContent = 'Configure Table Rows';
-    title.style.cssText = 'color: #fff; font-weight: 700; font-size: 14px;';
-
-    const saveBtn = document.createElement('button');
-    saveBtn.innerHTML = `
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12"></polyline>
-        </svg>
-    `;
-    saveBtn.style.cssText = `
-        background: rgba(34, 197, 94, 0.2);
-        color: #22c55e;
-        border: 1px solid rgba(34, 197, 94, 0.4);
-        border-radius: 6px;
-        width: 28px;
-        height: 28px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition: all 0.2s;
-    `;
-    saveBtn.onmouseenter = () => {
-        saveBtn.style.background = 'rgba(34, 197, 94, 0.3)';
-        saveBtn.style.boxShadow = '0 0 8px rgba(34, 197, 94, 0.4)';
-    };
-    saveBtn.onmouseleave = () => {
-        saveBtn.style.background = 'rgba(34, 197, 94, 0.2)';
-        saveBtn.style.boxShadow = 'none';
-    };
-
-    saveBtn.onclick = () => {
-        try {
-            chrome.storage.local.set({ nexusTerminalRowsConfig: cachedRowsConfig }, () => {
-                modal.remove();
-                isSettingsModalOpen = false;
-                renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests);
-            });
-        } catch (e) {
-            console.error("Failed to save configuration", e);
-            modal.remove();
-            isSettingsModalOpen = false;
-            renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests);
-        }
-    };
-
-    header.appendChild(title);
-    header.appendChild(saveBtn);
-    modal.appendChild(header);
-
-    const listContainer = document.createElement('div');
-    listContainer.style.cssText = 'max-height: 280px; overflow-y: auto; padding-right: 4px;';
-    listContainer.className = 'custom-scrollbar';
-    modal.appendChild(listContainer);
-
-    // Auto-scroll while dragging
-    let scrollSpeed = 0;
-    let scrollInterval: any = null;
-
-    listContainer.addEventListener('dragover', (e) => {
-        const r = listContainer.getBoundingClientRect();
-        const relativeY = e.clientY - r.top;
-        if (relativeY < 40) {
-            scrollSpeed = -6;
-        } else if (relativeY > r.height - 40) {
-            scrollSpeed = 6;
-        } else {
-            scrollSpeed = 0;
-        }
-
-        if (scrollSpeed !== 0) {
-            if (!scrollInterval) {
-                scrollInterval = setInterval(() => {
-                    listContainer.scrollTop += scrollSpeed;
-                }, 16);
-            }
-        } else {
-            if (scrollInterval) {
-                clearInterval(scrollInterval);
-                scrollInterval = null;
-            }
-        }
+    table.querySelectorAll('tr[data-expand]').forEach(tr => {
+        (tr as HTMLTableRowElement).onclick = () => {
+            const key = (tr as HTMLElement).dataset.expand as 'expo' | 'anomaly';
+            expandedGroups[key] = !expandedGroups[key];
+            saveUiPrefs();
+            rerender();
+        };
     });
 
-    const stopScroll = () => {
-        if (scrollInterval) {
-            clearInterval(scrollInterval);
-            scrollInterval = null;
-        }
-        scrollSpeed = 0;
-        listContainer.querySelectorAll('.nexus-cog-row-item').forEach(el => {
-            (el as HTMLElement).style.boxShadow = 'none';
-        });
-    };
+    table.querySelectorAll('[data-role="avg-pills"] button').forEach(btn => {
+        (btn as HTMLButtonElement).onclick = () => {
+            currentAvgWindow = (btn as HTMLElement).dataset.aw as AvgWindow;
+            saveUiPrefs();
+            rerender();
+        };
+    });
 
-    listContainer.addEventListener('dragend', stopScroll);
-    listContainer.addEventListener('drop', stopScroll);
+    const expandBtn = table.querySelector('[data-role="expand-all"]') as HTMLButtonElement | null;
+    if (expandBtn) {
+        expandBtn.onclick = () => {
+            const next = !allExpanded;
+            expandedGroups.expo = next;
+            expandedGroups.anomaly = next;
+            saveUiPrefs();
+            rerender();
+        };
+    }
 
-    const updateList = (newConfig: OptionalRowConfig[]) => {
-        cachedRowsConfig = newConfig;
-        renderDragList(listContainer, cachedRowsConfig, updateList);
-    };
+    const hideBtn = table.querySelector('[data-role="hide-empty"]') as HTMLButtonElement | null;
+    if (hideBtn) {
+        hideBtn.onclick = () => {
+            hideEmptyRows = !hideEmptyRows;
+            saveUiPrefs();
+            rerender();
+        };
+    }
 
-    renderDragList(listContainer, cachedRowsConfig || DEFAULT_ROWS_CONFIG, updateList);
-    document.body.appendChild(modal);
+    wrap.appendChild(table);
+    return wrap;
 }

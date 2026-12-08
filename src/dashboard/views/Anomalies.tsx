@@ -3,6 +3,14 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, AnomalyMission, AnomalyWaveReceipt } from '../../db';
 import { getCombatPlayerAndEnemyLosses, recalculateAllAnomalyMissionLosses } from '../../utils/anomalyCombat';
 import { cleanUniverseId, isSameUniverse } from '../../utils/universe';
+import { calculateLithiumProduction } from '../../utils/amortizationCalc';
+import {
+  OrionPlaystyleFilter,
+  solveOptimalCutoffEStar,
+  evaluateMaxResultsCurve,
+  evaluateConcurrentSlotsNeeded,
+  aggregateNormalizedMissionTypes
+} from '../../utils/orionScanOptimizer';
 import {
   Info,
   Sparkles,
@@ -21,6 +29,7 @@ import {
   Layers,
   Flame,
   CheckCircle2,
+  Hourglass,
   Clock,
   Activity,
   Database,
@@ -56,6 +65,23 @@ function formatDate(ts: number | undefined): string {
     hour: '2-digit',
     minute: '2-digit'
   });
+}
+
+function isMissionEffectivelyCompleted(m: AnomalyMission, nowSec: number): boolean {
+  if (m.status === 'completed') return true;
+  if (m.despawnTimestamp && nowSec >= m.despawnTimestamp) return true;
+  return false;
+}
+
+function formatRemainingDuration(secondsLeft: number): string {
+  if (secondsLeft <= 0) return '<1m';
+  const totalMins = Math.ceil(secondsLeft / 60);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  return `${Math.max(1, mins)}m`;
 }
 
 function formatYAxis(value: number): string {
@@ -268,7 +294,7 @@ function getShipColor(shipName: string, index: number): string {
   return DEFAULT_SHIP_COLORS[index % DEFAULT_SHIP_COLORS.length];
 }
 
-type AnomalyTabId = 'info' | 'overview' | 'resources' | 'ships' | 'lifeform_xp' | 'artifacts' | 'lithium' | 'lithium_yield';
+type AnomalyTabId = 'info' | 'overview' | 'resources' | 'ships' | 'lifeform_xp' | 'artifacts' | 'lithium' | 'lithium_yield' | 'scan_costs';
 
 const ANOMALY_TABS: { id: AnomalyTabId; label: string; icon: any }[] = [
   { id: 'info', label: 'Info', icon: Info },
@@ -278,7 +304,8 @@ const ANOMALY_TABS: { id: AnomalyTabId; label: string; icon: any }[] = [
   { id: 'lifeform_xp', label: 'Lifeform XP', icon: Zap },
   { id: 'artifacts', label: 'Artifacts', icon: Star },
   { id: 'lithium', label: 'Lithium', icon: BatteryCharging },
-  { id: 'lithium_yield', label: 'Lithium Yield', icon: TrendingUp }
+  { id: 'lithium_yield', label: 'Lithium Yield', icon: TrendingUp },
+  { id: 'scan_costs', label: 'Scan Costs', icon: Crosshair }
 ];
 
 interface AnomalyBuildingMeta {
@@ -580,6 +607,16 @@ export default function Anomalies(): React.JSX.Element {
     []
   ) ?? [];
 
+  const allOrionScans = useLiveQuery(
+    () => db.orionScans.orderBy('timestamp').toArray(),
+    []
+  ) ?? [];
+
+  const allScannedAnomalies = useLiveQuery(
+    () => db.scannedAnomalies.toArray(),
+    []
+  ) ?? [];
+
 
 
   const userPlanets = useMemo(() => {
@@ -684,6 +721,12 @@ export default function Anomalies(): React.JSX.Element {
 
   const [activeGraphTab, setActiveGraphTab] = useState<AnomalyTabId>('info');
   const [lithiumSubTab, setLithiumSubTab] = useState<'spent' | 'yield'>('spent');
+  const [scanSubTab, setScanSubTab] = useState<'graph' | 'advisor' | 'ranking'>('graph');
+  const [scanMaxResults, setScanMaxResults] = useState<number>(5);
+  const [scanFilterMode, setScanFilterMode] = useState<OrionPlaystyleFilter>('all');
+  const [scanActiveHours, setScanActiveHours] = useState<number>(4);
+  const [confirmClearScanData, setConfirmClearScanData] = useState<boolean>(false);
+  const [isClearingScanData, setIsClearingScanData] = useState<boolean>(false);
 
   const [hoveredBuilding, setHoveredBuilding] = useState<{
     building: AnomalyBuildingMeta;
@@ -691,6 +734,25 @@ export default function Anomalies(): React.JSX.Element {
     planet: any;
     rect: DOMRect | null;
   } | null>(null);
+
+  const [hoveredStatus, setHoveredStatus] = useState<{
+    mission: AnomalyMission;
+    rect: DOMRect;
+  } | null>(null);
+
+  // Client-only clock tick (30s) so ongoing anomalies auto-flip to completed once despawnTimestamp passes
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+  const hasPotentiallyOngoing = useMemo(
+    () => missions.some(m => !isMissionEffectivelyCompleted(m, nowSec)),
+    [missions, nowSec]
+  );
+  useEffect(() => {
+    if (!hasPotentiallyOngoing) return;
+    const id = window.setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [hasPotentiallyOngoing]);
 
   const empireTotals = useMemo(() => {
     const totals: Record<number, number> = {};
@@ -912,7 +974,10 @@ export default function Anomalies(): React.JSX.Element {
         const effEnv = isPve ? 'pve' : 'pvp';
         if (effEnv !== filterEnvironment) return false;
       }
-      if (filterStatus !== 'all' && m.status !== filterStatus) return false;
+      if (filterStatus !== 'all') {
+        const effStatus = isMissionEffectivelyCompleted(m, nowSec) ? 'completed' : 'in_progress';
+        if (effStatus !== filterStatus) return false;
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchName = m.name?.toLowerCase().includes(q);
@@ -923,7 +988,7 @@ export default function Anomalies(): React.JSX.Element {
       }
       return true;
     });
-  }, [missions, filterCategory, filterEnvironment, filterStatus, searchQuery]);
+  }, [missions, filterCategory, filterEnvironment, filterStatus, searchQuery, nowSec]);
 
   // Global KPIs across filtered missions
   const stats = useMemo(() => {
@@ -937,7 +1002,7 @@ export default function Anomalies(): React.JSX.Element {
       totalGrossMsu += metrics.gross;
       totalLossesMsu += metrics.losses;
       totalLithiumSpent += metrics.lithium;
-      if (m.status === 'completed') completedCount += 1;
+      if (isMissionEffectivelyCompleted(m, nowSec)) completedCount += 1;
     });
 
     const netProfitMsu = totalGrossMsu - totalLossesMsu;
@@ -954,7 +1019,7 @@ export default function Anomalies(): React.JSX.Element {
       totalLithiumSpent,
       avgYield
     };
-  }, [filteredMissions]);
+  }, [filteredMissions, nowSec]);
 
   // 30-Day Timeline Baseline for Charts
   const dateTimeline = useMemo(() => {
@@ -1191,6 +1256,158 @@ export default function Anomalies(): React.JSX.Element {
     });
     return peak;
   }, [lithiumData]);
+
+  // Account-scoped Scan Logs & Scanned Anomalies for Scan Costs Graph + Optimal Cutoff Advisor
+  const accountScans = useMemo(() => {
+    if (!activeAccount) return [];
+    const activePid = String(activeAccount.playerId || '').trim();
+    const activeUni = activeAccount.universe ? cleanUniverseId(activeAccount.universe) : '';
+    return allOrionScans.filter((s) => {
+      const sPid = s.playerId ? String(s.playerId).trim() : '';
+      const sUni = s.universe ? cleanUniverseId(s.universe) : '';
+      if (activePid && sPid && sPid !== 'unknown' && sPid !== activePid) return false;
+      if (activeUni && sUni && !isSameUniverse(sUni, activeUni)) return false;
+      return true;
+    });
+  }, [allOrionScans, activeAccount]);
+
+  const accountScannedAnomalies = useMemo(() => {
+    if (!activeAccount) return [];
+    const activePid = String(activeAccount.playerId || '').trim();
+    const activeUni = activeAccount.universe ? cleanUniverseId(activeAccount.universe) : '';
+    return allScannedAnomalies.filter((r) => {
+      const rPid = r.playerId ? String(r.playerId).trim() : '';
+      const rUni = r.universe ? cleanUniverseId(r.universe) : '';
+      if (activePid && rPid && rPid !== 'unknown' && rPid !== activePid) return false;
+      if (activeUni && rUni && !isSameUniverse(rUni, activeUni)) return false;
+      return true;
+    });
+  }, [allScannedAnomalies, activeAccount]);
+
+  const scanAnalytics = useMemo(() => {
+    const dayMap: Record<string, { scanLithium: number; scanCount: number }> = {};
+    accountScans.forEach((s) => {
+      const ts = Number(s.timestamp) || 0;
+      const ms = ts > 1e11 ? ts : ts * 1000;
+      if (!ms) return;
+      const d = new Date(ms);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (!dayMap[key]) dayMap[key] = { scanLithium: 0, scanCount: 0 };
+      dayMap[key].scanLithium += Number(s.scanCostLithium) || 0;
+      dayMap[key].scanCount += 1;
+    });
+
+    const claimByDate: Record<string, { spent: number; gross: number }> = {};
+    lithiumData.forEach((d: any) => {
+      claimByDate[d.date] = { spent: Number(d.lithium) || 0, gross: Number(d.gross) || 0 };
+    });
+
+    const chartData = dateTimeline.map((t) => {
+      const scanEntry = dayMap[t.date] || { scanLithium: 0, scanCount: 0 };
+      const claimEntry = claimByDate[t.date] || { spent: 0, gross: 0 };
+      const totalLi = scanEntry.scanLithium + claimEntry.spent;
+      const scanSharePct = totalLi > 0 ? Number(((scanEntry.scanLithium / totalLi) * 100).toFixed(1)) : 0;
+      const effectiveYield = totalLi > 0 ? Number((claimEntry.gross / totalLi).toFixed(1)) : 0;
+      return {
+        date: t.date,
+        displayDate: t.displayDate,
+        scanLithium: Math.round(scanEntry.scanLithium),
+        claimLithium: Math.round(claimEntry.spent),
+        scanCount: scanEntry.scanCount,
+        avgCostPerScan: scanEntry.scanCount > 0 ? Math.round(scanEntry.scanLithium / scanEntry.scanCount) : 0,
+        scanSharePct,
+        effectiveYield
+      };
+    });
+
+    const totalScanLithium30d = chartData.reduce((sum, d) => sum + d.scanLithium, 0);
+    const totalScans30d = chartData.reduce((sum, d) => sum + d.scanCount, 0);
+    const totalClaimLithium30d = chartData.reduce((sum, d) => sum + d.claimLithium, 0);
+    const totalGross30d = lithiumData.reduce((sum: number, d: any) => sum + (Number(d.gross) || 0), 0);
+    const combinedLi30d = totalScanLithium30d + totalClaimLithium30d;
+    const scanSharePct30d = combinedLi30d > 0 ? (totalScanLithium30d / combinedLi30d) * 100 : 0;
+    const claimYield30d = totalClaimLithium30d > 0 ? totalGross30d / totalClaimLithium30d : stats.avgYield;
+    const effectiveYield30d = combinedLi30d > 0 ? totalGross30d / combinedLi30d : 0;
+
+    // Empire Lithium/h & total IAS levels
+    const ecoSpeed = Number(activeAccount?.universeSpeed) || 1;
+    const totalIasLevels = empireTotals[45] || 0;
+    const liTotalPerHour = userPlanets.reduce(
+      (sum, p) => sum + calculateLithiumProduction(getPlanetAnomalyLevel(p, 45), ecoSpeed),
+      0
+    );
+    const currentMaxScanCost = liTotalPerHour > 0 ? Math.round(liTotalPerHour / 2) : 0;
+
+    const cutoffAll = solveOptimalCutoffEStar(accountScannedAnomalies, {
+      maxResults: scanMaxResults,
+      filterMode: 'all',
+      currentScanCost: currentMaxScanCost,
+      currentMaxLevel: totalIasLevels
+    });
+    const cutoffCombat = solveOptimalCutoffEStar(accountScannedAnomalies, {
+      maxResults: scanMaxResults,
+      filterMode: 'pvp_combat',
+      currentScanCost: currentMaxScanCost,
+      currentMaxLevel: totalIasLevels
+    });
+    const cutoffDelivery = solveOptimalCutoffEStar(accountScannedAnomalies, {
+      maxResults: scanMaxResults,
+      filterMode: 'pvp_delivery',
+      currentScanCost: currentMaxScanCost,
+      currentMaxLevel: totalIasLevels
+    });
+
+    const activeCutoff =
+      scanFilterMode === 'pvp_combat' ? cutoffCombat :
+      scanFilterMode === 'pvp_delivery' ? cutoffDelivery :
+      scanFilterMode === 'pvp'
+        ? solveOptimalCutoffEStar(accountScannedAnomalies, {
+            maxResults: scanMaxResults,
+            filterMode: 'pvp',
+            currentScanCost: currentMaxScanCost,
+            currentMaxLevel: totalIasLevels
+          })
+        : cutoffAll;
+
+    const maxResultsCurve = evaluateMaxResultsCurve(accountScannedAnomalies, scanMaxResults, liTotalPerHour, {
+      filterMode: scanFilterMode,
+      currentScanCost: currentMaxScanCost,
+      currentMaxLevel: totalIasLevels
+    });
+
+    const slotsEstimate = evaluateConcurrentSlotsNeeded(activeCutoff, scanActiveHours);
+    const normalizedRanking = aggregateNormalizedMissionTypes(accountScannedAnomalies, 5, 150).slice(0, 10);
+
+    return {
+      chartData,
+      totalScanLithium30d,
+      totalScans30d,
+      avgCostPerScan: totalScans30d > 0 ? totalScanLithium30d / totalScans30d : 0,
+      scanSharePct30d,
+      claimYield30d,
+      effectiveYield30d,
+      liTotalPerHour,
+      cutoffAll,
+      cutoffCombat,
+      cutoffDelivery,
+      activeCutoff,
+      maxResultsCurve,
+      slotsEstimate,
+      normalizedRanking
+    };
+  }, [
+    accountScans,
+    accountScannedAnomalies,
+    dateTimeline,
+    lithiumData,
+    stats.avgYield,
+    activeAccount?.universeSpeed,
+    empireTotals,
+    userPlanets,
+    scanMaxResults,
+    scanFilterMode,
+    scanActiveHours
+  ]);
 
   // Graph Tab Aggregate Summaries
   const graphSummaries = useMemo(() => {
@@ -2448,6 +2665,374 @@ export default function Anomalies(): React.JSX.Element {
               </div>
             )}
 
+            {/* TAB 9: SCAN COSTS & EFFECTIVE YIELD ADVISOR */}
+            {activeGraphTab === 'scan_costs' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', height: '100%' }}>
+                {/* Header & Sub-Tab Switcher */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ width: '28px', height: '28px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.16)', border: '1px solid rgba(139, 92, 246, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#a78bfa' }}>
+                      <Crosshair size={15} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#f1f5f9' }}>
+                        Scan Costs & Effective Yield
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                        Daily Scan Lithium spend, Optimal Cutoff (E*), and Scanner upgrade ROI
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', background: 'rgba(0,0,0,0.45)', borderRadius: '7px', padding: '2px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                      {([
+                        { id: 'graph', label: 'Scan Graph' },
+                        { id: 'advisor', label: 'Upgrade Advisor & E*' },
+                        { id: 'ranking', label: '1-Wave Ranking' }
+                      ] as const).map((st) => (
+                        <button
+                          key={st.id}
+                          onClick={() => setScanSubTab(st.id)}
+                          style={{
+                            background: scanSubTab === st.id ? 'rgba(139, 92, 246, 0.25)' : 'transparent',
+                            border: scanSubTab === st.id ? '1px solid rgba(167, 139, 250, 0.55)' : '1px solid transparent',
+                            borderRadius: '5px',
+                            color: scanSubTab === st.id ? '#ddd6fe' : '#94a3b8',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '4px 10px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {!confirmClearScanData ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearScanData(true)}
+                        disabled={isClearingScanData || (accountScans.length === 0 && accountScannedAnomalies.length === 0)}
+                        title="Clear logged scan costs and scanned anomaly pool for this account"
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.1)',
+                          border: '1px solid rgba(248, 113, 113, 0.3)',
+                          borderRadius: '6px',
+                          color: (accountScans.length === 0 && accountScannedAnomalies.length === 0) ? '#64748b' : '#fca5a5',
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          padding: '5px 9px',
+                          cursor: (accountScans.length === 0 && accountScannedAnomalies.length === 0) ? 'not-allowed' : 'pointer',
+                          opacity: (accountScans.length === 0 && accountScannedAnomalies.length === 0) ? 0.5 : 1
+                        }}
+                      >
+                        Clear Scan Data
+                      </button>
+                    ) : (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: 'rgba(127, 29, 29, 0.35)', border: '1px solid rgba(248, 113, 113, 0.55)', borderRadius: '6px', padding: '3px 6px' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#fecaca', fontWeight: 700 }}>Clear all scans?</span>
+                        <button
+                          type="button"
+                          disabled={isClearingScanData}
+                          onClick={async () => {
+                            setIsClearingScanData(true);
+                            try {
+                              const scanIds = accountScans.map((s) => s.id).filter((id): id is number => typeof id === 'number');
+                              const anomIds = accountScannedAnomalies.map((r) => r.id).filter((id): id is number => typeof id === 'number');
+                              if (scanIds.length > 0) await db.orionScans.bulkDelete(scanIds);
+                              if (anomIds.length > 0) await db.scannedAnomalies.bulkDelete(anomIds);
+                            } catch (err) {
+                              console.warn('OGame Nexus: Failed to clear Orion scan data', err);
+                            } finally {
+                              setIsClearingScanData(false);
+                              setConfirmClearScanData(false);
+                            }
+                          }}
+                          style={{
+                            background: '#dc2626',
+                            border: 'none',
+                            borderRadius: '4px',
+                            color: '#ffffff',
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {isClearingScanData ? 'Clearing...' : 'Yes, Clear'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearScanData(false)}
+                          style={{
+                            background: 'rgba(15, 23, 42, 0.7)',
+                            border: '1px solid rgba(148, 163, 184, 0.3)',
+                            borderRadius: '4px',
+                            color: '#cbd5e1',
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Subtab 1: Daily Scan Costs Graph */}
+                {scanSubTab === 'graph' && (
+                  <>
+                    <div style={{ flex: 1, minHeight: '340px', width: '100%' }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={scanAnalytics.chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                          <defs>
+                            <linearGradient id="scanCostGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#a78bfa" stopOpacity={0.45} />
+                              <stop offset="95%" stopColor="#a78bfa" stopOpacity={0.02} />
+                            </linearGradient>
+                            <linearGradient id="claimCostGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.28} />
+                              <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.01} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
+                          <XAxis dataKey="displayDate" stroke="#64748b" fontSize={10} tickLine={false} axisLine={false} minTickGap={16} />
+                          <YAxis stroke="#64748b" fontSize={10} tickLine={false} axisLine={false} tickFormatter={(v) => formatNumber(v)} width={56} />
+                          <Tooltip
+                            content={({ active, payload, label }) => {
+                              if (!active || !payload || payload.length === 0) return null;
+                              const row = payload[0]?.payload;
+                              if (!row) return null;
+                              return (
+                                <div style={{ background: 'rgba(10, 15, 28, 0.96)', border: '1px solid rgba(167, 139, 250, 0.4)', borderRadius: '8px', padding: '10px 12px', fontSize: '0.75rem', color: '#e2e8f0', boxShadow: '0 8px 24px rgba(0,0,0,0.55)' }}>
+                                  <div style={{ fontWeight: 800, color: '#f8fafc', marginBottom: '6px' }}>{label}</div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', marginBottom: '3px' }}>
+                                    <span style={{ color: '#c4b5fd' }}>Scan Lithium:</span>
+                                    <strong style={{ color: '#a78bfa' }}>{formatNumber(row.scanLithium)}</strong>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', marginBottom: '3px' }}>
+                                    <span style={{ color: '#94a3b8' }}>Scans Logged:</span>
+                                    <strong>{row.scanCount} {row.avgCostPerScan > 0 ? `(${formatNumber(row.avgCostPerScan)} avg)` : ''}</strong>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', marginBottom: '3px' }}>
+                                    <span style={{ color: '#67e8f9' }}>Claim Lithium:</span>
+                                    <strong style={{ color: '#06b6d4' }}>{formatNumber(row.claimLithium)}</strong>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '4px', marginTop: '4px' }}>
+                                    <span style={{ color: '#94a3b8' }}>Scan Share:</span>
+                                    <strong style={{ color: row.scanSharePct > 30 ? '#f87171' : '#34d399' }}>{row.scanSharePct.toFixed(1)}%</strong>
+                                  </div>
+                                </div>
+                              );
+                            }}
+                          />
+                          <Area type="monotone" dataKey="claimLithium" name="Claim Lithium" stroke="#06b6d4" strokeWidth={1.6} fill="url(#claimCostGrad)" />
+                          <Area type="monotone" dataKey="scanLithium" name="Scan Lithium" stroke="#a78bfa" strokeWidth={2.2} fill="url(#scanCostGrad)" />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginTop: 'auto' }}>
+                      <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(167, 139, 250, 0.3)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                        <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>30D Scan Lithium</div>
+                        <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#a78bfa' }}>{formatNumber(scanAnalytics.totalScanLithium30d)}</div>
+                        <div style={{ fontSize: '0.65rem', color: '#64748b' }}>{scanAnalytics.totalScans30d} scans logged</div>
+                      </div>
+                      <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(251, 146, 60, 0.28)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                        <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Scan Spend Share</div>
+                        <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#fb923c' }}>{scanAnalytics.scanSharePct30d.toFixed(1)}%</div>
+                        <div style={{ fontSize: '0.65rem', color: '#64748b' }}>of total Lithium used</div>
+                      </div>
+                      <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(52, 211, 153, 0.28)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                        <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Effective MSU / Li</div>
+                        <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#34d399' }}>
+                          {scanAnalytics.effectiveYield30d > 0 ? `${scanAnalytics.effectiveYield30d.toFixed(1)}x` : '-'}
+                        </div>
+                        <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
+                          vs {scanAnalytics.claimYield30d > 0 ? `${scanAnalytics.claimYield30d.toFixed(1)}x` : '-'} claim
+                        </div>
+                      </div>
+                      <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(56, 189, 248, 0.3)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                        <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Optimal Cutoff (E*)</div>
+                        <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>
+                          {scanAnalytics.cutoffAll.ready ? `${scanAnalytics.cutoffAll.eStar.toFixed(1)}x` : 'Learning'}
+                        </div>
+                        <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
+                          {scanAnalytics.cutoffAll.sampleSize} scanned missions
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Subtab 2: Upgrade Advisor (Max. Results & Concurrent Slots) + Playstyle Cutoffs */}
+                {scanSubTab === 'advisor' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {/* Controls Row */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(0,0,0,0.28)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700 }}>PLAYSTYLE:</span>
+                        {([
+                          { id: 'all', label: 'All' },
+                          { id: 'pvp_combat', label: 'PvP Combats' },
+                          { id: 'pvp_delivery', label: 'PvP Deliveries' }
+                        ] as const).map((m) => (
+                          <button
+                            key={m.id}
+                            onClick={() => setScanFilterMode(m.id)}
+                            style={{
+                              background: scanFilterMode === m.id ? 'rgba(56, 189, 248, 0.2)' : 'rgba(15, 23, 42, 0.7)',
+                              border: scanFilterMode === m.id ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid rgba(148,163,184,0.2)',
+                              borderRadius: '5px',
+                              color: scanFilterMode === m.id ? '#7dd3fc' : '#94a3b8',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.7rem', color: '#94a3b8', fontWeight: 700 }}>
+                          Max. Results:
+                          <select
+                            value={scanMaxResults}
+                            onChange={(e) => setScanMaxResults(Number(e.target.value))}
+                            style={{ background: '#0f172a', color: '#f1f5f9', border: '1px solid rgba(148,163,184,0.3)', borderRadius: '5px', padding: '2px 6px', fontSize: '0.72rem' }}
+                          >
+                            {[3, 4, 5, 6, 7, 8].map((k) => <option key={k} value={k}>{k}</option>)}
+                          </select>
+                        </label>
+
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.7rem', color: '#94a3b8', fontWeight: 700 }}>
+                          Active Play / Day:
+                          <select
+                            value={scanActiveHours}
+                            onChange={(e) => setScanActiveHours(Number(e.target.value))}
+                            style={{ background: '#0f172a', color: '#f1f5f9', border: '1px solid rgba(148,163,184,0.3)', borderRadius: '5px', padding: '2px 6px', fontSize: '0.72rem' }}
+                          >
+                            {[2, 4, 8, 12, 16, 24].map((h) => <option key={h} value={h}>{h}h</option>)}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+
+                    {!scanAnalytics.activeCutoff.ready ? (
+                      <div style={{ padding: '24px', textAlign: 'center', color: '#94a3b8', fontSize: '0.8rem', background: 'rgba(0,0,0,0.22)', borderRadius: '8px', border: '1px dashed rgba(148,163,184,0.2)' }}>
+                        Collecting scanned anomaly history ({scanAnalytics.activeCutoff.sampleSize}/{scanAnalytics.activeCutoff.minSampleSize} scanned missions). Keep scanning in-game and your personal cutoff & upgrade ROI will unlock automatically.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '10px' }}>
+                        {/* Left: Max. Results Upgrade ROI Table */}
+                        <div style={{ background: 'rgba(0,0,0,0.28)', border: '1px solid rgba(56, 189, 248, 0.22)', borderRadius: '8px', padding: '10px 12px' }}>
+                          <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#e2e8f0', marginBottom: '6px' }}>
+                            Max. Results Upgrade ROI ({formatNumber(scanAnalytics.liTotalPerHour)} Li/h)
+                          </div>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.72rem' }}>
+                            <thead>
+                              <tr style={{ color: '#94a3b8', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                                <th style={{ textAlign: 'left', padding: '4px 4px' }}>Results</th>
+                                <th style={{ textAlign: 'right', padding: '4px 4px' }}>Cutoff E*</th>
+                                <th style={{ textAlign: 'right', padding: '4px 4px' }}>Gain</th>
+                                <th style={{ textAlign: 'right', padding: '4px 4px' }}>Extra MSU/d</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {scanAnalytics.maxResultsCurve.map((r) => (
+                                <tr key={r.maxResults} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', background: r.isCurrent ? 'rgba(56,189,248,0.08)' : 'transparent' }}>
+                                  <td style={{ padding: '5px 4px', fontWeight: 700, color: r.isCurrent ? '#7dd3fc' : '#e2e8f0' }}>
+                                    {r.maxResults} {r.isCurrent ? '(now)' : ''}
+                                  </td>
+                                  <td style={{ padding: '5px 4px', textAlign: 'right', fontWeight: 700, color: '#f8fafc' }}>{r.eStar.toFixed(2)}x</td>
+                                  <td style={{ padding: '5px 4px', textAlign: 'right', color: '#34d399', fontWeight: 700 }}>
+                                    {r.gainPctFromPrev !== null ? `+${r.gainPctFromPrev.toFixed(1)}%` : '—'}
+                                  </td>
+                                  <td style={{ padding: '5px 4px', textAlign: 'right', color: '#fbbf24', fontWeight: 700 }}>
+                                    {r.extraMsuPerDayFromPrev !== null ? `+${formatNumber(r.extraMsuPerDayFromPrev)}` : '—'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* Right: Concurrent Slots (Anomaly Discovery Limit) */}
+                        <div style={{ background: 'rgba(0,0,0,0.28)', border: '1px solid rgba(52, 211, 153, 0.22)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                          <div>
+                            <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#e2e8f0', marginBottom: '6px' }}>
+                              Anomaly Discovery Limit (Slots)
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '8px' }}>
+                              <span style={{ fontSize: '1.6rem', fontWeight: 900, color: '#34d399' }}>
+                                {scanAnalytics.slotsEstimate.recommendedSlots}
+                              </span>
+                              <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                                recommended slots for {scanActiveHours}h/day active play
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '0.7rem', color: '#94a3b8', lineHeight: 1.5 }}>
+                              <div>• Avg taken mission: <strong style={{ color: '#e2e8f0' }}>{scanAnalytics.activeCutoff.avgLiHoursPerMission.toFixed(1)}h Li</strong> · <strong style={{ color: '#e2e8f0' }}>{scanAnalytics.activeCutoff.avgDurHours.toFixed(1)}h</strong> duration</div>
+                              <div>• 24h steady pace needs: <strong style={{ color: '#e2e8f0' }}>{scanAnalytics.slotsEstimate.steadyState24hSlots.toFixed(2)} slots</strong></div>
+                              <div>• Expected taken per scan: <strong style={{ color: '#38bdf8' }}>{scanAnalytics.activeCutoff.expectedClaimsPerScan.toFixed(2)}</strong> ({(scanAnalytics.activeCutoff.takeRate * 100).toFixed(1)}% of cards)</div>
+                            </div>
+                          </div>
+                          <div style={{ fontSize: '0.67rem', color: '#64748b', marginTop: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '6px' }}>
+                            Extra slots beyond {scanAnalytics.slotsEstimate.recommendedSlots} add 0 MSU/day unless your Lithium tank hits the 168h cap.
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Subtab 3: 1-Wave Normalized Mission Ranking */}
+                {scanSubTab === 'ranking' && (
+                  <div style={{ background: 'rgba(0,0,0,0.28)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '10px 12px', overflowX: 'auto' }}>
+                    <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginBottom: '8px' }}>
+                      Normalized to 1-wave equivalent using <code style={{ color: '#7dd3fc' }}>(waves + 50) / 51</code> so multi-wave missions don&apos;t skew mission-type comparisons.
+                    </div>
+                    {scanAnalytics.normalizedRanking.length === 0 ? (
+                      <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '0.78rem' }}>
+                        No scanned anomalies logged yet.
+                      </div>
+                    ) : (
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.73rem' }}>
+                        <thead>
+                          <tr style={{ color: '#94a3b8', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                            <th style={{ textAlign: 'left', padding: '4px 6px' }}>Mission</th>
+                            <th style={{ textAlign: 'right', padding: '4px 6px' }}>1-Wave MSU/Li</th>
+                            <th style={{ textAlign: 'right', padding: '4px 6px' }}>Raw MSU/Li</th>
+                            <th style={{ textAlign: 'right', padding: '4px 6px' }}>Avg Waves</th>
+                            <th style={{ textAlign: 'right', padding: '4px 6px' }}>Samples</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {scanAnalytics.normalizedRanking.map((m) => (
+                            <tr key={m.name} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                              <td style={{ padding: '5px 6px', fontWeight: 700, color: '#e2e8f0' }}>{m.name}</td>
+                              <td style={{ padding: '5px 6px', textAlign: 'right', fontWeight: 800, color: '#38bdf8' }}>{m.normalized1WaveMsuPerLi.toFixed(1)}x</td>
+                              <td style={{ padding: '5px 6px', textAlign: 'right', color: '#cbd5e1' }}>{m.rawMsuPerLi.toFixed(1)}x</td>
+                              <td style={{ padding: '5px 6px', textAlign: 'right', color: '#94a3b8' }}>{m.avgWaves.toFixed(1)}</td>
+                              <td style={{ padding: '5px 6px', textAlign: 'right', color: m.trusted ? '#34d399' : '#64748b' }}>{m.count}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
           </div>
         </div>
 
@@ -2569,18 +3154,15 @@ export default function Anomalies(): React.JSX.Element {
               <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
                 <thead>
                   <tr style={{ background: 'rgba(0, 0, 0, 0.4)', color: '#94a3b8', borderBottom: '1px solid rgba(255, 255, 255, 0.08)', position: 'sticky', top: 0, zIndex: 5 }}>
-                    <th style={{ padding: '10px 12px', fontWeight: 700, textAlign: 'center' }}>STATUS</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 700 }}>DATE</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 700 }}>TARGET</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 700, textAlign: 'center' }}>LEVEL</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 700 }}>TYPE</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 700 }}>WAVES</th>
-
-
-                    <th style={{ padding: '10px 12px', fontWeight: 700, textAlign: 'right' }}>NET PROFIT</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 700, textAlign: 'right' }}>LITHIUM</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 700, textAlign: 'right' }}>YIELD</th>
-
+                    <th style={{ padding: '10px 6px', width: '36px', fontWeight: 700, textAlign: 'center' }} title="Status" aria-label="Status"></th>
+                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>DATE</th>
+                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>TARGET</th>
+                    <th style={{ padding: '10px 8px', fontWeight: 700, textAlign: 'center' }}>LEVEL</th>
+                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>TYPE</th>
+                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>WAVES</th>
+                    <th style={{ padding: '10px 8px', fontWeight: 700, textAlign: 'right' }}>NET PROFIT</th>
+                    <th style={{ padding: '10px 8px', fontWeight: 700, textAlign: 'right' }}>LITHIUM</th>
+                    <th style={{ padding: '10px 10px 10px 8px', fontWeight: 700, textAlign: 'right' }}>YIELD</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2595,7 +3177,7 @@ export default function Anomalies(): React.JSX.Element {
                       const metrics = getUniqueMissionMetrics(m);
                       const net = metrics.net;
                       const yieldVal = metrics.yieldRatio;
-                      const isCompleted = m.status === 'completed';
+                      const isCompleted = isMissionEffectivelyCompleted(m, nowSec);
 
                       const isPve = m.environment === 'pve' || m.name?.toLowerCase().includes('rescue');
                       const isCombat = m.category === 'combat' ||
@@ -2640,42 +3222,44 @@ export default function Anomalies(): React.JSX.Element {
                             borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
                             transition: 'all 0.15s ease',
                             opacity: isCompleted ? 0.55 : 1,
-                            background: isCompleted ? 'rgba(16, 185, 129, 0.03)' : 'rgba(64, 224, 208, 0.08)',
+                            background: isCompleted ? 'rgba(16, 185, 129, 0.03)' : 'rgba(251, 191, 36, 0.08)',
+                            boxShadow: isCompleted ? 'none' : 'inset 3px 0 0 #fbbf24',
                             cursor: 'pointer'
                           }}
                           onClick={() => setSelectedMission(m)}
-                          onMouseEnter={(e) => { e.currentTarget.style.background = isCompleted ? 'rgba(16, 185, 129, 0.08)' : 'rgba(64, 224, 208, 0.16)'; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.background = isCompleted ? 'rgba(16, 185, 129, 0.03)' : 'rgba(64, 224, 208, 0.08)'; }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = isCompleted ? 'rgba(16, 185, 129, 0.08)' : 'rgba(251, 191, 36, 0.15)'; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = isCompleted ? 'rgba(16, 185, 129, 0.03)' : 'rgba(251, 191, 36, 0.08)'; }}
                         >
                           {/* Status */}
-                          <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          <td style={{ padding: '10px 6px', width: '36px', textAlign: 'center' }}>
                             <span
+                              aria-label={isCompleted ? 'Completed' : 'Ongoing'}
+                              onMouseEnter={(e) => setHoveredStatus({ mission: m, rect: e.currentTarget.getBoundingClientRect() })}
+                              onMouseLeave={() => setHoveredStatus(null)}
                               style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                padding: '2px 8px',
-                                borderRadius: '4px',
-                                fontSize: '0.68rem',
-                                fontWeight: 800,
-                                letterSpacing: '0.04em',
-                                background: isCompleted ? 'rgba(52, 211, 153, 0.10)' : 'rgba(64, 224, 208, 0.16)',
-                                color: isCompleted ? '#34d399' : '#40e0d0',
-                                border: `1px solid ${isCompleted ? 'rgba(52, 211, 153, 0.25)' : 'rgba(64, 224, 208, 0.4)'}`,
-                                whiteSpace: 'nowrap'
+                                width: '24px',
+                                height: '24px',
+                                borderRadius: '6px',
+                                background: isCompleted ? 'rgba(52, 211, 153, 0.12)' : 'rgba(251, 191, 36, 0.16)',
+                                color: isCompleted ? '#34d399' : '#fbbf24',
+                                border: `1px solid ${isCompleted ? 'rgba(52, 211, 153, 0.28)' : 'rgba(251, 191, 36, 0.42)'}`,
+                                boxShadow: isCompleted ? 'none' : '0 0 8px rgba(251, 191, 36, 0.22)'
                               }}
                             >
-                              {isCompleted ? 'COMPLETED' : 'ONGOING'}
+                              {isCompleted ? <CheckCircle2 size={14} strokeWidth={2.4} /> : <Hourglass size={13} strokeWidth={2.4} />}
                             </span>
                           </td>
 
                           {/* Date */}
-                          <td style={{ padding: '10px 12px', color: '#94a3b8' }}>
+                          <td style={{ padding: '10px 8px', color: '#94a3b8' }}>
                             {formatDate(m.createdAt || m.spawnedTimestamp)}
                           </td>
 
                           {/* Target Route */}
-                          <td style={{ padding: '10px 12px' }}>
+                          <td style={{ padding: '10px 8px' }}>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                               {/* Origin Planet/Moon */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
@@ -2742,7 +3326,7 @@ export default function Anomalies(): React.JSX.Element {
                           </td>
 
                           {/* Mission Level */}
-                          <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          <td style={{ padding: '10px 8px', textAlign: 'center' }}>
                             {m.level > 0 ? (
                               <span
                                 style={{
@@ -2762,7 +3346,7 @@ export default function Anomalies(): React.JSX.Element {
                           </td>
 
                           {/* Type Badges */}
-                          <td style={{ padding: '10px 12px' }}>
+                          <td style={{ padding: '10px 8px' }}>
                             <div style={{ display: 'flex', gap: '3px' }}>
                               <span
                                 style={{
@@ -2796,12 +3380,12 @@ export default function Anomalies(): React.JSX.Element {
                           </td>
 
                           {/* Waves Progress */}
-                          <td style={{ padding: '10px 12px', fontWeight: 700, color: '#38bdf8' }}>
+                          <td style={{ padding: '10px 8px', fontWeight: 700, color: '#38bdf8' }}>
                             {m.currentWave || 1} / {m.totalWaves || 1}
                           </td>
 
                           {/* Net Profit */}
-                          <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, color: net >= 0 ? '#34d399' : '#f43f5e' }}>
+                          <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 800, color: net >= 0 ? '#34d399' : '#f43f5e' }}>
                             <div>{net >= 0 ? '+' : ''}{formatNumber(net)}</div>
                             {(metrics.lifeformXp > 0 || metrics.artifacts > 0) && (
                               <div style={{ fontSize: '0.65rem', fontWeight: 700, display: 'flex', justifyContent: 'flex-end', gap: '4px', marginTop: '2px' }}>
@@ -2812,12 +3396,12 @@ export default function Anomalies(): React.JSX.Element {
                           </td>
 
                           {/* Lithium Spent */}
-                          <td style={{ padding: '10px 12px', textAlign: 'right', color: metrics.lithium > 0 ? '#94a3b8' : '#64748b' }}>
+                          <td style={{ padding: '10px 8px', textAlign: 'right', color: metrics.lithium > 0 ? '#94a3b8' : '#64748b' }}>
                             {formatNumber(metrics.lithium)}
                           </td>
 
                           {/* Fuel Yield Ratio */}
-                          <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, color: yieldVal > 0 ? '#38bdf8' : '#64748b' }}>
+                          <td style={{ padding: '10px 10px 10px 8px', textAlign: 'right', fontWeight: 800, color: yieldVal > 0 ? '#38bdf8' : '#64748b' }}>
                             {yieldVal > 0 ? yieldVal.toFixed(1) + 'x' : '-'}
                           </td>
                         </tr>
@@ -2926,15 +3510,15 @@ export default function Anomalies(): React.JSX.Element {
                         fontWeight: 700,
                         padding: '2px 8px',
                         borderRadius: '12px',
-                        background: activeSelectedMission.status === 'completed'
+                        background: isMissionEffectivelyCompleted(activeSelectedMission, nowSec)
                           ? 'rgba(16, 185, 129, 0.12)'
-                          : 'rgba(64, 224, 208, 0.12)',
+                          : 'rgba(251, 191, 36, 0.14)',
                         border: `1px solid ${
-                          activeSelectedMission.status === 'completed'
+                          isMissionEffectivelyCompleted(activeSelectedMission, nowSec)
                             ? 'rgba(16, 185, 129, 0.3)'
-                            : 'rgba(64, 224, 208, 0.3)'
+                            : 'rgba(251, 191, 36, 0.4)'
                         }`,
-                        color: activeSelectedMission.status === 'completed' ? '#34d399' : '#40e0d0',
+                        color: isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? '#34d399' : '#fbbf24',
                         letterSpacing: '0.04em'
                       }}
                     >
@@ -2943,11 +3527,11 @@ export default function Anomalies(): React.JSX.Element {
                           width: '6px',
                           height: '6px',
                           borderRadius: '50%',
-                          background: activeSelectedMission.status === 'completed' ? '#34d399' : '#40e0d0',
-                          boxShadow: `0 0 6px ${activeSelectedMission.status === 'completed' ? '#34d399' : '#40e0d0'}`
+                          background: isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? '#34d399' : '#fbbf24',
+                          boxShadow: `0 0 6px ${isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? '#34d399' : '#fbbf24'}`
                         }}
                       />
-                      {activeSelectedMission.status === 'completed' ? 'COMPLETED' : 'ONGOING'}
+                      {isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? 'COMPLETED' : 'ONGOING'}
                     </span>
                   </div>
 
@@ -3564,6 +4148,69 @@ export default function Anomalies(): React.JSX.Element {
               <div style={{ fontSize: '11px', color: '#94a3b8', lineHeight: 1.4 }}>
                 {b.description}
               </div>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
+
+      {/* Styled Status Tooltip */}
+      <AnimatePresence>
+        {hoveredStatus && (() => {
+          const { mission: m, rect } = hoveredStatus;
+          const isCompleted = isMissionEffectivelyCompleted(m, nowSec);
+          const remainingSec = m.despawnTimestamp ? m.despawnTimestamp - nowSec : 0;
+          const completedAtTs =
+            (m.despawnTimestamp && nowSec >= m.despawnTimestamp && m.status !== 'completed')
+              ? m.despawnTimestamp
+              : (m.updatedAt || m.despawnTimestamp || m.createdAt || m.spawnedTimestamp);
+          const accentColor = isCompleted ? '#34d399' : '#fbbf24';
+          const borderColor = isCompleted ? 'rgba(52, 211, 153, 0.38)' : 'rgba(251, 191, 36, 0.45)';
+          const top = Math.max(12, Math.min(rect.top + rect.height / 2 - 22, window.innerHeight - 80));
+          const left = Math.min(rect.right + 10, window.innerWidth - 250);
+
+          return (
+            <motion.div
+              key="anomaly-status-tooltip"
+              initial={{ opacity: 0, x: -4, scale: 0.97 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: -4, scale: 0.97 }}
+              transition={{ duration: 0.12 }}
+              style={{
+                position: 'fixed',
+                top: `${top}px`,
+                left: `${left}px`,
+                zIndex: 9999,
+                pointerEvents: 'none',
+                background: 'rgba(10, 15, 30, 0.96)',
+                backdropFilter: 'blur(12px)',
+                border: `1px solid ${borderColor}`,
+                borderRadius: '8px',
+                padding: '7px 11px',
+                boxShadow: '0 10px 26px rgba(0, 0, 0, 0.6)',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                {isCompleted ? (
+                  <CheckCircle2 size={13} strokeWidth={2.5} color={accentColor} />
+                ) : (
+                  <Hourglass size={13} strokeWidth={2.5} color={accentColor} />
+                )}
+                <span style={{ fontSize: '0.73rem', fontWeight: 800, color: accentColor, letterSpacing: '0.03em' }}>
+                  {isCompleted ? 'Completed' : 'Ongoing'}
+                </span>
+                <span style={{ color: '#475569', fontSize: '0.72rem' }}>—</span>
+                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
+                  {isCompleted
+                    ? (completedAtTs ? `at ${formatDate(completedAtTs)}` : 'finished')
+                    : (remainingSec > 0 ? `ends in ${formatRemainingDuration(remainingSec)}` : 'active')}
+                </span>
+              </div>
+              {!isCompleted && m.despawnTimestamp && remainingSec > 0 && (
+                <div style={{ marginTop: '3px', paddingLeft: '20px', fontSize: '0.67rem', color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
+                  Ends at {formatDate(m.despawnTimestamp)}
+                </div>
+              )}
             </motion.div>
           );
         })()}

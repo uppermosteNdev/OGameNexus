@@ -1,6 +1,6 @@
 import { SpiedPlanet, TacticalNote, TacticalNoteTag, TacticalNoteEntry } from '../db';
 import { cleanUniverseId } from '../utils/universe';
-import { DiscoveredDebrisField } from './assistant/types';
+import { DiscoveredDebrisField, getDebrisFieldsStorageKey } from './assistant/types';
 import { debouncedRefreshAssistantBar } from './assistant/assistantBar';
 import { getStoredOverwatchConfig } from '../utils/overwatchApi';
 
@@ -2764,7 +2764,7 @@ export async function scanGalaxyDebrisFields(galaxy: number, system: number, row
   if (!isContextValid()) return;
 
   try {
-    const storageKey = 'nexus_discovered_debris_fields';
+    const storageKey = getDebrisFieldsStorageKey();
     const store = await chrome.storage.local.get(storageKey);
     const existingMap: Record<string, DiscoveredDebrisField> = store[storageKey] || {};
     const now = Date.now();

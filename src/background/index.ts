@@ -1,4 +1,5 @@
-import { db, getTacticalNotesForUniverse, saveTacticalNoteToDB, deleteTacticalNoteFromDB, TacticalNote, AnomalyDebrisReceipt } from "../db";
+import { db, getTacticalNotesForUniverse, saveTacticalNoteToDB, deleteTacticalNoteFromDB, saveOrionScanToDB, saveScannedAnomalyToDB, backfillOrionScansFromScannedAnomalies, TacticalNote, AnomalyDebrisReceipt } from "../db";
+import { solveOptimalCutoffEStar, OrionPlaystyleFilter } from "../utils/orionScanOptimizer";
 import { parsePlayerDataXml, parseServerDataXml } from "./scrapers";
 import { LIFEFORM_BUILDING_DATA, SHIP_DATA } from "../db/staticData";
 import { LIFEFORM_TECH_DATA, getLfTech, isLifeformBuilding } from "../db/lifeformTechData";
@@ -12,6 +13,7 @@ import { fetchPlayerHighscores } from "../utils/ogameHighscores";
 import { recalculateAnomalyMissionLosses, recalculateAllAnomalyMissionLosses } from "../utils/anomalyCombat";
 import { IS_EXTENSION_DISABLED } from "../config/killSwitch";
 import { fetchPublicApi, fetchExternal } from "../utils/networkGuard";
+import { FLYABLE_SHIP_IDS } from "../utils/shipNameResolver";
 
 // Auto-heal / normalize any legacy or uncleaned debris harvests on extension launch
 async function normalizeDebrisHarvestsOnStartup() {
@@ -137,6 +139,26 @@ function cleanObject(obj: any) {
     const cleaned = { ...obj };
     Object.keys(cleaned).forEach(key => cleaned[key] === undefined && delete cleaned[key]);
     return cleaned;
+}
+
+const FLYABLE_SHIP_ID_SET = new Set<number>(FLYABLE_SHIP_IDS);
+
+async function broadcastEmpireDataUpdated(playerId: string) {
+    const payload = {
+        type: 'EMPIRE_DATA_UPDATED',
+        playerId: String(playerId)
+    };
+    try {
+        const tabs = await chrome.tabs.query({ url: chrome.runtime.getURL('dashboard.html*') });
+        for (const tab of tabs) {
+            if (tab.id) {
+                chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
+            }
+        }
+    } catch {}
+    try {
+        chrome.runtime.sendMessage(payload).catch(() => {});
+    } catch {}
 }
 
 const expoAveragesCache = new Map<string, { data: any; calculatedAt: number }>();
@@ -405,43 +427,40 @@ export async function autoSyncEmpireToOverwatch(playerId: string, force = false)
                 deutMineSum += dm;
 
                 if (p.production) {
-                    totalMetalHourly += Math.floor(p.production.metal || 0);
-                    totalCrystalHourly += Math.floor(p.production.crystal || 0);
-                    totalDeutHourly += Math.floor(p.production.deuterium || 0);
+                    totalMetalHourly += Number(p.production.metal || 0);
+                    totalCrystalHourly += Number(p.production.crystal || 0);
+                    totalDeutHourly += Number(p.production.deuterium || 0);
                 }
             });
 
-            // Always calculate comprehensive production via amortization engine
-            // (including full Lifeform tech tree setups, Crawlers, Plasma, Officers, and Boosters)
+            // Fill in offline formula production ONLY for planets missing authoritative server production
             try {
                 const calcResults = calculateEmpireProduction({ account, planets });
                 if (calcResults && calcResults.planets) {
-                    let calcMetalHourly = 0;
-                    let calcCrystalHourly = 0;
-                    let calcDeutHourly = 0;
                     planetEntities.forEach(p => {
-                        const prod = calcResults.planets[p.id]?.total;
-                        if (prod) {
-                            calcMetalHourly += Math.floor(prod.metal || 0);
-                            calcCrystalHourly += Math.floor(prod.crystal || 0);
-                            calcDeutHourly += Math.floor(prod.deuterium || 0);
-                            if (!p.production || ((prod.metal || 0) > (p.production.metal || 0))) {
+                        const hasServerProd = Boolean(p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0));
+                        if (!hasServerProd) {
+                            const prod = calcResults.planets[p.id]?.total;
+                            if (prod) {
                                 p.production = {
-                                    metal: Math.floor(prod.metal || 0),
-                                    crystal: Math.floor(prod.crystal || 0),
-                                    deuterium: Math.floor(prod.deuterium || 0),
+                                    metal: prod.metal || 0,
+                                    crystal: prod.crystal || 0,
+                                    deuterium: prod.deuterium || 0,
                                     lastUpdated: Date.now()
                                 };
+                                totalMetalHourly += prod.metal || 0;
+                                totalCrystalHourly += prod.crystal || 0;
+                                totalDeutHourly += prod.deuterium || 0;
                             }
                         }
                     });
-                    totalMetalHourly = Math.max(totalMetalHourly, calcMetalHourly);
-                    totalCrystalHourly = Math.max(totalCrystalHourly, calcCrystalHourly);
-                    totalDeutHourly = Math.max(totalDeutHourly, calcDeutHourly);
                 }
             } catch (err) {
                 console.warn("OGame Nexus: Error calculating empire production in autoSyncEmpireToOverwatch:", err);
             }
+            totalMetalHourly = Math.floor(totalMetalHourly);
+            totalCrystalHourly = Math.floor(totalCrystalHourly);
+            totalDeutHourly = Math.floor(totalDeutHourly);
         }
 
         if (shareFleet) {
@@ -1029,7 +1048,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             const safeFacilities = Array.isArray(facilities) ? facilities : undefined;
                             const safeControlCenterBuildings = Array.isArray(controlCenterBuildings) ? controlCenterBuildings : undefined;
 
-                            const isTraderAlliance = Number(account?.allianceClass) === 2 || Number(account?.allianceClass) === 1;
+                            const isTraderAlliance = Number(account?.allianceClass) === 2;
                             const calcCap = (lvl: number) => {
                                 const l = Math.max(0, lvl || 0);
                                 const base = 5000 * Math.floor(2.5 * Math.exp((20 / 33) * l));
@@ -1083,6 +1102,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             const resolvedJumpGate = resolveBuildingLevel(authSrc?.jumpGate, existing?.jumpGate, p?.jumpGate, mainFacilities?.find((f: any) => f.id === 43)?.level);
                             const resolvedIaScanner = resolveBuildingLevel(authSrc?.iaScanner, existing?.iaScanner, p?.iaScanner, mainFacilities?.find((f: any) => f.id === 45)?.level);
 
+                            // Ships & Defenses:
+                            // - On authoritative server sync (accountInfo), trust empty `{}` so emptied planets/moons
+                            //   clear cleanly to 0 instead of sticking forever and double-counting with flying fleets.
+                            // - On partial DOM scrapes, keep non-destructive guard so Overview/Supplies never wipe ships.
+                            const hasIncomingShips = empirePlanet?.ships !== undefined && typeof empirePlanet.ships === 'object';
+                            const resolvedShips = hasIncomingShips && (isAuthServer || Object.keys(empirePlanet.ships).length > 0)
+                                ? empirePlanet.ships
+                                : existing?.ships;
+
+                            const hasIncomingDefenses = empirePlanet?.defenses !== undefined && typeof empirePlanet.defenses === 'object';
+                            const resolvedDefenses = hasIncomingDefenses && (isAuthServer || Object.keys(empirePlanet.defenses).length > 0)
+                                ? empirePlanet.defenses
+                                : existing?.defenses;
+
+                            const resolvedCrawlers = (isMainPlanet && supplies?.crawlers !== undefined)
+                                ? supplies.crawlers
+                                : (empirePlanet?.crawlers !== undefined
+                                    ? empirePlanet.crawlers
+                                    : (isAuthServer && hasIncomingShips
+                                        ? (resolvedShips?.[217] ?? (resolvedShips as any)?.['217'] ?? 0)
+                                        : (empirePlanet?.ships?.[217] ?? (empirePlanet?.ships as any)?.['217'] ?? existing?.ships?.[217] ?? (existing?.ships as any)?.['217'] ?? existing?.crawlers ?? 0)));
+
                             const updateData: any = cleanObject({
                                 ...p,
                                 ...empirePlanet,
@@ -1091,7 +1132,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                 playerId: String(account.playerId),
                                 name: resolvedName,
                                 activeItems: resolvedActiveItems,
-                                resources: empirePlanet?.resources || existing?.resources,
+                                resources: empirePlanet?.resources
+                                    ? empirePlanet.resources
+                                    : (p?.resources ? { ...(existing?.resources || {}), ...p.resources } : existing?.resources),
+                                baseProduction: empirePlanet?.baseProduction || p?.baseProduction || existing?.baseProduction,
+                                production: empirePlanet?.production || p?.production || existing?.production,
                                 productionSettings: (isMainPlanet && production?.productionSettings) ? production.productionSettings : (empirePlanet?.productionSettings || existing?.productionSettings),
                                 ...(isMainPlanet ? {
                                     ...(overview?.planetData || {}),
@@ -1104,10 +1149,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                     controlCenterBuildings: safeControlCenterBuildings
                                         ? mergeControlCenterBuildings(empirePlanet?.controlCenterBuildings || existing?.controlCenterBuildings || [], safeControlCenterBuildings)
                                         : (empirePlanet?.controlCenterBuildings ?? existing?.controlCenterBuildings),
-                                    crawlers: supplies?.crawlers !== undefined ? supplies.crawlers : (empirePlanet?.crawlers !== undefined ? empirePlanet.crawlers : (empirePlanet?.ships?.[217] ?? (empirePlanet?.ships as any)?.[`217`] ?? existing?.ships?.[217] ?? (existing?.ships as any)?.[`217`] ?? existing?.crawlers ?? 0)),
+                                    crawlers: resolvedCrawlers,
                                     lifeformId: resolvedLifeformId,
-                                    ships: (empirePlanet?.ships && typeof empirePlanet.ships === 'object' && Object.keys(empirePlanet.ships).length > 0) ? empirePlanet.ships : existing?.ships,
-                                    defenses: (empirePlanet?.defenses && typeof empirePlanet.defenses === 'object' && Object.keys(empirePlanet.defenses).length > 0) ? empirePlanet.defenses : existing?.defenses,
+                                    ships: resolvedShips,
+                                    defenses: resolvedDefenses,
 
                                     // Security: LF Tech levels can only go up. Merge incoming with existing.
                                     lifeformSetup: mergeLifeformSetup(existing?.lifeformSetup || [], lifeformSetup || empirePlanet?.lifeformSetup || [], !lifeformSetup && !!empirePlanet?.lifeformSetup),
@@ -1115,7 +1160,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                     // Merge Buildings: Keep all, update levels for those found on the page
                                     lifeformBuildings: mergeLifeformBuildings(existing?.lifeformBuildings || [], lifeformBuildings || empirePlanet?.lifeformBuildings || [], resolvedLifeformId),
 
-                                    ...(production && (production.metal > 0 || production.crystal > 0 || production.deuterium > 0) ? {
+                                    ...(!isAuthServer && !empirePlanet?.production && production && (production.metal > 0 || production.crystal > 0 || production.deuterium > 0) ? {
                                         production: {
                                             metal: production.metal,
                                             crystal: production.crystal,
@@ -1129,9 +1174,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                     coords: resolvedCoords,
                                     activeItems: resolvedActiveItems,
                                     lifeformId: resolvedLifeformId,
-                                    crawlers: empirePlanet?.crawlers !== undefined ? empirePlanet.crawlers : (empirePlanet?.ships?.[217] ?? (empirePlanet?.ships as any)?.[`217`] ?? existing?.ships?.[217] ?? (existing?.ships as any)?.[`217`] ?? existing?.crawlers ?? 0),
-                                    ships: (empirePlanet?.ships && typeof empirePlanet.ships === 'object' && Object.keys(empirePlanet.ships).length > 0) ? empirePlanet.ships : existing?.ships,
-                                    defenses: (empirePlanet?.defenses && typeof empirePlanet.defenses === 'object' && Object.keys(empirePlanet.defenses).length > 0) ? empirePlanet.defenses : existing?.defenses,
+                                    crawlers: resolvedCrawlers,
+                                    ships: resolvedShips,
+                                    defenses: resolvedDefenses,
                                     facilities: empirePlanet?.facilities || existing?.facilities,
                                     iaScanner: resolvedIaScanner || empirePlanet?.iaScanner || existing?.iaScanner,
                                     controlCenterBuildings: empirePlanet?.controlCenterBuildings ?? existing?.controlCenterBuildings,
@@ -1244,29 +1289,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                 }
                             }
 
-                            // Calculate production offline using updated global database values
-                            const productionResults = calculateEmpireProduction({
-                                account: updatedAccount,
-                                planets: updatedPlanets
-                            });
+                            // Fill in offline formula production ONLY for planets missing authoritative server production
+                            // (never overwrite exact floating-point accountInfo production with floored offline estimates)
+                            const missingServerProdPlanets = updatedPlanets.filter(
+                                pl => pl.type !== 'moon' && (!pl.production || (Number(pl.production.metal) <= 0 && Number(pl.production.crystal) <= 0 && Number(pl.production.deuterium) <= 0))
+                            );
+                            if (missingServerProdPlanets.length > 0) {
+                                const productionResults = calculateEmpireProduction({
+                                    account: updatedAccount,
+                                    planets: updatedPlanets
+                                });
 
-                            for (const pl of updatedPlanets) {
-                                const prod = productionResults.planets[pl.id]?.total;
-                                if (prod) {
-                                    const newMetal = Math.floor(prod.metal);
-                                    const newCrystal = Math.floor(prod.crystal);
-                                    const newDeuterium = Math.floor(prod.deuterium);
-                                    const existingProd = pl.production;
-
-                                    if (!existingProd ||
-                                        existingProd.metal !== newMetal ||
-                                        existingProd.crystal !== newCrystal ||
-                                        existingProd.deuterium !== newDeuterium) {
+                                for (const pl of missingServerProdPlanets) {
+                                    const prod = productionResults.planets[pl.id]?.total;
+                                    if (prod) {
                                         await db.planets.update(pl.id, {
                                             production: {
-                                                metal: newMetal,
-                                                crystal: newCrystal,
-                                                deuterium: newDeuterium,
+                                                metal: prod.metal,
+                                                crystal: prod.crystal,
+                                                deuterium: prod.deuterium,
                                                 lastUpdated: Date.now()
                                             }
                                         });
@@ -1317,18 +1358,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         }
                     });
 
-                    // Notify all open dashboard tabs so views (Empire, ScrapOptimizer, etc.) refresh instantly
-                    try {
-                        const tabs = await chrome.tabs.query({ url: chrome.runtime.getURL('dashboard.html*') });
-                        for (const tab of tabs) {
-                            if (tab.id) {
-                                chrome.tabs.sendMessage(tab.id, {
-                                    type: 'EMPIRE_DATA_UPDATED',
-                                    playerId: String(account.playerId)
-                                }).catch(() => {});
-                            }
-                        }
-                    } catch (e) {}
+                    // Notify all open dashboard tabs/views so Empire & ScrapOptimizer refresh instantly
+                    await broadcastEmpireDataUpdated(String(account.playerId));
 
                     // Auto-sync empire to Overwatch Alliance Hub (non-blocking)
                     autoSyncEmpireToOverwatch(account.playerId).catch(e => {
@@ -1337,9 +1368,81 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 }
             } catch (err) {
                 console.error("OGame Nexus: Background sync error", err);
+            } finally {
+                try { sendResponse({ ok: true }); } catch {}
             }
         };
         syncData();
+        return true;
+    }
+
+    if (message.type === "UPDATE_PLANET_SHIPS") {
+        const { playerId, planetId, coords, celestialType, ships } = message.data || {};
+        (async () => {
+            try {
+                if (!playerId || !ships || typeof ships !== 'object') {
+                    sendResponse({ ok: false });
+                    return;
+                }
+                const pidVariants = [playerId, String(playerId), Number(playerId)].filter(v => v !== undefined && v !== null && !isNaN(v as any));
+                const dbPlanets = await db.planets.where('playerId').anyOf(pidVariants).toArray();
+                const normalizedCoords = coords ? String(coords).trim() : '';
+                const targetType = celestialType === 'moon' ? 'moon' : 'planet';
+
+                const match = dbPlanets.find(p =>
+                    (planetId && String(p.id) === String(planetId)) ||
+                    (normalizedCoords && p.coords === normalizedCoords && p.type === targetType)
+                );
+
+                if (!match) {
+                    sendResponse({ ok: false, reason: 'planet_not_found' });
+                    return;
+                }
+
+                // Preserve non-flyable ships (e.g. 212 Solar Satellites, 217 Crawlers) from existing record
+                const nextShips: Record<number, number> = {};
+                if (match.ships && typeof match.ships === 'object') {
+                    Object.entries(match.ships).forEach(([k, v]) => {
+                        const id = Number(k);
+                        const cnt = Number(v) || 0;
+                        if (!isNaN(id) && !FLYABLE_SHIP_ID_SET.has(id) && cnt > 0) {
+                            nextShips[id] = cnt;
+                        }
+                    });
+                }
+
+                // Apply authoritative flyable ship counts from passive Fleet Dispatch DOM scrape (sparse positive map)
+                FLYABLE_SHIP_IDS.forEach((id) => {
+                    const raw = (ships as any)[id] ?? (ships as any)[String(id)];
+                    const cnt = Math.max(0, Number(raw) || 0);
+                    if (cnt > 0) {
+                        nextShips[id] = cnt;
+                    }
+                });
+
+                const prevShipsNormalized: Record<number, number> = {};
+                if (match.ships && typeof match.ships === 'object') {
+                    Object.entries(match.ships).forEach(([k, v]) => {
+                        const id = Number(k);
+                        const cnt = Number(v) || 0;
+                        if (!isNaN(id) && cnt > 0) prevShipsNormalized[id] = cnt;
+                    });
+                }
+
+                if (JSON.stringify(nextShips) !== JSON.stringify(prevShipsNormalized)) {
+                    await db.planets.update(match.id, {
+                        ships: nextShips,
+                        lastUpdated: Date.now()
+                    });
+                    await broadcastEmpireDataUpdated(String(playerId));
+                }
+                sendResponse({ ok: true });
+            } catch (err) {
+                console.warn("OGame Nexus: Error in UPDATE_PLANET_SHIPS", err);
+                try { sendResponse({ ok: false }); } catch {}
+            }
+        })();
+        return true;
     }
 
     if (message.type === "TRACK_EXPEDITIONS") {
@@ -1670,7 +1773,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 const debrisHarvests = await db.debrisHarvests
                     .filter(d => String(d.playerId).trim() === playerId && isSameUniverse(d.universe, universe))
                     .toArray();
-                sendResponse({ success: true, expeditions: results, lifeforms, combats, debrisHarvests });
+                const allAnomalyMissions = await db.anomalyMissions.toArray();
+                const anomalyMissions = allAnomalyMissions.filter(m => {
+                    const mPid = m.playerId ? String(m.playerId).trim() : '';
+                    const mUni = m.universe ? cleanUniverseId(m.universe) : '';
+                    if (playerId && mPid && mPid !== 'unknown' && mPid !== playerId) return false;
+                    if (universe && mUni && !isSameUniverse(mUni, universe)) return false;
+                    return true;
+                });
+                sendResponse({ success: true, expeditions: results, lifeforms, combats, debrisHarvests, anomalyMissions });
             } catch (err) {
                 console.error("OGame Nexus: Error fetching analytics", err);
                 sendResponse({ success: false, error: String(err) });
@@ -1867,33 +1978,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "GET_PLAYER_CLASS_INTEL") {
         (async () => {
             try {
-                let playerId = String(message.playerId || '').trim();
-                let account = null;
+                const playerId = String(message.playerId || '').trim();
+                const activeUni = message.universe ? cleanUniverseId(String(message.universe)) : '';
+                let account: any = null;
+
                 if (playerId) {
-                    account = (await db.accounts.get(playerId)) || (await db.accounts.get(Number(playerId) as any));
-                }
-                if (!account) {
-                    account = (await db.accounts.orderBy('lastSeen').reverse().first()) || (await db.accounts.toCollection().last());
-                }
-                if (!account) {
-                    const allAccs = await db.accounts.toArray();
-                    account = allAccs[0] || null;
+                    account = (await db.accounts.get(playerId)) || (await db.accounts.get(Number(playerId) as any)) || null;
+                    if (account && activeUni && account.universe && cleanUniverseId(String(account.universe)) !== activeUni) {
+                        account = null;
+                    }
+                    if (!account && activeUni) {
+                        const allAccs = await db.accounts.toArray();
+                        account = allAccs.find(
+                            (a) =>
+                                String(a.playerId).trim() === playerId &&
+                                (!a.universe || cleanUniverseId(String(a.universe)) === activeUni)
+                        ) || null;
+                    }
                 }
 
-                const targetPlayerId = String(account?.playerId || playerId || '').trim();
+                const targetPlayerId = playerId;
                 let planets: any[] = [];
                 if (targetPlayerId) {
                     planets = await db.planets.where('playerId').equals(targetPlayerId).toArray();
                     if (planets.length === 0 && !isNaN(Number(targetPlayerId))) {
                         planets = await db.planets.where('playerId').equals(Number(targetPlayerId) as any).toArray();
                     }
-                }
-                if (planets.length === 0) {
-                    const allPlanets = await db.planets.toArray();
-                    planets = targetPlayerId ? allPlanets.filter(p => String(p.playerId) === targetPlayerId) : allPlanets;
                     if (planets.length === 0) {
-                        planets = allPlanets;
+                        const allPlanets = await db.planets.toArray();
+                        planets = allPlanets.filter(p => String(p.playerId).trim() === targetPlayerId);
                     }
+                }
+                if (activeUni) {
+                    planets = planets.filter(p => !p.universe || cleanUniverseId(String(p.universe)) === activeUni);
                 }
                 const cleanPlanets = planets.filter(p => p.type !== 'moon').map(p => ({ ...p, type: 'planet' }));
 
@@ -1941,12 +2058,287 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 }
                 t18BonusPct = Math.round(t18BonusPct * 100) / 100;
 
-                const playerClass = (account && typeof account.playerClass === 'number') ? account.playerClass : 2;
+                const playerClass = (account && typeof account.playerClass === 'number') ? account.playerClass : null;
 
                 sendResponse({ success: true, playerClass, t18BonusPct });
             } catch (err) {
                 console.error("OGame Nexus: Error calculating player class intel in background", err);
                 sendResponse({ success: false, error: String(err) });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "GET_PAST_LITHIUM_YIELD") {
+        (async () => {
+            try {
+                const activePid = String(message.playerId || '').trim();
+                const activeUni = message.universe ? cleanUniverseId(String(message.universe)) : '';
+                const rawCount = Number(message.count);
+                const requestedCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.min(2000, Math.floor(rawCount)) : 30;
+
+                const [allMissions, settingsDoc, allScans] = await Promise.all([
+                    db.anomalyMissions.toArray(),
+                    db.settings.get('conversion_rates'),
+                    db.orionScans.toArray()
+                ]);
+                const rates = settingsDoc || DEFAULT_RATES;
+
+                const shipCosts: Record<number, any> = {};
+                SHIP_DATA.forEach(s => { shipCosts[s.id] = s.metadata?.cost; });
+
+                const filtered = allMissions.filter(m => {
+                    const mPid = m.playerId ? String(m.playerId).trim() : '';
+                    const mUni = m.universe ? cleanUniverseId(m.universe) : '';
+                    if (activePid && mPid && mPid !== 'unknown' && mPid !== activePid) return false;
+                    if (activeUni && mUni && !isSameUniverse(mUni, activeUni)) return false;
+                    return true;
+                });
+
+                const qualifying: Array<{ grossMsu: number; lithium: number; ts: number }> = [];
+
+                filtered.forEach(m => {
+                    let uniqueWaves: any[] = [];
+                    if (m.waves && m.waves.length > 0) {
+                        const map = new Map<number, any>();
+                        m.waves.forEach(w => {
+                            const cur = map.get(w.waveNumber);
+                            if (!cur || (w.claimMethod === 'modal_confirmation' && cur.claimMethod !== 'modal_confirmation')) {
+                                map.set(w.waveNumber, w);
+                            }
+                        });
+                        uniqueWaves = Array.from(map.values());
+                    }
+
+                    let met = 0, cry = 0, deut = 0, shipMsu = 0;
+                    if (uniqueWaves.length > 0) {
+                        uniqueWaves.forEach(w => {
+                            met += Number(w.metal) || 0;
+                            cry += Number(w.crystal) || 0;
+                            deut += Number(w.deuterium) || 0;
+                            if (w.ships) {
+                                Object.entries(w.ships).forEach(([sidStr, cnt]) => {
+                                    const cost = shipCosts[parseInt(sidStr, 10)];
+                                    const num = Number(cnt) || 0;
+                                    if (cost && num > 0) {
+                                        shipMsu += calculateMSU({
+                                            metal: (Number(cost.metal) || 0) * num,
+                                            crystal: (Number(cost.crystal) || 0) * num,
+                                            deuterium: (Number(cost.deuterium) || 0) * num
+                                        }, rates);
+                                    }
+                                });
+                            }
+                        });
+                    } else if (m.cumulativeRewards) {
+                        met = Number(m.cumulativeRewards.metal) || 0;
+                        cry = Number(m.cumulativeRewards.crystal) || 0;
+                        deut = Number(m.cumulativeRewards.deuterium) || 0;
+                    }
+
+                    const computedResMsu = calculateMSU({ metal: met, crystal: cry, deuterium: deut }, rates);
+                    const fallbackWaveMsu = uniqueWaves.length > 0
+                        ? uniqueWaves.reduce((sum, w) => sum + (Number(w.msuValue) || 0), 0)
+                        : (Number(m.totalClaimedMsu) || 0);
+                    const waveGrossMsu = (computedResMsu + shipMsu) > 0 ? (computedResMsu + shipMsu) : fallbackWaveMsu;
+
+                    const debrisHarvests = m.debrisHarvests || [];
+                    const debrisMsu = Number(m.totalDebrisHarvestedMsu) || debrisHarvests.reduce((sum: number, d: any) => sum + (Number(d.msuValue) || 0), 0);
+                    const grossMsu = waveGrossMsu + debrisMsu;
+
+                    const wavesLithium = uniqueWaves.reduce((sum, w) => sum + (Number(w.lithiumCost) || 0), 0);
+                    const lithium = Math.max(
+                        Number(m.completionLithiumCost) || 0,
+                        Number(m.totalClaimedLithium) || 0,
+                        wavesLithium
+                    );
+
+                    const normTs = (v: number) => (v > 1e11 ? v : v * 1000);
+                    const waveTsCandidates = uniqueWaves
+                        .map((w) => Number(w?.claimedAt) || 0)
+                        .filter((t) => t > 0)
+                        .map(normTs);
+                    const rawFallbackTs = Number(m.spawnedTimestamp) || Number(m.createdAt) || Number(m.updatedAt) || 0;
+                    const missionTsMs = waveTsCandidates.length > 0
+                        ? Math.max(...waveTsCandidates)
+                        : (rawFallbackTs > 0 ? normTs(rawFallbackTs) : 0);
+
+                    if (lithium > 0 && grossMsu > 0) {
+                        qualifying.push({
+                            grossMsu,
+                            lithium,
+                            ts: missionTsMs
+                        });
+                    }
+                });
+
+                qualifying.sort((a, b) => b.ts - a.ts);
+                const sample = qualifying.slice(0, requestedCount);
+                const totalMsu = sample.reduce((s, r) => s + r.grossMsu, 0);
+                const totalLithium = sample.reduce((s, r) => s + r.lithium, 0);
+
+                // Match scan Lithium spent during the same time window as the sampled missions
+                let totalScanLithium = 0;
+                let scanCount = 0;
+                let effectiveMsu = totalMsu;
+                let effectiveClaimLithium = totalLithium;
+
+                if (sample.length > 0 && allScans.length > 0) {
+                    const normTs = (v: number) => (v > 1e11 ? v : v * 1000);
+                    const oldestMs = sample[sample.length - 1].ts;
+                    const windowStartMs = oldestMs > 0 ? oldestMs - (2 * 3600 * 1000) : 0;
+                    const windowEndMs = Date.now();
+
+                    const matchingScans = allScans.filter((s) => {
+                        const sPid = s.playerId ? String(s.playerId).trim() : '';
+                        const sUni = s.universe ? cleanUniverseId(s.universe) : '';
+                        if (activePid && sPid && sPid !== 'unknown' && sPid !== activePid) return false;
+                        if (activeUni && sUni && !isSameUniverse(sUni, activeUni)) return false;
+                        const sTs = normTs(Number(s.timestamp) || 0);
+                        return sTs >= windowStartMs && sTs <= windowEndMs;
+                    });
+                    scanCount = matchingScans.length;
+                    totalScanLithium = matchingScans.reduce((sum, s) => sum + (Number(s.scanCostLithium) || 0), 0);
+
+                    // If scan logging started after the oldest sampled mission, compute Effective Yield
+                    // over the overlap era so pre-scan-tracking missions don't dilute scan spend share
+                    if (matchingScans.length > 0) {
+                        const earliestScanMs = Math.min(...matchingScans.map((s) => normTs(Number(s.timestamp) || 0)));
+                        const overlapStartMs = earliestScanMs - (2 * 3600 * 1000);
+                        if (overlapStartMs > oldestMs) {
+                            const overlapMissions = sample.filter((r) => r.ts >= overlapStartMs);
+                            if (overlapMissions.length > 0) {
+                                effectiveMsu = overlapMissions.reduce((s, r) => s + r.grossMsu, 0);
+                                effectiveClaimLithium = overlapMissions.reduce((s, r) => s + r.lithium, 0);
+                            }
+                        }
+                    }
+                }
+
+                const claimYield = totalLithium > 0 ? (totalMsu / totalLithium) : null;
+                const combinedLithium = effectiveClaimLithium + totalScanLithium;
+                const effectiveYield = combinedLithium > 0 ? (effectiveMsu / combinedLithium) : null;
+                const scanSharePct = combinedLithium > 0 ? (totalScanLithium / combinedLithium) * 100 : 0;
+
+                sendResponse({
+                    success: true,
+                    weightedYield: claimYield,
+                    effectiveYield,
+                    totalScanLithium,
+                    totalClaimLithium: totalLithium,
+                    scanCount,
+                    scanSharePct,
+                    usedCount: sample.length,
+                    totalAvailable: qualifying.length,
+                    requestedCount
+                });
+            } catch (err) {
+                console.warn('OGame Nexus: Error in GET_PAST_LITHIUM_YIELD', err);
+                sendResponse({ success: false, weightedYield: null, effectiveYield: null, totalScanLithium: 0, totalClaimLithium: 0, scanCount: 0, scanSharePct: 0, usedCount: 0, totalAvailable: 0, requestedCount: 30 });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "SAVE_SCANNED_ANOMALY") {
+        (async () => {
+            try {
+                if (message.payload) {
+                    await saveScannedAnomalyToDB(message.payload);
+                }
+                sendResponse({ success: true });
+            } catch (err) {
+                console.warn('OGame Nexus: Error in SAVE_SCANNED_ANOMALY', err);
+                sendResponse({ success: false });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "SYNC_SCANNED_ANOMALIES_BATCH") {
+        (async () => {
+            try {
+                const records = Array.isArray(message.records) ? message.records : [];
+                let synced = 0;
+                for (const raw of records) {
+                    if (!raw || !raw.anomalyId) continue;
+                    const { id: _dropId, ...rest } = raw;
+                    await saveScannedAnomalyToDB(rest);
+                    synced++;
+                }
+                const backfilledScans = await backfillOrionScansFromScannedAnomalies(true);
+                sendResponse({ success: true, synced, backfilledScans });
+            } catch (err) {
+                console.warn('OGame Nexus: Error in SYNC_SCANNED_ANOMALIES_BATCH', err);
+                sendResponse({ success: false, synced: 0, backfilledScans: 0 });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "LOG_ORION_SCAN") {
+        (async () => {
+            try {
+                const payload = message.payload || {};
+                const saved = await saveOrionScanToDB({
+                    universe: String(payload.universe || ''),
+                    playerId: String(payload.playerId || ''),
+                    timestamp: Number(payload.timestamp) || Date.now(),
+                    scanLevel: Number(payload.scanLevel) || 0,
+                    scanRange: Number(payload.scanRange) || 0,
+                    scanCostLithium: Number(payload.scanCostLithium) || 0,
+                    resultsCount: Number(payload.resultsCount) || 0,
+                    source: 'indicator',
+                });
+                sendResponse({ success: true, saved });
+            } catch (err) {
+                console.warn('OGame Nexus: Error in LOG_ORION_SCAN', err);
+                sendResponse({ success: false, saved: false });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "GET_ORION_SCAN_ADVISOR") {
+        (async () => {
+            try {
+                const activePid = String(message.playerId || '').trim();
+                const activeUni = message.universe ? cleanUniverseId(String(message.universe)) : '';
+                const maxResults = Math.max(1, Math.min(15, Math.round(Number(message.maxResults) || 5)));
+                const rawFilter = String(message.filterMode || 'all');
+                const filterMode: OrionPlaystyleFilter =
+                    rawFilter === 'pvp_combat' ||
+                    rawFilter === 'pvp_delivery' ||
+                    rawFilter === 'pve_combat' ||
+                    rawFilter === 'pve_delivery'
+                        ? rawFilter
+                        : 'all';
+                const currentScanCost = Number(message.currentScanCost) || 0;
+                const currentMaxLevel = Number(message.currentMaxLevel) || 0;
+
+                const allScanned = activeUni
+                    ? await db.scannedAnomalies.where('universe').equals(activeUni).toArray()
+                    : await db.scannedAnomalies.toArray();
+
+                const filtered = allScanned.filter((r) => {
+                    const rPid = r.playerId ? String(r.playerId).trim() : '';
+                    if (activePid && rPid && rPid !== 'unknown' && rPid !== activePid) return false;
+                    return true;
+                });
+
+                const advisor = solveOptimalCutoffEStar(filtered, {
+                    maxResults,
+                    filterMode,
+                    currentScanCost,
+                    currentMaxLevel,
+                    outlierCutoff: 150,
+                    minSampleSize: 30,
+                });
+
+                sendResponse({ success: true, advisor });
+            } catch (err) {
+                console.warn('OGame Nexus: Error in GET_ORION_SCAN_ADVISOR', err);
+                sendResponse({ success: false, advisor: null });
             }
         })();
         return true;
@@ -1985,6 +2377,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 }
                 const userPlanets = planets.filter(p => p.type !== 'moon');
 
+                let iasLvl = 0;
                 let metalLvl = 0;
                 let crystalLvl = 0;
                 let deutLvl = 0;
@@ -1994,6 +2387,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 let conversionLvl = 0;
 
                 for (const p of userPlanets) {
+                    iasLvl += getPlanetFacilityLevel(p, 45);
                     metalLvl += getPlanetFacilityLevel(p, 4003);
                     crystalLvl += getPlanetFacilityLevel(p, 4004);
                     deutLvl += getPlanetFacilityLevel(p, 4006);
@@ -2005,6 +2399,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                 const bonuses = {
                     coloniesCount: userPlanets.length,
+                    iasLvl,
                     metalLvl,
                     metalBonusPct: Math.round(metalLvl * 0.2 * 10) / 10,
                     crystalLvl,

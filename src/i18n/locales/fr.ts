@@ -276,7 +276,7 @@ export const fr: LocaleTranslations = {
     },
     changelog: {
         title: "SystÃ¨me Mis Ã  Jour",
-        versionBadge: "v1.3.2",
+        versionBadge: "v1.3.3",
         telemetryReport: "RAPPORT DE TÃ‰LÃ‰MÃ‰TRIE DU PONT DE COMMANDE OGAME NEXUS",
         dataPreservedNotice: "Vos configurations planÃ©taires, donnÃ©es tÃ©lÃ©mÃ©triques et historiques de suivi ont Ã©tÃ© prÃ©servÃ©s en toute sÃ©curitÃ© lors de cette mise Ã  jour.",
         acknowledge: "Confirmer",

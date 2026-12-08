@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { LIFEFORM_TECH_DATA, getLfTech } from '../../db/lifeformTechData';
 import { getLinkedAccount, uploadToDrive } from '../../utils/googleAuth';
-import { getItemDurationText, getItemIconUrl, sanitizeActiveItem } from '../../utils/items';
+import { findItemByRef, getItemDurationText, getItemIconUrl, sanitizeActiveItem } from '../../utils/items';
 
 // --- Constants ---
 
@@ -533,13 +533,14 @@ const Expeditions: React.FC = () => {
             const title = (item.title || item.name || '').toLowerCase();
             const type = (item.type || '').toLowerCase();
 
-            // Check if item impacts expeditions:
-            // 1. type === 'expedition_res' or 'expedition_slots'
-            // 2. title includes 'expedition', 'turbo', or 'computer' (even if type is 'other')
-            const isExpoRes = type === 'expedition_res' || title.includes('expedition resource booster');
-            const isExpoSlots = type === 'expedition_slots' || title.includes('expedition slots');
-            const isExpoComputer = title.includes('expedition computer') || title.includes('computer');
-            const isExpoTurbo = title.includes('expedition turbo') || title.includes('turbo');
+            const mappedMeta = findItemByRef(item.ref || item.itemUuid || (typeof item.id === 'string' ? item.id : undefined));
+            const mappedEffects = mappedMeta?.effects || [];
+
+            // Check if item impacts expeditions (UUID-backed effects first, title fallback second):
+            const isExpoRes = type === 'expedition_res' || mappedEffects.some((e: any) => e.type === 'expedition_res') || title.includes('expedition resource booster');
+            const isExpoSlots = type === 'expedition_slots' || mappedEffects.some((e: any) => e.type === 'expedition_slots') || title.includes('expedition slots');
+            const isExpoComputer = mappedEffects.some((e: any) => e.type === 'expedition_computer') || title.includes('expedition computer') || title.includes('computer');
+            const isExpoTurbo = mappedEffects.some((e: any) => e.type === 'expedition_delay_reduction') || title.includes('expedition turbo') || title.includes('turbo');
             const isOtherExpo = title.includes('expedition') || title.includes('expo');
 
             if (isExpoRes || isExpoSlots || isExpoComputer || isExpoTurbo || isOtherExpo) {
@@ -561,16 +562,24 @@ const Expeditions: React.FC = () => {
                         else rarity = 'common';
                     }
 
-                    // Format effect badge text
+                    // Format effect badge text cleanly by item category
                     let effectBadge = '';
-                    if (item.bonus && item.bonus > 0) {
-                        effectBadge = `+${Math.round(item.bonus * 100)}%`;
-                    } else if (isExpoSlots || isExpoComputer) {
+                    if (isExpoRes) {
+                        const resEffect = mappedEffects.find((e: any) => e.type === 'expedition_res');
+                        const pct = resEffect ? resEffect.value : (item.bonus && item.bonus > 0 ? Math.round(item.bonus * 100) : 0);
+                        effectBadge = pct > 0 ? `+${pct}%` : 'Res';
+                    } else if (isExpoSlots) {
+                        const slotEffect = mappedEffects.find((e: any) => e.type === 'expedition_slots');
                         const slotsMatch = title.match(/\+(\d+)/);
-                        effectBadge = slotsMatch ? `+${slotsMatch[1]}` : '+Slots';
+                        const slotCount = slotEffect?.value || (slotsMatch ? parseInt(slotsMatch[1], 10) : (item.bonus && item.bonus >= 1 && item.bonus <= 10 ? Math.round(item.bonus) : 0));
+                        effectBadge = slotCount > 0 ? `+${slotCount} ${slotCount === 1 ? 'Slot' : 'Slots'}` : '+Slots';
+                    } else if (isExpoComputer) {
+                        effectBadge = '+Odds';
                     } else if (isExpoTurbo) {
-                        const pctMatch = title.match(/(\d+)%/);
-                        effectBadge = pctMatch ? `-${pctMatch[1]}%` : 'Turbo';
+                        const delayEffect = mappedEffects.find((e: any) => e.type === 'expedition_delay_reduction');
+                        effectBadge = delayEffect?.value ? `-${delayEffect.value}% Delay` : 'Turbo';
+                    } else if (item.bonus && item.bonus > 0 && item.bonus <= 1) {
+                        effectBadge = `+${Math.round(item.bonus * 100)}%`;
                     }
 
                     map.set(key, {

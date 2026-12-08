@@ -1,6 +1,6 @@
 import { Planet, ActiveItem } from '../db';
 import { LIFEFORM_TECH_DATA, getLfTech, isLifeformBuilding, isLifeformResearch } from '../db/lifeformTechData';
-import { findItemByStyle, findItemByName, getLegacyTypeAndBonus, getItemIconUrl, sanitizeItemTitle } from '../utils/items';
+import { findItemByRef, findItemByStyle, findItemByName, getLegacyTypeAndBonus, getItemIconUrl, sanitizeItemTitle } from '../utils/items';
 
 function getEntityLevel(el: Element): number {
     const link = el.querySelector('a');
@@ -8,6 +8,43 @@ function getEntityLevel(el: Element): number {
     // The first link contains the current level.
     const text = link ? link.textContent : el.textContent;
     return parseInt(text?.replace(/,/g, '').replace(/\./g, '') || '0');
+}
+
+function getEmpireResourceAmount(el: Element | null): number | undefined {
+    if (!el) return undefined;
+    const rawAttr = el.getAttribute('data-raw') ?? el.querySelector('[data-raw]')?.getAttribute('data-raw');
+    if (rawAttr !== null && rawAttr !== undefined && rawAttr.trim() !== '') {
+        const n = Number(rawAttr.trim());
+        if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    }
+    const link = el.querySelector('a');
+    const text = ((link ? link.textContent : el.textContent) || '').replace(/\u00A0/g, ' ').trim();
+    if (!text) return undefined;
+
+    const match = text.match(/^([\d.,\s]+)\s*([a-zA-Z\u0400-\u04FF]+)?$/);
+    if (!match) return undefined;
+
+    const numPart = match[1].replace(/\s+/g, '');
+    const suffix = (match[2] || '').toLowerCase();
+    if (suffix) {
+        let mult = 1;
+        if (suffix === 't' || suffix === 'tr' || suffix === 'tn' || suffix === 'tril') mult = 1e12;
+        else if (suffix === 'bn' || suffix === 'b' || suffix === 'g' || suffix === 'mrd' || suffix === 'млрд') mult = 1e9;
+        else if (suffix === 'm' || suffix === 'mn' || suffix === 'mio' || suffix === 'млн') mult = 1e6;
+        else if (suffix === 'k' || suffix === 'tsd' || suffix === 'тыс') mult = 1e3;
+        else return undefined;
+
+        const lastComma = numPart.lastIndexOf(',');
+        const lastDot = numPart.lastIndexOf('.');
+        const normalized = lastComma > lastDot
+            ? numPart.replace(/\./g, '').replace(',', '.')
+            : numPart.replace(/,/g, '');
+        const val = parseFloat(normalized);
+        return Number.isFinite(val) && val >= 0 ? Math.floor(val * mult) : undefined;
+    }
+
+    const intVal = parseInt(numPart.replace(/[.,]/g, ''), 10);
+    return Number.isFinite(intVal) && intVal >= 0 ? intVal : undefined;
 }
 
 export function scrapeEmpireData(): { planets: Partial<Planet>[], research: Record<number, number> } | null {
@@ -51,18 +88,20 @@ export function scrapeEmpireData(): { planets: Partial<Planet>[], research: Reco
             if (coordsText) planet.coords = coordsText.replace(/[\[\]]/g, '');
         }
 
-        // Scrape current resources
-        const metalEl = planetDiv.querySelector('.values.metal');
-        if (metalEl) {
-            planet.metal = getEntityLevel(metalEl);
-        }
-        const crystalEl = planetDiv.querySelector('.values.crystal');
-        if (crystalEl) {
-            planet.crystal = getEntityLevel(crystalEl);
-        }
-        const deuteriumEl = planetDiv.querySelector('.values.deuterium');
-        if (deuteriumEl) {
-            planet.deuterium = getEntityLevel(deuteriumEl);
+        // Scrape current resources (handles data-raw and K/M/Bn/G/T abbreviations)
+        const metalVal = getEmpireResourceAmount(planetDiv.querySelector('.values.metal'));
+        const crystalVal = getEmpireResourceAmount(planetDiv.querySelector('.values.crystal'));
+        const deutVal = getEmpireResourceAmount(planetDiv.querySelector('.values.deuterium'));
+        if (metalVal !== undefined) planet.metal = metalVal;
+        if (crystalVal !== undefined) planet.crystal = crystalVal;
+        if (deutVal !== undefined) planet.deuterium = deutVal;
+        if (metalVal !== undefined || crystalVal !== undefined || deutVal !== undefined) {
+            planet.resources = {
+                metal: metalVal ?? 0,
+                crystal: crystalVal ?? 0,
+                deuterium: deutVal ?? 0,
+                energy: planet.energy ?? 0
+            };
         }
 
         // Scrape Buildings and Facilities
@@ -472,13 +511,20 @@ export function parseExternalDataExportJson(data: any): {
                 };
             }
 
-            // Production rates
+            // Production rates (authoritative server hourly production from accountInfo)
             if (rawP.production) {
                 planet.production = {
                     metal: Number(rawP.production.metal || 0),
                     crystal: Number(rawP.production.crystal || 0),
                     deuterium: Number(rawP.production.deuterium || 0),
                     lastUpdated: Date.now()
+                };
+            }
+            if (rawP.baseProduction) {
+                planet.baseProduction = {
+                    metal: Number(rawP.baseProduction.metal || 0),
+                    crystal: Number(rawP.baseProduction.crystal || 0),
+                    deuterium: Number(rawP.baseProduction.deuterium || 0)
                 };
             }
 
@@ -507,8 +553,8 @@ export function parseExternalDataExportJson(data: any): {
                     planet.facilities = facilitiesList;
                 }
 
-                // Calculate storage capacities from storage building levels
-                const isTraderAlliance = Number(data.allianceClassId) === 2 || Number(data.allianceClassId) === 1;
+                // Calculate storage capacities from storage building levels (Alliance Class 2 = Trader)
+                const isTraderAlliance = Number(data.allianceClassId) === 2;
                 const calcStorageCap = (level: number) => {
                     const lvl = Math.max(0, level || 0);
                     const base = 5000 * Math.floor(2.5 * Math.exp((20 / 33) * lvl));
@@ -519,7 +565,7 @@ export function parseExternalDataExportJson(data: any): {
                 if (planet.deuteriumStorage !== undefined) planet.deuteriumCapacity = calcStorageCap(planet.deuteriumStorage);
             }
 
-            // Ships
+            // Ships (accountInfo includes 212 Solar Satellites and 217 Crawlers)
             if (rawP.ships && typeof rawP.ships === 'object') {
                 Object.entries(rawP.ships).forEach(([shipIdStr, count]) => {
                     const shipId = parseInt(shipIdStr);
@@ -528,6 +574,12 @@ export function parseExternalDataExportJson(data: any): {
                         planet.ships![shipId] = cnt;
                     }
                 });
+                if (rawP.ships['217'] !== undefined) {
+                    planet.crawlers = Number(rawP.ships['217']) || 0;
+                }
+                if (rawP.ships['212'] !== undefined) {
+                    planet.solarSatellites = Number(rawP.ships['212']) || 0;
+                }
             }
 
             // Defenses
@@ -634,7 +686,10 @@ export function parseExternalDataExportJson(data: any): {
                     // Skip if expired
                     if (expiryTimestamp && expiryTimestamp <= now) return;
 
-                    const mappedItem = findItemByName(name);
+                    const itemId = buff.itemUuid || buff.uuid || buff.id || buff.itemId || buff.ref;
+                    const itemRef = buff.ref || buff.itemUuid || buff.uuid;
+                    // Look up by universal itemUuid/ref FIRST so all OGame languages resolve identically
+                    const mappedItem = findItemByRef(itemRef || itemId) || findItemByName(name);
                     let type: ActiveItem['type'] = 'other';
                     let bonus = 0;
 
@@ -644,10 +699,11 @@ export function parseExternalDataExportJson(data: any): {
                         bonus = legacyInfo.bonus;
                     } else {
                         const lowerName = name.toLowerCase();
-                        if (lowerName.includes('metal')) type = 'metal';
-                        else if (lowerName.includes('crystal')) type = 'crystal';
-                        else if (lowerName.includes('deuterium')) type = 'deuterium';
-                        else if (lowerName.includes('expedition resource booster')) type = 'expedition_res';
+                        if (lowerName.includes('expedition resource booster')) type = 'expedition_res';
+                        else if (lowerName.includes('resource booster')) type = 'resource';
+                        else if (lowerName.includes('metal')) type = 'metal';
+                        else if (lowerName.includes('crystal') || lowerName.includes('kristall') || lowerName.includes('cristal') || lowerName.includes('kryszta')) type = 'crystal';
+                        else if (lowerName.includes('deuter')) type = 'deuterium';
                         else if (lowerName.includes('expedition slot') || lowerName.includes('expedition computer')) type = 'expedition_slots';
                         else if (lowerName.includes('fleet slot')) type = 'fleet_slots';
                         else if (lowerName.includes('fields')) type = 'fields';
@@ -662,18 +718,16 @@ export function parseExternalDataExportJson(data: any): {
 
                         if (bonus === 0) {
                             const lower = (buff.title || name).toLowerCase();
-                            if (lower.includes('platinum')) bonus = 0.40;
-                            else if (lower.includes('gold')) bonus = 0.30;
-                            else if (lower.includes('silver')) bonus = 0.20;
-                            else if (lower.includes('bronze')) bonus = 0.10;
+                            if (lower.includes('platin')) bonus = 0.40;
+                            else if (lower.includes('gold') || lower.includes('aur') || lower.includes('złot')) bonus = 0.30;
+                            else if (lower.includes('silver') || lower.includes('silber') || lower.includes('argint') || lower.includes('srebr')) bonus = 0.20;
+                            else if (lower.includes('bronz')) bonus = 0.10;
                         }
                     }
 
-                    const itemId = buff.itemUuid || buff.uuid || buff.id || buff.itemId || buff.ref;
-                    const itemRef = buff.ref || buff.itemUuid || buff.uuid;
-                    const iconUrl = getItemIconUrl({ name, ref: itemRef, itemUuid: buff.itemUuid || buff.uuid, id: itemId }, window.location.origin);
+                    const iconUrl = getItemIconUrl({ name: mappedItem?.name || name, ref: itemRef, itemUuid: buff.itemUuid || buff.uuid, id: itemId }, window.location.origin);
 
-                    const cleanItemTitle = sanitizeItemTitle(buff.title || name, bonus);
+                    const cleanItemTitle = sanitizeItemTitle(mappedItem?.name || buff.title || name, bonus);
                     planet.activeItems!.push({
                         id: itemId,
                         itemUuid: buff.itemUuid || buff.uuid,

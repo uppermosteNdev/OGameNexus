@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Trash2, Globe, X, Maximize2, ChevronDown, Rocket, Layers, MapPin, SlidersHorizontal, AlertTriangle, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { Trash2, Globe, X, Maximize2, ChevronDown, Rocket, Layers, MapPin, SlidersHorizontal, AlertTriangle, ArrowRight, Info } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, Planet } from '../../../db';
 
 import { calculateMSU, DEFAULT_RATES } from '../../../utils/amortizationCalc';
 import { cleanUniverseId, isSameUniverse } from '../../../utils/universe';
+import { getShipNameMapStorageKey, resolveCanonicalShipName, SHIP_ID_TO_CANONICAL_NAME } from '../../../utils/shipNameResolver';
 import { useTranslation } from '../../../i18n';
 
 export type FleetMode = 'all' | 'stationary' | 'manual';
@@ -125,120 +127,58 @@ const DEFENCE_RESOURCES: Record<string, { m: number, c: number, d: number, id: n
     "Large Shield Dome": { id: 408, m: 50000, c: 50000, d: 0, icon: "icons/ships/large-shield-dome-large.jpg" }
 };
 
-const SHIP_ALIASES: Record<string, string[]> = {
-    "Small Cargo": [
-        "small cargo", "kleiner transporter", "petit transporteur",
-        "carguero pequeño", "carguero pequeno", "nave pequeña de carga",
-        "mały transporter", "maly transporter", "малый транспорт",
-        "sc", "202"
-    ],
-    "Large Cargo": [
-        "large cargo", "großer transporter", "grosser transporter", "grand transporteur",
-        "carguero grande", "nave grande de carga",
-        "duży transporter", "duzy transporter", "большой транспорт",
-        "lc", "203"
-    ],
-    "Light Fighter": [
-        "light fighter", "leichter jäger", "leichter jaeger", "chasseur léger", "chasseur leger",
-        "cazador ligero", "lekki myśliwiec", "lekki mysliwiec", "легкий истребитель",
-        "lf", "204"
-    ],
-    "Heavy Fighter": [
-        "heavy fighter", "schwerer jäger", "schwerer jaeger", "chasseur lourd",
-        "cazador pesado", "ciężki myśliwiec", "ciezki mysliwiec", "тяжелый истребитель",
-        "hf", "205"
-    ],
-    "Cruiser": [
-        "cruiser", "kreuzer", "croiseur", "crucero", "krążownik", "krazownik", "крейсер",
-        "cr", "206"
-    ],
-    "Battleship": [
-        "battleship", "schlachtschiff", "vaisseau de bataille", "nave de batalla",
-        "okręt wojenny", "okret wojenny", "линкор",
-        "bs", "207"
-    ],
-    "Colony Ship": [
-        "colony ship", "kolonieschiff", "vaisseau de colonisation", "colonizador",
-        "statek kolonizacyjny", "колонизатор",
-        "cs", "208"
-    ],
-    "Recycler": [
-        "recycler", "recicladora", "reciclador", "recycleur", "recykler", "переработчик",
-        "rec", "209"
-    ],
-    "Espionage Probe": [
-        "espionage probe", "spionagesonde", "sonde d'espionnage", "sonde despionnage",
-        "sonda de espionaje", "sonda szpiegowska", "шпионский зонд",
-        "probe", "ep", "210"
-    ],
-    "Bomber": [
-        "bomber", "bombardier", "bombardero", "bombowiec", "бомбардировщик",
-        "211"
-    ],
-    "Destroyer": [
-        "destroyer", "zerstörer", "zerstoerer", "destructeur", "destructor",
-        "niszczyciel", "уничтожитель",
-        "dd", "213"
-    ],
-    "Deathstar": [
-        "deathstar", "todesstern", "étoile de la mort", "etoile de la mort",
-        "estrella de la muerte", "gwiazda śmierci", "gwiazda smierci", "звезда смерти",
-        "rip", "214"
-    ],
-    "Battlecruiser": [
-        "battlecruiser", "schlachtkreuzer", "traqueur", "acorazado",
-        "pancernik", "линейный крейсер",
-        "bc", "215"
-    ],
-    "Reaper": [
-        "reaper", "faucheur", "segador", "żniwiarz", "zniwiarz", "жнец",
-        "218"
-    ],
-    "Pathfinder": [
-        "pathfinder", "eclaireur", "éclaireur", "explorador", "pionier", "первопроходец",
-        "pf", "219"
-    ]
-};
+/**
+ * Client-side expiry check matching fleetMovement.ts `pruneExpiredFleetMovements`:
+ * Round-trip missions stay active until `returnTime`; one-way/returning missions stay active until `arrivalTime`.
+ */
+export function isFleetStillActive(fleet: any, nowMs: number = Date.now()): boolean {
+    if (!fleet || typeof fleet !== 'object') return false;
+    const arrivalMs = typeof fleet.arrivalTime === 'number'
+        ? fleet.arrivalTime
+        : (typeof fleet.arrivalTimeMs === 'number' ? fleet.arrivalTimeMs : undefined);
+    const returnMs = typeof fleet.returnTime === 'number'
+        ? fleet.returnTime
+        : (typeof fleet.returnTimeMs === 'number' ? fleet.returnTimeMs : undefined);
+    const isRet = fleet.isReturn === true || fleet.flight === 'Return';
+    const finalEndTime = (!isRet && returnMs && arrivalMs && returnMs > arrivalMs)
+        ? returnMs
+        : arrivalMs;
 
-function matchShipKey(rawName: string): string | null {
-    if (!rawName) return null;
-    const trimmed = rawName.trim();
-    if (SHIP_RESOURCES[trimmed]) return trimmed;
-
-    const lower = trimmed.toLowerCase().replace(/[:.]/g, '');
-    for (const [key, aliases] of Object.entries(SHIP_ALIASES)) {
-        if (lower === key.toLowerCase() || aliases.some(a => lower === a || lower.includes(a))) {
-            return key;
-        }
+    if (finalEndTime && finalEndTime <= nowMs - 3000) {
+        return false;
     }
-    return null;
+    return true;
 }
 
-const computeFlyingTotals = (
+export function filterActiveOwnFleets(
     rawFleets: any[],
     targetPlayerId?: string,
     targetUniverse?: string,
-    validCoords?: Set<string>
-): Record<string, number> => {
-    const totals: Record<string, number> = {};
-    Object.keys(SHIP_RESOURCES).forEach(k => { totals[k] = 0; });
-    if (!Array.isArray(rawFleets)) return totals;
-
+    validCoords?: Set<string>,
+    nowMs: number = Date.now()
+): any[] {
+    if (!Array.isArray(rawFleets) || rawFleets.length === 0) return [];
     const cleanTargetUni = targetUniverse ? cleanUniverseId(targetUniverse) : null;
 
-    rawFleets.forEach(fleet => {
-        // 1. Account / Player ID verification:
+    return rawFleets.filter(fleet => {
+        if (!fleet || typeof fleet !== 'object') return false;
+
+        // 1. Account / Player ID verification
         if (targetPlayerId && fleet.playerId && String(fleet.playerId) !== String(targetPlayerId)) {
-            return;
+            return false;
         }
 
-        // 2. Universe verification:
+        // 2. Universe verification
         if (cleanTargetUni && fleet.universe && !isSameUniverse(fleet.universe, cleanTargetUni)) {
-            return;
+            return false;
         }
 
-        // 3. Planet / Moon Coordinates verification:
-        // A player's own flying fleets originate from or return to one of their planets or moons.
+        // 3. Expiry pruning (pure client-side Date.now() check)
+        if (!isFleetStillActive(fleet, nowMs)) {
+            return false;
+        }
+
+        // 4. Planet / Moon Coordinates verification
         if (validCoords && validCoords.size > 0) {
             const originStr = fleet.originCoords
                 || (fleet.origin && typeof fleet.origin === 'object' ? fleet.origin.coords : null)
@@ -249,22 +189,54 @@ const computeFlyingTotals = (
 
             const hasMatchingCoord = (originStr && validCoords.has(originStr)) || (destStr && validCoords.has(destStr));
             if (!hasMatchingCoord) {
-                return;
+                return false;
             }
         }
 
+        // 5. Own non-hostile fleet verification
         const isOwn = fleet.isOwn !== undefined
             ? Boolean(fleet.isOwn)
             : Boolean(fleet.origin?.isOwn && !fleet.isHostile);
-        if (!isOwn) return;
+        return isOwn;
+    });
+}
 
+export const computeFlyingTotals = (
+    rawFleets: any[],
+    targetPlayerId?: string,
+    targetUniverse?: string,
+    validCoords?: Set<string>,
+    nowMs: number = Date.now(),
+    learnedShipNameMap?: Record<string, number> | null
+): Record<string, number> => {
+    const totals: Record<string, number> = {};
+    Object.keys(SHIP_RESOURCES).forEach(k => { totals[k] = 0; });
+
+    const activeFleets = filterActiveOwnFleets(rawFleets, targetPlayerId, targetUniverse, validCoords, nowMs);
+
+    activeFleets.forEach(fleet => {
+        // Prefer canonical language-independent numeric ship IDs (`shipsById`) when present
+        const shipsById = fleet.shipsById;
+        if (shipsById && typeof shipsById === 'object' && Object.keys(shipsById).length > 0) {
+            Object.entries(shipsById).forEach(([idStr, count]) => {
+                const num = typeof count === 'number' ? count : (parseInt(String(count).replace(/\D/g, ''), 10) || 0);
+                if (num <= 0) return;
+                const canonical = SHIP_ID_TO_CANONICAL_NAME[Number(idStr)];
+                if (canonical && SHIP_RESOURCES[canonical]) {
+                    totals[canonical] = (totals[canonical] || 0) + num;
+                }
+            });
+            return;
+        }
+
+        // Fallback: resolve localized ship names across all 12 bundled + DOM-learned OGame languages
         const ships = fleet.ships;
         if (ships && typeof ships === 'object') {
             Object.entries(ships).forEach(([rawName, count]) => {
                 const num = typeof count === 'number' ? count : (parseInt(String(count).replace(/\D/g, ''), 10) || 0);
                 if (num <= 0) return;
-                const matchedKey = matchShipKey(rawName);
-                if (matchedKey) {
+                const matchedKey = resolveCanonicalShipName(rawName, learnedShipNameMap);
+                if (matchedKey && SHIP_RESOURCES[matchedKey]) {
                     totals[matchedKey] = (totals[matchedKey] || 0) + num;
                 }
             });
@@ -302,29 +274,23 @@ const ScrapOptimizer: React.FC = () => {
         [activeAccount, refreshTrigger]
     ) || [];
 
-    const planetsOnly = useMemo(() => {
+    // Strictly deduplicate ALL celestial locations (planets + moons) by String(id),
+    // keeping the freshest record so duplicate legacy rows can never double-count ships.
+    const dedupedLocations = useMemo(() => {
         const map = new Map<string, Planet>();
         const isValidCoord = (c?: string) => Boolean(c && c !== "0:0:0" && !c.includes("0:0:0") && /^\d+:\d+:\d+$/.test(String(c).trim()));
 
-        allLocations.filter(p => p.type === 'planet').forEach(p => {
-            const k = String(p.id);
+        allLocations.forEach(loc => {
+            const k = String(loc.id);
             const prev = map.get(k);
             if (!prev) {
-                map.set(k, p);
+                map.set(k, loc);
             } else {
                 const prevUpdated = prev.lastUpdated || 0;
-                const currUpdated = p.lastUpdated || 0;
-                const base = currUpdated >= prevUpdated ? p : prev;
-                const older = currUpdated >= prevUpdated ? prev : p;
+                const currUpdated = loc.lastUpdated || 0;
+                const base = currUpdated >= prevUpdated ? loc : prev;
+                const older = currUpdated >= prevUpdated ? prev : loc;
                 const resolvedCoords = isValidCoord(base.coords) ? base.coords : (isValidCoord(older.coords) ? older.coords : (base.coords || older.coords || "0:0:0"));
-                const resolvedDeutStorage = Math.max(prev.deuteriumStorage || 0, p.deuteriumStorage || 0);
-
-                const isTrader = Number(activeAccount?.allianceClass) === 2 || Number(activeAccount?.allianceClass) === 1;
-                const calcCap = (lvl: number) => {
-                    const l = Math.max(0, lvl || 0);
-                    const b = 5000 * Math.floor(2.5 * Math.exp((20 / 33) * l));
-                    return isTrader && l > 0 ? Math.floor(b * 1.10) : b;
-                };
 
                 map.set(k, {
                     ...older,
@@ -332,43 +298,80 @@ const ScrapOptimizer: React.FC = () => {
                     id: k,
                     coords: resolvedCoords,
                     name: (base.name && base.name !== 'Planet' && base.name !== 'Moon') ? base.name : (older.name || base.name),
-                    deuteriumStorage: resolvedDeutStorage,
-                    deuteriumCapacity: Math.max(prev.deuteriumCapacity || 0, p.deuteriumCapacity || 0, calcCap(resolvedDeutStorage)),
-                    metalStorage: Math.max(prev.metalStorage || 0, p.metalStorage || 0),
-                    metalCapacity: Math.max(prev.metalCapacity || 0, p.metalCapacity || 0, calcCap(Math.max(prev.metalStorage || 0, p.metalStorage || 0))),
-                    crystalStorage: Math.max(prev.crystalStorage || 0, p.crystalStorage || 0),
-                    crystalCapacity: Math.max(prev.crystalCapacity || 0, p.crystalCapacity || 0, calcCap(Math.max(prev.crystalStorage || 0, p.crystalStorage || 0))),
                 });
             }
         });
         return Array.from(map.values());
-    }, [allLocations, activeAccount]);
+    }, [allLocations]);
+
+    const planetsOnly = useMemo(() => {
+        const isTrader = Number(activeAccount?.allianceClass) === 2 || Number(activeAccount?.allianceClass) === 1;
+        const calcCap = (lvl: number) => {
+            const l = Math.max(0, lvl || 0);
+            const b = 5000 * Math.floor(2.5 * Math.exp((20 / 33) * l));
+            return isTrader && l > 0 ? Math.floor(b * 1.10) : b;
+        };
+
+        return dedupedLocations
+            .filter(p => p.type === 'planet')
+            .map(p => ({
+                ...p,
+                metalCapacity: Math.max(p.metalCapacity || 0, calcCap(p.metalStorage || 0)),
+                crystalCapacity: Math.max(p.crystalCapacity || 0, calcCap(p.crystalStorage || 0)),
+                deuteriumCapacity: Math.max(p.deuteriumCapacity || 0, calcCap(p.deuteriumStorage || 0)),
+            }));
+    }, [dedupedLocations, activeAccount]);
 
     const stationaryTotals = useMemo(() => {
         const totals: Record<string, number> = {};
         Object.keys(SHIP_RESOURCES).forEach(name => {
             const shipId = SHIP_RESOURCES[name].id;
             let sum = 0;
-            allLocations.forEach(loc => {
-                if (loc.ships && loc.ships[shipId]) {
-                    sum += loc.ships[shipId];
+            dedupedLocations.forEach(loc => {
+                const cnt = loc.ships?.[shipId] ?? (loc.ships as any)?.[String(shipId)] ?? 0;
+                if (cnt > 0) {
+                    sum += Number(cnt) || 0;
                 }
             });
             totals[name] = sum;
         });
         return totals;
-    }, [allLocations]);
+    }, [dedupedLocations]);
 
     const planetCoordsSet = useMemo(() => {
         const set = new Set<string>();
-        allLocations.forEach(p => {
+        dedupedLocations.forEach(p => {
             if (p.coords) set.add(p.coords);
         });
         return set;
-    }, [allLocations]);
+    }, [dedupedLocations]);
 
     const [fleetMode, setFleetMode] = useState<FleetMode>('all');
-    const [flyingTotals, setFlyingTotals] = useState<Record<string, number>>({});
+    const [rawFlyingFleets, setRawFlyingFleets] = useState<any[]>([]);
+    const [learnedShipNameMap, setLearnedShipNameMap] = useState<Record<string, number>>({});
+    const [nowTick, setNowTick] = useState<number>(() => Date.now());
+    const [hoveredShipTooltip, setHoveredShipTooltip] = useState<{
+        name: string;
+        icon: string;
+        sitting: number;
+        flying: number;
+        x: number;
+        y: number;
+    } | null>(null);
+
+    const activeOwnFleets = useMemo(() => {
+        if (!activeAccount) return [];
+        const pId = activeAccount.playerId;
+        const uni = cleanUniverseId(activeAccount.universe);
+        return filterActiveOwnFleets(rawFlyingFleets, pId, uni, planetCoordsSet, nowTick);
+    }, [rawFlyingFleets, activeAccount?.playerId, activeAccount?.universe, planetCoordsSet, nowTick]);
+
+    const flyingTotals = useMemo(() => {
+        if (!activeAccount) return {};
+        const pId = activeAccount.playerId;
+        const uni = cleanUniverseId(activeAccount.universe);
+        return computeFlyingTotals(rawFlyingFleets, pId, uni, planetCoordsSet, nowTick, learnedShipNameMap);
+    }, [rawFlyingFleets, activeAccount?.playerId, activeAccount?.universe, planetCoordsSet, nowTick, learnedShipNameMap]);
 
     const effectiveMaxTotals = useMemo(() => {
         const totals: Record<string, number> = {};
@@ -425,85 +428,136 @@ const ScrapOptimizer: React.FC = () => {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    // Load flying fleet counts from storage and subscribe to real-time sync updates
+    // Pure client-side loader from chrome.storage.local (0 network requests)
+    const reloadLocalFlyingData = useCallback(async () => {
+        if (!activeAccount) {
+            setRawFlyingFleets([]);
+            return;
+        }
+        const pId = activeAccount.playerId;
+        const uni = cleanUniverseId(activeAccount.universe);
+        const scopedMovementKey1 = `nexus_fleet_movements_${uni}_${pId}`;
+        const scopedMovementKey2 = `nexus_fleet_movements_${pId}`;
+        const scopedFlyingKey1 = `nexus_flying_fleets_${uni}_${pId}`;
+        const scopedFlyingKey2 = `nexus_flying_fleets_${pId}`;
+        const shipNameKey = getShipNameMapStorageKey(uni);
+
+        try {
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                const keys = [
+                    scopedMovementKey1,
+                    scopedMovementKey2,
+                    'nexus_fleet_movements',
+                    scopedFlyingKey1,
+                    scopedFlyingKey2,
+                    'nexus_flying_fleets',
+                    shipNameKey,
+                    'nexus_ship_name_map'
+                ];
+                const res = await chrome.storage.local.get(keys);
+
+                const matchesActive = (obj: any): boolean => {
+                    if (!obj || typeof obj !== 'object') return false;
+                    const pidOk = !obj.playerId || String(obj.playerId) === String(pId);
+                    const uniOk = !obj.universe || !uni || isSameUniverse(obj.universe, uni);
+                    return pidOk && uniOk;
+                };
+
+                // Prefer strictly scoped universe+playerId FleetMovementsData; only accept legacy keys if they match this account
+                const movementObj = res[scopedMovementKey1]
+                    || (matchesActive(res[scopedMovementKey2]) ? res[scopedMovementKey2] : null)
+                    || (matchesActive(res?.nexus_fleet_movements) ? res.nexus_fleet_movements : null);
+
+                if (movementObj && Array.isArray(movementObj.fleets)) {
+                    setRawFlyingFleets(movementObj.fleets);
+                } else {
+                    const fallbackFleets = res[scopedFlyingKey1]
+                        || res[scopedFlyingKey2]
+                        || res?.nexus_flying_fleets
+                        || [];
+                    setRawFlyingFleets(Array.isArray(fallbackFleets) ? fallbackFleets : []);
+                }
+
+                const learned = res[shipNameKey] || res?.nexus_ship_name_map;
+                if (learned && typeof learned === 'object') {
+                    setLearnedShipNameMap(learned);
+                }
+                setNowTick(Date.now());
+            }
+        } catch (e) {
+            console.error("Failed to load flying fleets in ScrapOptimizer", e);
+        }
+    }, [activeAccount?.playerId, activeAccount?.universe]);
+
+    // Subscribe to real-time local storage updates + tab focus/visibility (0 network requests)
     useEffect(() => {
         let isMounted = true;
         if (!activeAccount) {
-            setFlyingTotals({});
+            setRawFlyingFleets([]);
             return;
         }
 
         const pId = activeAccount.playerId;
         const uni = cleanUniverseId(activeAccount.universe);
-        const scopedFlyingKey1 = `nexus_flying_fleets_${uni}_${pId}`;
-        const scopedFlyingKey2 = `nexus_flying_fleets_${pId}`;
         const scopedMovementKey1 = `nexus_fleet_movements_${uni}_${pId}`;
-        const scopedMovementKey2 = `nexus_fleet_movements_${pId}`;
+        const scopedFlyingKey1 = `nexus_flying_fleets_${uni}_${pId}`;
+        const shipNameKey = getShipNameMapStorageKey(uni);
 
-        const loadFlyingFleets = async () => {
-            try {
-                if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                    const keys = [
-                        scopedFlyingKey1,
-                        scopedFlyingKey2,
-                        scopedMovementKey1,
-                        scopedMovementKey2,
-                        'nexus_flying_fleets',
-                        'nexus_fleet_movements'
-                    ];
-                    const res = await chrome.storage.local.get(keys);
-                    const fleets = res[scopedFlyingKey1]
-                        || res[scopedFlyingKey2]
-                        || res[scopedMovementKey1]?.fleets
-                        || res[scopedMovementKey2]?.fleets
-                        || res?.nexus_flying_fleets
-                        || res?.nexus_fleet_movements?.fleets
-                        || [];
-
-                    if (isMounted) {
-                        setFlyingTotals(computeFlyingTotals(fleets, pId, uni, planetCoordsSet));
-                    }
-                }
-            } catch (e) {
-                console.error("Failed to load flying fleets in ScrapOptimizer", e);
-            }
-        };
-
-        loadFlyingFleets();
+        reloadLocalFlyingData();
 
         const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
-            if (areaName === 'local' && isMounted) {
-                if (changes[scopedFlyingKey1]) {
-                    setFlyingTotals(computeFlyingTotals(changes[scopedFlyingKey1].newValue || [], pId, uni, planetCoordsSet));
-                } else if (changes[scopedFlyingKey2]) {
-                    setFlyingTotals(computeFlyingTotals(changes[scopedFlyingKey2].newValue || [], pId, uni, planetCoordsSet));
-                } else if (changes[scopedMovementKey1]) {
-                    const fleets = changes[scopedMovementKey1].newValue?.fleets || [];
-                    setFlyingTotals(computeFlyingTotals(fleets, pId, uni, planetCoordsSet));
-                } else if (changes[scopedMovementKey2]) {
-                    const fleets = changes[scopedMovementKey2].newValue?.fleets || [];
-                    setFlyingTotals(computeFlyingTotals(fleets, pId, uni, planetCoordsSet));
-                } else if (changes['nexus_flying_fleets']) {
-                    setFlyingTotals(computeFlyingTotals(changes['nexus_flying_fleets'].newValue || [], pId, uni, planetCoordsSet));
-                } else if (changes['nexus_fleet_movements']) {
-                    const fleets = changes['nexus_fleet_movements'].newValue?.fleets || [];
-                    setFlyingTotals(computeFlyingTotals(fleets, pId, uni, planetCoordsSet));
+            if (areaName !== 'local' || !isMounted) return;
+
+            if (changes[shipNameKey]) {
+                const nextMap = changes[shipNameKey]?.newValue;
+                if (nextMap && typeof nextMap === 'object') {
+                    setLearnedShipNameMap(nextMap);
                 }
             }
+
+            // Strictly listen ONLY to this universe+playerId scoped key so other open accounts never interfere
+            if (changes[scopedMovementKey1]) {
+                const val = changes[scopedMovementKey1].newValue;
+                setRawFlyingFleets(Array.isArray(val?.fleets) ? val.fleets : []);
+                setNowTick(Date.now());
+            } else if (changes[scopedFlyingKey1]) {
+                reloadLocalFlyingData();
+            }
         };
+
+        const handleVisibilityOrFocus = () => {
+            if (document.visibilityState === 'visible' && isMounted) {
+                setRefreshTrigger(n => n + 1);
+                reloadLocalFlyingData();
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+        window.addEventListener('focus', handleVisibilityOrFocus);
 
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
             chrome.storage.onChanged.addListener(handleStorageChange);
-            return () => {
-                isMounted = false;
-                chrome.storage.onChanged.removeListener(handleStorageChange);
-            };
         }
 
         return () => {
             isMounted = false;
+            document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+            window.removeEventListener('focus', handleVisibilityOrFocus);
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+                chrome.storage.onChanged.removeListener(handleStorageChange);
+            }
         };
-    }, [activeAccount?.playerId, activeAccount?.universe, planetCoordsSet]);
+    }, [activeAccount?.playerId, activeAccount?.universe, reloadLocalFlyingData]);
+
+    // Pure client-side UI expiry timer: only runs while at least 1 active flight exists,
+    // automatically pruning landed fleets against Date.now() with 0 network requests.
+    useEffect(() => {
+        if (activeOwnFleets.length === 0) return;
+        const id = window.setInterval(() => {
+            setNowTick(Date.now());
+        }, 15_000);
+        return () => window.clearInterval(id);
+    }, [activeOwnFleets.length]);
 
     useEffect(() => {
         let globalScrapPercent = 35;
@@ -571,24 +625,45 @@ const ScrapOptimizer: React.FC = () => {
         localStorage.setItem('og-nexus-scrap-optimizer', JSON.stringify(data));
     }, [scrapPercent, limits, priorities, fleet, selectedPlanetId, fleetMode]);
 
-    // Clamping effect: ONLY clamps when NOT in manual mode
+    const activePlanet = useMemo(() => {
+        if (selectedPlanetId) {
+            return planetsOnly.find(p => p.id === selectedPlanetId);
+        }
+        return planetsOnly.find(p => p.metalCapacity === limits.m && p.crystalCapacity === limits.c && p.deuteriumCapacity === limits.d);
+    }, [planetsOnly, selectedPlanetId, limits]);
+
+    // Clamping effect: clamps ships when NOT in manual mode, and always clamps defenses to active target planet
     useEffect(() => {
-        if (fleetMode === 'manual') return;
-        if (!allLocations || allLocations.length === 0) return;
+        if (!dedupedLocations || dedupedLocations.length === 0) return;
 
         setFleet(prev => {
             let changed = false;
             const updated = { ...prev };
-            Object.keys(SHIP_RESOURCES).forEach(name => {
-                const max = effectiveMaxTotals[name] || 0;
-                if (updated[name] > max) {
-                    updated[name] = max;
-                    changed = true;
-                }
-            });
+
+            if (fleetMode !== 'manual') {
+                Object.keys(SHIP_RESOURCES).forEach(name => {
+                    const max = effectiveMaxTotals[name] || 0;
+                    if ((updated[name] || 0) > max) {
+                        updated[name] = max;
+                        changed = true;
+                    }
+                });
+            }
+
+            if (activePlanet) {
+                Object.keys(DEFENCE_RESOURCES).forEach(name => {
+                    const defId = DEFENCE_RESOURCES[name].id;
+                    const maxDef = activePlanet.defenses?.[defId] ?? (activePlanet.defenses as any)?.[String(defId)] ?? 0;
+                    if ((updated[name] || 0) > maxDef) {
+                        updated[name] = maxDef;
+                        changed = true;
+                    }
+                });
+            }
+
             return changed ? updated : prev;
         });
-    }, [effectiveMaxTotals, allLocations, fleetMode]);
+    }, [effectiveMaxTotals, dedupedLocations, fleetMode, activePlanet]);
 
     useEffect(() => {
         const ratio = scrapPercent / 100;
@@ -681,13 +756,6 @@ const ScrapOptimizer: React.FC = () => {
         setPriorities(prev => ({ ...prev, [res]: !prev[res] }));
     };
 
-    const activePlanet = useMemo(() => {
-        if (selectedPlanetId) {
-            return planetsOnly.find(p => p.id === selectedPlanetId);
-        }
-        return planetsOnly.find(p => p.metalCapacity === limits.m && p.crystalCapacity === limits.c && p.deuteriumCapacity === limits.d);
-    }, [planetsOnly, selectedPlanetId, limits]);
-
     const getFillPercent = (recovered: number, cap: number) => {
         if (cap <= 0) return 0;
         return Math.min(100, (recovered / cap) * 100);
@@ -699,7 +767,7 @@ const ScrapOptimizer: React.FC = () => {
 
         Object.keys(DEFENCE_RESOURCES).forEach(name => {
             const defId = DEFENCE_RESOURCES[name].id;
-            totals[name] = activePlanet.defenses?.[defId] || 0;
+            totals[name] = activePlanet.defenses?.[defId] ?? (activePlanet.defenses as any)?.[String(defId)] ?? 0;
         });
         return totals;
     }, [activePlanet]);
@@ -934,7 +1002,7 @@ const ScrapOptimizer: React.FC = () => {
                             </div>
 
                             <div className="fleet-action-group">
-                                <button className="btn-fleet-tool" onClick={fillAllShips} title={fleetMode === 'stationary' ? 'Fill all stationary ships' : 'Fill all owned ships'}>
+                                <button className="btn-fleet-tool" onClick={fillAllShips} title={fleetMode === 'stationary' ? 'Fill all sitting ships' : 'Fill all available ships'}>
                                     <Rocket size={12} /> {t('scrap.fillAll', 'All Available')}
                                 </button>
                                 <button className="btn-fleet-tool danger" onClick={clearFleet}>
@@ -948,9 +1016,9 @@ const ScrapOptimizer: React.FC = () => {
                         <div style={{ height: '1px', flex: 1, background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.1))' }}></div>
                         <span style={{ fontSize: '0.65rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.2em', color: 'rgba(255,255,255,0.3)' }}>
                             {fleetMode === 'all'
-                                ? `${t('scrap.shipsToScrap', 'Ships on Empire')} (${t('common.stationary', 'Stationary')} + ${t('common.flying', 'Flying')})`
+                                ? `${t('scrap.shipsToScrap', 'Ships on Empire')} (Sitting + ${t('common.flying', 'Flying')})`
                                 : fleetMode === 'stationary'
-                                    ? `${t('scrap.shipsToScrap', 'Ships on Empire')} (${t('common.stationary', 'Stationary')})`
+                                    ? `${t('scrap.shipsToScrap', 'Ships on Empire')} (Sitting)`
                                     : `${t('scrap.shipsToScrap', 'Ships on Empire')} (${t('common.manual', 'Manual')})`}
                         </span>
                         <div style={{ height: '1px', flex: 1, background: 'linear-gradient(270deg, transparent, rgba(255,255,255,0.1))' }}></div>
@@ -960,9 +1028,22 @@ const ScrapOptimizer: React.FC = () => {
                         {Object.entries(SHIP_RESOURCES).map(([name, data]) => {
                             const stationaryCount = stationaryTotals[name] || 0;
                             const flyingCount = flyingTotals[name] || 0;
+                            const totalCount = stationaryCount + flyingCount;
                             const maxCount = effectiveMaxTotals[name] || 0;
                             const curValue = fleet[name] || 0;
                             const sliderMax = fleetMode === 'manual' ? Math.max(maxCount, curValue, 100) : maxCount;
+
+                            const handleInfoEnter = (e: React.MouseEvent<HTMLSpanElement>) => {
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                setHoveredShipTooltip({
+                                    name: getEntityName(data.id),
+                                    icon: data.icon,
+                                    sitting: stationaryCount,
+                                    flying: flyingCount,
+                                    x: rect.left + rect.width / 2,
+                                    y: rect.top
+                                });
+                            };
 
                             return (
                                 <div key={name} className={`ship-pill ${fleetMode === 'manual' && curValue > maxCount ? 'over-max' : ''}`}>
@@ -973,23 +1054,38 @@ const ScrapOptimizer: React.FC = () => {
                                                 <span className="ship-pill-name">{getEntityName(data.id)}</span>
                                                 <span className="ship-pill-owned">
                                                     {fleetMode === 'stationary' ? (
-                                                        `Stationary: ${stationaryCount.toLocaleString()}`
+                                                        <>
+                                                            <span>Sitting: {stationaryCount.toLocaleString()}</span>
+                                                            <span
+                                                                className="ship-breakdown-info-trigger"
+                                                                onMouseEnter={handleInfoEnter}
+                                                                onMouseLeave={() => setHoveredShipTooltip(null)}
+                                                            >
+                                                                <Info size={11} />
+                                                            </span>
+                                                        </>
                                                     ) : fleetMode === 'manual' ? (
                                                         <>
-                                                            <span>Owned: {maxCount.toLocaleString()}</span>
+                                                            <span>Total: {totalCount.toLocaleString()}</span>
+                                                            <span
+                                                                className="ship-breakdown-info-trigger"
+                                                                onMouseEnter={handleInfoEnter}
+                                                                onMouseLeave={() => setHoveredShipTooltip(null)}
+                                                            >
+                                                                <Info size={11} />
+                                                            </span>
                                                             <span className="manual-badge">Manual</span>
                                                         </>
                                                     ) : (
                                                         <>
-                                                            <span>Owned: {maxCount.toLocaleString()}</span>
-                                                            {flyingCount > 0 && (
-                                                                <span
-                                                                    className="flying-badge"
-                                                                    title={`${stationaryCount.toLocaleString()} stationary + ${flyingCount.toLocaleString()} flying`}
-                                                                >
-                                                                    (+{flyingCount.toLocaleString()} flying)
-                                                                </span>
-                                                            )}
+                                                            <span>Total: {totalCount.toLocaleString()}</span>
+                                                            <span
+                                                                className="ship-breakdown-info-trigger"
+                                                                onMouseEnter={handleInfoEnter}
+                                                                onMouseLeave={() => setHoveredShipTooltip(null)}
+                                                            >
+                                                                <Info size={11} />
+                                                            </span>
                                                         </>
                                                     )}
                                                 </span>
@@ -1190,9 +1286,46 @@ const ScrapOptimizer: React.FC = () => {
                             <span>{getResource('deuterium')} Recovery</span>
                             <b style={{ color: 'var(--color-deuterium)' }}>{results ? Math.floor(results.totals.d).toLocaleString() : '0'}</b>
                         </div>
+                        <div className="res-sidebar-box" style={{ borderBottomColor: '#a855f7' }}>
+                            <span>MSU Total</span>
+                            <b style={{ color: '#c084fc' }}>
+                                {results
+                                    ? Math.floor(
+                                        calculateMSU(
+                                            { metal: results.totals.m, crystal: results.totals.c, deuterium: results.totals.d },
+                                            rates
+                                        )
+                                    ).toLocaleString()
+                                    : '0'}
+                            </b>
+                        </div>
                     </div>
                 </aside>
             </div>
+
+            {hoveredShipTooltip && createPortal(
+                <div
+                    className="ship-breakdown-tooltip"
+                    style={{
+                        left: `${hoveredShipTooltip.x}px`,
+                        top: `${hoveredShipTooltip.y}px`,
+                    }}
+                >
+                    <div className="ship-breakdown-tooltip-row">
+                        <span className="ship-breakdown-dot sitting" />
+                        <span className="ship-breakdown-label">Sitting</span>
+                        <span className="ship-breakdown-val">{hoveredShipTooltip.sitting.toLocaleString()}</span>
+                        <img src={hoveredShipTooltip.icon} alt="" className="ship-breakdown-icon" />
+                    </div>
+                    <div className="ship-breakdown-tooltip-row">
+                        <span className="ship-breakdown-dot flying" />
+                        <span className="ship-breakdown-label">Flying</span>
+                        <span className="ship-breakdown-val flying">{hoveredShipTooltip.flying.toLocaleString()}</span>
+                        <img src={hoveredShipTooltip.icon} alt="" className="ship-breakdown-icon" />
+                    </div>
+                </div>,
+                document.body
+            )}
         </div>
     );
 };

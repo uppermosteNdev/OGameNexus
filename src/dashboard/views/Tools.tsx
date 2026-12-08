@@ -359,22 +359,22 @@ const Tools: React.FC = () => {
                                     </div>
 
                                     <div className="path-description">
-                                        Sync all ships and logistics across your entire empire at once in seconds.
+                                        Sync all stationed ships, moons, defenses, and flying fleets across your empire in one click.
                                     </div>
                                     <div className="path-steps vertical">
                                         <div className="path-step">
                                             <div className="step-circle">1</div>
                                             <div className="step-content">
-                                                <div className="step-action">Visit Empire View</div>
-                                                <div className="step-hint">Open the in-game Empire overview screen</div>
+                                                <div className="step-action">Click Overseer Sync in OGame</div>
+                                                <div className="step-hint">Click the Sync button in the Nexus Overseer bar on any OGame page (updates all planets, moons & flying fleets)</div>
                                             </div>
                                         </div>
 
                                         <div className="path-step">
                                             <div className="step-circle">2</div>
                                             <div className="step-content">
-                                                <div className="step-action">Scan Planets & Moons</div>
-                                                <div className="step-hint">Visit both Planet and Moon menu views from the page tab buttons</div>
+                                                <div className="step-action">Return to Scrap Merchant</div>
+                                                <div className="step-hint">Numbers update automatically — landed fleets are also pruned live in real time</div>
                                             </div>
                                         </div>
                                     </div>

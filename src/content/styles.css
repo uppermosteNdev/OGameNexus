@@ -2968,7 +2968,7 @@ body.low-animation .og-nexus-epic-pulse {
   display: none;
 }
 
-/* Nexus Terminal Modal "Game Synced" Button — unified states & hover tooltip with Overseer Sync */
+/* Nexus Terminal Modal "Game Synced" Status Badge (read-only) */
 #og-nexus-modal-overlay .nexus-terminal-sync-btn {
   position: relative;
   font-size: 11px;
@@ -2983,25 +2983,9 @@ body.low-animation .og-nexus-epic-pulse {
   text-shadow: 0 0 8px rgba(56, 189, 248, 0.4);
   box-shadow: 0 0 10px rgba(56, 189, 248, 0.05);
   font-family: system-ui, -apple-system, sans-serif;
-  cursor: pointer;
+  cursor: default;
   outline: none;
-  transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-              text-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   user-select: none;
-}
-
-#og-nexus-modal-overlay .nexus-terminal-sync-btn:hover:not(.is-syncing):not(.is-cooldown) {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: rgba(56, 189, 248, 0.5);
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
-}
-
-#og-nexus-modal-overlay .nexus-terminal-sync-btn:focus-visible {
-  border-color: #38bdf8;
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.4);
 }
 
 #og-nexus-modal-overlay .nexus-terminal-sync-btn.is-syncing {
@@ -3080,6 +3064,21 @@ body.low-animation .og-nexus-epic-pulse {
 
 #og-nexus-modal-overlay .nexus-terminal-sync-btn.nexus-tooltip::before {
   display: none;
+}
+
+/* Post-sync Production Table counting refresh pulse */
+@keyframes nexus-prod-sync-flash {
+  0% {
+    filter: brightness(1.28);
+  }
+  100% {
+    filter: brightness(1);
+  }
+}
+
+#og-nexus-modal-overlay .nexus-prod-sync-flash {
+  animation: nexus-prod-sync-flash 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Header 'i' Info Button */
@@ -7963,37 +7962,624 @@ body.low-animation .og-nexus-epic-pulse {
    Aesthetic: Native Sci-Fi Glass Cockpit
    ========================================================================== */
 
-/* 1. Ranking Switcher Card (.scannerResultCard.nexus-scanner-ranking-card) */
-.scannerResultCard.nexus-scanner-ranking-card {
-  margin: 0 0 10px 0 !important;
-  padding: 6px 12px !important;
-  background: linear-gradient(180deg, rgba(16, 25, 38, 0.95) 0%, rgba(11, 18, 28, 0.98) 100%) !important;
-  border: 1px solid rgba(42, 67, 96, 0.6) !important;
-  border-radius: 4px !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45) !important;
-  box-sizing: border-box !important;
-  display: block !important;
-  min-height: auto !important;
+/* Past Lithium Yield right-aligned inside #scannerResultTitle (borderless, no spin) */
+#scannerResultTitle.nexus-scanner-title-host {
+  position: relative !important;
 }
 
-.nexus-ranking-card-bar {
+.nexus-past-lithium-yield {
+  position: absolute !important;
+  right: 22px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  line-height: 1 !important;
+  z-index: 4 !important;
+}
+
+.nexus-past-yield-caption {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: #94a3b8 !important;
+  letter-spacing: 0.01em !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+}
+
+.nexus-past-yield-num {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: #7dd3fc !important;
+  font-variant-numeric: tabular-nums !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+}
+
+.nexus-past-yield-cog {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 18px !important;
+  height: 18px !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #94a3b8 !important;
+  cursor: pointer !important;
+  transition: color 0.15s ease !important;
+}
+
+.nexus-past-yield-cog:hover {
+  color: #e0f2fe !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+.nexus-past-yield-cog:focus-visible {
+  outline: 1px solid #38bdf8 !important;
+  outline-offset: 2px !important;
+  border-radius: 3px !important;
+}
+
+/* Past Lithium Yield Configuration Modal */
+.nexus-past-yield-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 999999 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: rgba(4, 8, 16, 0.72) !important;
+  backdrop-filter: blur(4px) !important;
+  padding: 16px !important;
+}
+
+.nexus-past-yield-modal {
+  width: 100% !important;
+  max-width: 486px !important;
+  background: linear-gradient(180deg, rgba(13, 21, 35, 0.98) 0%, rgba(8, 13, 24, 0.99) 100%) !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  padding: 0 !important;
+  color: #e2e8f0 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+.nexus-py-v2-head {
+  display: flex !important;
+  align-items: flex-start !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding: 15px 18px 13px !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+.nexus-py-v2-sub {
+  font-size: 11px !important;
+  color: #94a3b8 !important;
+  margin-top: 3px !important;
+}
+
+.nexus-py-v2-body {
+  padding: 15px 18px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 13px !important;
+}
+
+.nexus-py-zone {
+  background: rgba(15, 23, 42, 0.48) !important;
+  border: 1px solid rgba(255, 255, 255, 0.065) !important;
+  border-radius: 10px !important;
+  padding: 12px 14px !important;
+}
+
+.nexus-py-zone-cutoff {
+  border-color: rgba(168, 85, 247, 0.28) !important;
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.09) 0%, rgba(15, 23, 42, 0.48) 100%) !important;
+}
+
+.nexus-py-zone-head {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
-  flex-wrap: nowrap !important;
+  margin-bottom: 8px !important;
 }
 
-.nexus-ranking-card-meta {
+.nexus-py-zone-kicker {
+  font-size: 10px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+  color: #94a3b8 !important;
+}
+
+.nexus-py-zone-kicker.violet {
+  color: #d8b4fe !important;
+}
+
+.nexus-py-zone-meta {
+  font-size: 11px !important;
+  color: #94a3b8 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.nexus-py-cutoff-hero {
+  display: flex !important;
+  align-items: baseline !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  flex-wrap: wrap !important;
+  margin-bottom: 7px !important;
+}
+
+.nexus-py-cutoff-num-wrap {
+  display: inline-flex !important;
+  align-items: baseline !important;
+  gap: 6px !important;
+}
+
+.nexus-py-cutoff-val {
+  font-size: 27px !important;
+  font-weight: 900 !important;
+  color: #ffffff !important;
+  line-height: 1 !important;
+  letter-spacing: -0.02em !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.nexus-py-cutoff-unit {
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  color: #d8b4fe !important;
+}
+
+.nexus-py-filter-strip {
+  display: flex !important;
+  align-items: stretch !important;
+  gap: 5px !important;
+  width: 100% !important;
+}
+
+.nexus-py-strip-pill {
+  position: relative !important;
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  padding: 6px 4px 8px !important;
+  border-radius: 7px !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.015em !important;
+  color: #94a3b8 !important;
+  background: rgba(2, 6, 15, 0.58) !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  cursor: pointer !important;
+  text-align: center !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  transition: transform 0.12s ease, color 0.15s ease, border-color 0.15s ease, background 0.15s ease !important;
+  user-select: none !important;
+}
+
+.nexus-py-strip-pill.is-all {
+  flex: 0 0 40px !important;
+  padding: 6px 6px 8px !important;
+}
+
+.nexus-py-strip-pill:hover {
+  color: #e2e8f0 !important;
+}
+
+.nexus-py-strip-pill:active {
+  transform: scale(0.975) !important;
+}
+
+.nexus-py-strip-pill::after {
+  content: "" !important;
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  height: 2.5px !important;
+  opacity: 0.42 !important;
+  transition: opacity 0.15s ease, height 0.15s ease !important;
+}
+
+.nexus-py-strip-pill:hover::after {
+  opacity: 0.78 !important;
+}
+
+.nexus-py-strip-pill.t-all::after {
+  background: linear-gradient(90deg, #a855f7, #c084fc) !important;
+}
+
+.nexus-py-strip-pill.t-pvp_combat::after {
+  background: linear-gradient(90deg, #ef4444, #f87171) !important;
+}
+
+.nexus-py-strip-pill.t-pvp_delivery::after {
+  background: linear-gradient(90deg, #ef4444 0%, #facc15 100%) !important;
+}
+
+.nexus-py-strip-pill.t-pve_combat::after {
+  background: linear-gradient(90deg, #22c55e 0%, #ef4444 100%) !important;
+}
+
+.nexus-py-strip-pill.t-pve_delivery::after {
+  background: linear-gradient(90deg, #22c55e 0%, #facc15 100%) !important;
+}
+
+.nexus-py-strip-pill.active {
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+.nexus-py-strip-pill.active::after {
+  height: 3px !important;
+  opacity: 1 !important;
+}
+
+.nexus-py-strip-pill.active.t-all {
+  background: linear-gradient(0deg, rgba(168, 85, 247, 0.24) 0%, rgba(15, 23, 42, 0.65) 100%) !important;
+  border-color: rgba(192, 132, 252, 0.45) !important;
+}
+
+.nexus-py-strip-pill.active.t-pvp_combat {
+  background: linear-gradient(0deg, rgba(239, 68, 68, 0.24) 0%, rgba(15, 23, 42, 0.65) 100%) !important;
+  border-color: rgba(248, 113, 113, 0.48) !important;
+}
+
+.nexus-py-strip-pill.active.t-pvp_delivery {
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.20) 0%, rgba(234, 179, 8, 0.20) 100%) !important;
+  border-color: rgba(251, 191, 36, 0.45) !important;
+}
+
+.nexus-py-strip-pill.active.t-pve_combat {
+  background: linear-gradient(90deg, rgba(34, 197, 94, 0.20) 0%, rgba(239, 68, 68, 0.20) 100%) !important;
+  border-color: rgba(248, 113, 113, 0.42) !important;
+}
+
+.nexus-py-strip-pill.active.t-pve_delivery {
+  background: linear-gradient(90deg, rgba(34, 197, 94, 0.20) 0%, rgba(234, 179, 8, 0.20) 100%) !important;
+  border-color: rgba(250, 204, 21, 0.45) !important;
+}
+
+.nexus-py-cutoff-explain {
+  font-size: 11px !important;
+  line-height: 1.4 !important;
+  color: #94a3b8 !important;
+  margin-bottom: 10px !important;
+}
+
+.nexus-py-cutoff-explain strong {
+  color: #e2e8f0 !important;
+}
+
+.nexus-py-mini-label {
+  display: block !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: #cbd5e1 !important;
+  margin-bottom: 6px !important;
+}
+
+.nexus-py-stat-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  margin-bottom: 11px !important;
+}
+
+.nexus-py-stat-card {
+  background: rgba(2, 6, 15, 0.55) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  border-radius: 8px !important;
+  padding: 9px 11px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+}
+
+.nexus-py-stat-label {
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  color: #94a3b8 !important;
+}
+
+.nexus-py-stat-val {
+  font-size: 20px !important;
+  font-weight: 800 !important;
+  line-height: 1.15 !important;
+  font-variant-numeric: tabular-nums !important;
+  color: #f8fafc !important;
+}
+
+.nexus-py-stat-val.claim {
+  color: #7dd3fc !important;
+}
+
+.nexus-py-stat-val.eff-good {
+  color: #34d399 !important;
+}
+
+.nexus-py-stat-val.eff-warn {
+  color: #fbbf24 !important;
+}
+
+.nexus-py-stat-val.eff-bad {
+  color: #f87171 !important;
+}
+
+.nexus-past-yield-seg-group.triple {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+
+.nexus-py-stat-sub {
+  font-size: 10.5px !important;
+  color: #94a3b8 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.nexus-py-controls-stack {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+}
+
+.nexus-past-yield-seg.violet.active {
+  background: rgba(168, 85, 247, 0.18) !important;
+  border-color: rgba(168, 85, 247, 0.48) !important;
+  color: #f3e8ff !important;
+}
+
+.nexus-py-v2-foot {
   display: flex !important;
   align-items: center !important;
-  gap: 6px !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding: 11px 18px !important;
+  background: rgba(2, 6, 15, 0.5) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+.nexus-py-v2-foot-note {
+  font-size: 11px !important;
+  color: #64748b !important;
+}
+
+.nexus-py-v2-foot-note strong {
+  color: #cbd5e1 !important;
+}
+
+.nexus-py-v2-foot .nexus-past-yield-actions {
+  margin-top: 0 !important;
+}
+
+.nexus-past-yield-modal-head {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  margin-bottom: 10px !important;
+}
+
+.nexus-past-yield-title {
+  margin: 0 !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  color: #f8fafc !important;
+  letter-spacing: -0.01em !important;
+}
+
+.nexus-past-yield-close {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 26px !important;
+  height: 26px !important;
+  border-radius: 6px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: #94a3b8 !important;
+  cursor: pointer !important;
+  transition: color 0.15s ease, background 0.15s ease !important;
+}
+
+.nexus-past-yield-close:hover {
+  color: #f8fafc !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+.nexus-past-yield-desc {
+  margin: 0 0 14px 0 !important;
+  font-size: 12.5px !important;
+  line-height: 1.5 !important;
+  color: #cbd5e1 !important;
+}
+
+.nexus-past-yield-desc strong {
+  color: #f8fafc !important;
+  font-weight: 700 !important;
+}
+
+.nexus-past-yield-preview {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 14px !important;
+  padding: 12px 14px !important;
+  border-radius: 8px !important;
+  background: rgba(15, 23, 42, 0.85) !important;
+  border: 1px solid rgba(56, 189, 248, 0.2) !important;
+  margin-bottom: 15px !important;
+}
+
+.nexus-past-yield-preview-left {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+  min-width: 0 !important;
+}
+
+.nexus-past-yield-preview-label {
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  color: #e2e8f0 !important;
+  line-height: 1.2 !important;
+}
+
+.nexus-past-yield-preview-val {
+  font-size: 22px !important;
+  font-weight: 800 !important;
+  color: #7dd3fc !important;
+  font-variant-numeric: tabular-nums !important;
+  line-height: 1 !important;
+  letter-spacing: -0.02em !important;
   flex-shrink: 0 !important;
 }
 
+.nexus-past-yield-preview-sub {
+  font-size: 11px !important;
+  color: #94a3b8 !important;
+  line-height: 1.25 !important;
+}
+
+.nexus-past-yield-field {
+  margin-bottom: 16px !important;
+}
+
+.nexus-past-yield-label {
+  display: block !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  color: #cbd5e1 !important;
+  margin-bottom: 7px !important;
+}
+
+.nexus-past-yield-input-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+.nexus-past-yield-input {
+  width: 58px !important;
+  height: 29px !important;
+  padding: 0 8px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(148, 163, 184, 0.3) !important;
+  background: #060b14 !important;
+  color: #f8fafc !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  text-align: center !important;
+  font-variant-numeric: tabular-nums !important;
+  outline: none !important;
+  box-sizing: border-box !important;
+  flex-shrink: 0 !important;
+  -moz-appearance: textfield !important;
+  appearance: textfield !important;
+}
+
+.nexus-past-yield-input::-webkit-outer-spin-button,
+.nexus-past-yield-input::-webkit-inner-spin-button {
+  -webkit-appearance: none !important;
+  margin: 0 !important;
+}
+
+.nexus-past-yield-input:focus {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2) !important;
+}
+
+.nexus-past-yield-presets {
+  display: flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  flex: 1 !important;
+}
+
+.nexus-past-yield-preset {
+  flex: 1 !important;
+  padding: 6px 0 !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  background: rgba(15, 23, 42, 0.65) !important;
+  color: #cbd5e1 !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+  cursor: pointer !important;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+}
+
+.nexus-past-yield-preset:hover {
+  background: rgba(56, 189, 248, 0.12) !important;
+  border-color: rgba(56, 189, 248, 0.4) !important;
+  color: #f0f9ff !important;
+}
+
+.nexus-past-yield-preset.active {
+  background: rgba(56, 189, 248, 0.18) !important;
+  border-color: rgba(56, 189, 248, 0.6) !important;
+  color: #7dd3fc !important;
+}
+
+.nexus-past-yield-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+}
+
+.nexus-past-yield-btn-cancel {
+  padding: 7px 13px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(148, 163, 184, 0.25) !important;
+  background: transparent !important;
+  color: #cbd5e1 !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+}
+
+.nexus-past-yield-btn-cancel:hover {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #f8fafc !important;
+}
+
+.nexus-past-yield-btn-save {
+  padding: 7px 16px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(56, 189, 248, 0.55) !important;
+  background: #0284c7 !important;
+  color: #f8fafc !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  transition: background 0.15s ease !important;
+}
+
+.nexus-past-yield-btn-save:hover {
+  background: #0369a1 !important;
+}
+
+/* 1. Ranking Switcher Card (.nexus-scanner-ranking-card — sibling directly above #scannerResultHolder) */
+.nexus-scanner-ranking-card,
 .scannerResultCard.nexus-scanner-ranking-card {
+  margin: 0 0 8px 0 !important;
   padding: 6px 10px !important;
-  margin-bottom: 8px !important;
   background: rgba(10, 18, 30, 0.85) !important;
   border: 1px solid rgba(42, 67, 96, 0.7) !important;
   border-radius: 6px !important;
@@ -8001,6 +8587,7 @@ body.low-animation .og-nexus-epic-pulse {
   box-sizing: border-box !important;
   display: block !important;
   min-height: auto !important;
+  width: 100% !important;
 }
 
 .nexus-ranking-card-bar {
@@ -8014,11 +8601,11 @@ body.low-animation .og-nexus-epic-pulse {
 
 .nexus-ranking-card-meta {
   display: flex !important;
-  align-items: center !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
   justify-content: center !important;
-  gap: 6px !important;
+  gap: 5px !important;
   flex-shrink: 0 !important;
-  height: 100% !important;
 }
 
 .nexus-ranking-title-label {
@@ -8031,6 +8618,89 @@ body.low-animation .og-nexus-epic-pulse {
   line-height: 1 !important;
   display: inline-flex !important;
   align-items: center !important;
+}
+
+/* Compact Manual Sort ON / OFF Toggle */
+.nexus-sort-toggle {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 2px 6px 2px 3px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(56, 189, 248, 0.32) !important;
+  background: rgba(15, 23, 42, 0.85) !important;
+  cursor: pointer !important;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease !important;
+  line-height: 1 !important;
+  font-family: inherit !important;
+}
+
+.nexus-sort-toggle:hover {
+  border-color: rgba(56, 189, 248, 0.65) !important;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.18) !important;
+}
+
+.nexus-sort-toggle.is-off {
+  border-color: rgba(148, 163, 184, 0.25) !important;
+  background: rgba(15, 23, 42, 0.55) !important;
+}
+
+.nexus-sort-toggle-track {
+  position: relative !important;
+  width: 22px !important;
+  height: 12px !important;
+  border-radius: 999px !important;
+  background: rgba(56, 189, 248, 0.28) !important;
+  border: 1px solid rgba(56, 189, 248, 0.45) !important;
+  transition: background 0.18s ease, border-color 0.18s ease !important;
+  display: inline-block !important;
+  box-sizing: border-box !important;
+}
+
+.nexus-sort-toggle.is-off .nexus-sort-toggle-track {
+  background: rgba(51, 65, 85, 0.6) !important;
+  border-color: rgba(100, 116, 139, 0.45) !important;
+}
+
+.nexus-sort-toggle-thumb {
+  position: absolute !important;
+  top: 1px !important;
+  left: 1px !important;
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 50% !important;
+  background: #38bdf8 !important;
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.7) !important;
+  transform: translateX(10px) !important;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease !important;
+}
+
+.nexus-sort-toggle.is-off .nexus-sort-toggle-thumb {
+  transform: translateX(0px) !important;
+  background: #94a3b8 !important;
+  box-shadow: none !important;
+}
+
+.nexus-sort-toggle-text {
+  font-size: 9px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.06em !important;
+  color: #38bdf8 !important;
+  min-width: 18px !important;
+  text-align: left !important;
+}
+
+.nexus-sort-toggle.is-off .nexus-sort-toggle-text {
+  color: #64748b !important;
+}
+
+.nexus-ranking-card-bar.nexus-sort-disabled .nexus-ranking-switch-pill {
+  opacity: 0.58 !important;
+  transition: opacity 0.2s ease !important;
+}
+
+.nexus-ranking-card-bar.nexus-sort-disabled .nexus-ranking-switch-pill:hover {
+  opacity: 0.85 !important;
 }
 
 /* 2. Sleek Segmented Pill Switch */
@@ -11081,13 +11751,103 @@ body.low-animation .og-nexus-epic-pulse {
   border: 1px solid rgba(148, 163, 184, 0.14) !important;
   border-left: 3px solid rgba(245, 158, 11, 0.45) !important;
   border-radius: 5px !important;
-  padding: 8px 12px !important;
+  padding: 8px 12px 8px 10px !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 10px !important;
+  transition: opacity 0.18s ease, filter 0.18s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.nexus-wave-card-body {
   display: flex !important;
   flex-direction: column !important;
   gap: 6px !important;
-  transition: all 0.2s ease !important;
-  overflow: hidden !important;
+  flex: 1 !important;
+  min-width: 0 !important;
+}
+
+.nexus-wave-select-label {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  width: 18px !important;
+  height: 18px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  cursor: pointer !important;
+  position: relative !important;
+}
+
+.nexus-wave-checkbox {
+  position: absolute !important;
+  opacity: 0 !important;
+  width: 18px !important;
+  height: 18px !important;
+  margin: 0 !important;
+  cursor: pointer !important;
+  z-index: 2 !important;
+}
+
+.nexus-wave-checkbox-box {
+  width: 15px !important;
+  height: 15px !important;
+  border-radius: 3px !important;
+  border: 1.5px solid rgba(148, 163, 184, 0.45) !important;
+  background: rgba(15, 23, 42, 0.9) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease !important;
   box-sizing: border-box !important;
+}
+
+.nexus-wave-select-label:hover .nexus-wave-checkbox-box {
+  border-color: rgba(56, 189, 248, 0.75) !important;
+}
+
+.nexus-wave-checkbox:checked + .nexus-wave-checkbox-box {
+  background: #0284c7 !important;
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.35) !important;
+}
+
+.nexus-wave-checkbox:checked + .nexus-wave-checkbox-box::after {
+  content: "" !important;
+  width: 4px !important;
+  height: 8px !important;
+  border: solid #f8fafc !important;
+  border-width: 0 1.8px 1.8px 0 !important;
+  transform: rotate(45deg) translate(-0.5px, -0.5px) !important;
+  display: block !important;
+}
+
+.nexus-wave-checkbox:disabled + .nexus-wave-checkbox-box {
+  opacity: 0.5 !important;
+  cursor: not-allowed !important;
+}
+
+.nexus-wave-card.deselected {
+  opacity: 0.42 !important;
+  filter: grayscale(0.5) !important;
+  border-left-color: rgba(100, 116, 139, 0.45) !important;
+  background: rgba(11, 18, 33, 0.5) !important;
+}
+
+.nexus-wave-card.deselected:hover {
+  opacity: 0.65 !important;
+  border-color: rgba(148, 163, 184, 0.3) !important;
+  border-left-color: rgba(148, 163, 184, 0.65) !important;
+  box-shadow: none !important;
+}
+
+.nexus-sim-wave-status.skipped {
+  color: #64748b !important;
+  border-color: rgba(100, 116, 139, 0.3) !important;
+  background: rgba(30, 41, 59, 0.45) !important;
 }
 
 .nexus-wave-card:hover {
@@ -11743,10 +12503,12 @@ body.low-animation .og-nexus-epic-pulse {
 .nexus-sim-quick-pills {
   display: flex !important;
   gap: 3px !important;
+  width: 100% !important;
 }
 
 .nexus-pill-btn {
   flex: 1 !important;
+  min-width: 0 !important;
   height: 19px !important;
   padding: 0 !important;
   background: rgba(30, 41, 59, 0.55) !important;
@@ -11760,6 +12522,28 @@ body.low-animation .og-nexus-epic-pulse {
   align-items: center !important;
   justify-content: center !important;
   transition: all 0.12s ease !important;
+  box-sizing: border-box !important;
+}
+
+.nexus-pill-btn.nexus-pill-clear {
+  flex: 0 0 calc(20% - 2px) !important;
+  color: #64748b !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  line-height: 1 !important;
+  background: rgba(15, 23, 42, 0.65) !important;
+  border-color: rgba(100, 116, 139, 0.22) !important;
+}
+
+.nexus-pill-btn.nexus-pill-clear:hover {
+  background: rgba(100, 116, 139, 0.22) !important;
+  border-color: rgba(148, 163, 184, 0.45) !important;
+  color: #cbd5e1 !important;
+  box-shadow: none !important;
+}
+
+.nexus-pill-btn.nexus-pill-add {
+  flex: 1 1 calc(40% - 2px) !important;
 }
 
 .nexus-pill-btn:hover {
@@ -12069,7 +12853,12 @@ body.low-animation .og-nexus-epic-pulse {
 }
 
 .nexus-sim-btn-primary:disabled {
-  opacity: 0.5 !important;
+  opacity: 0.45 !important;
+  filter: grayscale(0.85) !important;
+  background: linear-gradient(135deg, #334155 0%, #1e293b 100%) !important;
+  border-color: rgba(148, 163, 184, 0.28) !important;
+  border-top-color: rgba(148, 163, 184, 0.32) !important;
+  color: #94a3b8 !important;
   cursor: not-allowed !important;
   box-shadow: none !important;
   transform: none !important;
@@ -12498,4 +13287,218 @@ body.low-animation .og-nexus-epic-pulse {
   .og-nexus-spy-endpoint {
     transition: none !important;
   }
+}
+
+/* ============================================================================
+   ORION SCANNER: INVESTIGATE VERDICT LABELS & EFFECTIVE YIELD MODAL UPGRADES
+   ============================================================================ */
+.scannerResultButtonContainer.nexus-verdict-btn-col {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+}
+
+.nexus-investigate-verdict {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 2px 9px !important;
+  border-radius: 4px !important;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif !important;
+  font-size: 9.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  line-height: 1.35 !important;
+  white-space: nowrap !important;
+  cursor: help !important;
+  user-select: none !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+.nexus-investigate-verdict.verdict-strong_take {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24) 0%, rgba(245, 158, 11, 0.18) 100%) !important;
+  border: 1px solid rgba(52, 211, 153, 0.65) !important;
+  color: #6ee7b7 !important;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.22) !important;
+}
+
+.nexus-investigate-verdict.verdict-worth_it {
+  background: rgba(14, 165, 233, 0.16) !important;
+  border: 1px solid rgba(56, 189, 248, 0.5) !important;
+  color: #7dd3fc !important;
+}
+
+.nexus-investigate-verdict.verdict-skip {
+  background: rgba(15, 23, 42, 0.72) !important;
+  border: 1px solid rgba(248, 113, 113, 0.32) !important;
+  color: #fca5a5 !important;
+  opacity: 0.85 !important;
+}
+
+.nexus-investigate-verdict.verdict-filtered,
+.nexus-investigate-verdict.verdict-learning {
+  background: rgba(15, 23, 42, 0.65) !important;
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
+  color: #94a3b8 !important;
+  opacity: 0.8 !important;
+}
+
+/* Past Lithium Yield Modal: 2-column Claim vs Effective preview & segmented controls */
+.nexus-past-yield-preview-grid {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 10px !important;
+  margin-bottom: 14px !important;
+}
+
+.nexus-past-yield-preview-card {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 3px !important;
+  padding: 10px 12px !important;
+  border-radius: 8px !important;
+  background: rgba(15, 23, 42, 0.72) !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+}
+
+.nexus-past-yield-preview-card.effective {
+  background: rgba(14, 165, 233, 0.08) !important;
+  border-color: rgba(56, 189, 248, 0.28) !important;
+}
+
+.nexus-past-yield-preview-val.effective {
+  color: #34d399 !important;
+}
+
+.nexus-past-yield-label-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  margin-bottom: 6px !important;
+}
+
+.nexus-past-yield-label-row .nexus-past-yield-label {
+  margin-bottom: 0 !important;
+}
+
+.nexus-past-yield-cutoff-pill {
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  color: #38bdf8 !important;
+  background: rgba(56, 189, 248, 0.1) !important;
+  border: 1px solid rgba(56, 189, 248, 0.28) !important;
+  border-radius: 4px !important;
+  padding: 2px 7px !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.nexus-past-yield-seg-group {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 6px !important;
+}
+
+.nexus-past-yield-seg-group.quad {
+  grid-template-columns: repeat(4, 1fr) !important;
+}
+
+.nexus-past-yield-seg {
+  padding: 6px 8px !important;
+  border-radius: 6px !important;
+  background: rgba(15, 23, 42, 0.72) !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  color: #94a3b8 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+  transition: all 0.15s ease !important;
+  text-align: center !important;
+  white-space: nowrap !important;
+}
+
+.nexus-past-yield-seg:hover {
+  border-color: rgba(56, 189, 248, 0.45) !important;
+  color: #e2e8f0 !important;
+}
+
+.nexus-past-yield-seg.active {
+  background: rgba(14, 165, 233, 0.18) !important;
+  border-color: rgba(56, 189, 248, 0.65) !important;
+  color: #7dd3fc !important;
+}
+
+/* ============================================================================
+   ORION MISSIONS TAB: REMAINING CLAIM LITHIUM & TIME-UNTIL-CLAIMABLE BAR
+   ============================================================================ */
+.nexus-missions-claim-li-bar {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+  margin: 0 auto 8px auto !important;
+  padding: 5px 12px !important;
+  max-width: calc(100% - 24px) !important;
+  border-radius: 6px !important;
+  background: rgba(11, 18, 33, 0.78) !important;
+  border: 1px solid rgba(56, 189, 248, 0.22) !important;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif !important;
+  font-size: 11.5px !important;
+  color: #cbd5e1 !important;
+  font-variant-numeric: tabular-nums !important;
+  cursor: help !important;
+  user-select: none !important;
+  box-sizing: border-box !important;
+}
+
+.nexus-missions-claim-li-bar.is-short {
+  border-color: rgba(245, 158, 11, 0.42) !important;
+  background: rgba(28, 20, 10, 0.72) !important;
+}
+
+.nexus-missions-claim-li-label {
+  color: #94a3b8 !important;
+  font-weight: 600 !important;
+}
+
+.nexus-missions-claim-li-val {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 3px !important;
+  color: #7dd3fc !important;
+  font-weight: 800 !important;
+}
+
+.nexus-missions-claim-li-sep {
+  color: rgba(148, 163, 184, 0.45) !important;
+}
+
+.nexus-missions-claim-li-status {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 3px !important;
+}
+
+.nexus-missions-claim-li-status.covered {
+  color: #34d399 !important;
+  font-weight: 700 !important;
+}
+
+.nexus-missions-claim-li-status.short {
+  color: #fbbf24 !important;
+  font-weight: 700 !important;
+}
+
+.nexus-inline-li-icon {
+  pointer-events: none !important;
+  vertical-align: middle !important;
+  display: inline-block !important;
+  width: 13px !important;
+  height: 13px !important;
+  transform: scale(0.85) !important;
 }

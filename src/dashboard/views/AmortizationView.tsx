@@ -1,16 +1,24 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Calculator, CheckCircle2, Circle,
     Filter, LayoutList, Rocket, Compass,
     TrendingUp, ArrowDownToLine,
     Globe, Zap, Box, Dna, Activity, Radio,
-    Clock, DollarSign, ListOrdered, ArrowRight
+    Clock, DollarSign, ListOrdered, ArrowRight,
+    Settings, X, RotateCcw
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, TodoProject, ProductionQueueItem, EmpireProductionQueueData } from '../../db';
-import { AmortizationItem, AmortizationType, AmortizationResourceTarget, rankAmortizationItems, DEFAULT_RATES, formatROI, Cost, calculateMSU, getItemIcon, getAmortizationTechId, findMatchingQueueItem, AMORTIZATION_TABLE as STATIC_TABLE } from '../../utils/amortizationCalc';
+import { db, TodoProject, ProductionQueueItem, EmpireProductionQueueData, AnomalyWaveReceipt } from '../../db';
+import {
+    AmortizationItem, AmortizationType, AmortizationResourceTarget, rankAmortizationItems,
+    DEFAULT_RATES, formatROI, Cost, calculateMSU, getItemIcon, getAmortizationTechId,
+    findMatchingQueueItem, AMORTIZATION_TABLE as STATIC_TABLE,
+    AnomalyAverages, AnomalySampleSize, DEFAULT_ANOMALY_SAMPLE_SIZE,
+    DEFAULT_LITHIUM_MSU_FALLBACK, LITHIUM_VALUATION_STORAGE_KEY, LithiumValuationSettings
+} from '../../utils/amortizationCalc';
+import { cleanUniverseId, isSameUniverse } from '../../utils/universe';
 import { getLfTech } from '../../db/lifeformTechData';
 import { SHIP_DATA } from '../../db/staticData';
 
@@ -81,42 +89,61 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
     const [serverTimeOffset, setServerTimeOffset] = useState<number>(0);
     const [currentTime, setCurrentTime] = useState(Date.now());
     const [anomaliesSupported, setAnomaliesSupported] = useState<boolean>(true);
+    const [lithiumValuation, setLithiumValuation] = useState<LithiumValuationSettings>({
+        mode: 'auto',
+        customValue: DEFAULT_LITHIUM_MSU_FALLBACK,
+        sampleSize: DEFAULT_ANOMALY_SAMPLE_SIZE
+    });
+    const [isLithiumModalOpen, setIsLithiumModalOpen] = useState(false);
+    const [draftLithiumMode, setDraftLithiumMode] = useState<'auto' | 'custom'>('auto');
+    const [draftSampleSize, setDraftSampleSize] = useState<AnomalySampleSize>(DEFAULT_ANOMALY_SAMPLE_SIZE);
+    const [draftCustomInput, setDraftCustomInput] = useState<string>(String(DEFAULT_LITHIUM_MSU_FALLBACK));
+    const [animatedAutoYield, setAnimatedAutoYield] = useState<number>(DEFAULT_LITHIUM_MSU_FALLBACK);
+    const prevAutoYieldRef = useRef<number | null>(null);
 
-    // Detect if server/universe supports Orion / Anomaly update
+    // Load persisted Lithium MSU valuation setting on mount
     useEffect(() => {
-        const checkAnomalySupport = async () => {
-            const effAcc = liveAccount || account;
-            if (effAcc?.hasAnomalies !== undefined) {
-                setAnomaliesSupported(Boolean(effAcc.hasAnomalies));
-                return;
-            }
-            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                const playerKey = effAcc?.playerId ? `ognexus_has_anomalies_${effAcc.playerId}` : 'ognexus_has_anomalies';
-                const res = await chrome.storage.local.get([playerKey, 'ognexus_has_anomalies']);
-                const supported = res[playerKey] !== undefined ? res[playerKey] : res['ognexus_has_anomalies'];
-                if (supported !== undefined) {
-                    setAnomaliesSupported(!!supported);
-                    return;
-                }
-            }
+        let cancelled = false;
+        const loadValuation = async () => {
             try {
-                const val = localStorage.getItem('ognexus_has_anomalies');
-                if (val !== null) {
-                    setAnomaliesSupported(val === 'true');
-                    return;
+                let stored: LithiumValuationSettings | null = null;
+                if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+                    const res = await chrome.storage.local.get(LITHIUM_VALUATION_STORAGE_KEY);
+                    if (res && res[LITHIUM_VALUATION_STORAGE_KEY]) {
+                        stored = res[LITHIUM_VALUATION_STORAGE_KEY] as LithiumValuationSettings;
+                    }
                 }
-            } catch (e) {}
-            if (onlyPlanets.length > 0) {
-                const hasDbAnomalies = onlyPlanets.some((p: any) =>
-                    p.iaScanner !== undefined || (Array.isArray(p.controlCenterBuildings) && p.controlCenterBuildings.length > 0)
-                );
-                setAnomaliesSupported(hasDbAnomalies);
-                return;
+                if (!stored) {
+                    const raw = localStorage.getItem(LITHIUM_VALUATION_STORAGE_KEY);
+                    if (raw) stored = JSON.parse(raw);
+                }
+                if (!cancelled && stored && (stored.mode === 'auto' || stored.mode === 'custom')) {
+                    const safeCustom = Number.isFinite(Number(stored.customValue)) && Number(stored.customValue) > 0
+                        ? Number(stored.customValue)
+                        : DEFAULT_LITHIUM_MSU_FALLBACK;
+                    const validSamples: AnomalySampleSize[] = [25, 50, 100, 'all'];
+                    const safeSample: AnomalySampleSize = validSamples.includes(stored.sampleSize as AnomalySampleSize)
+                        ? (stored.sampleSize as AnomalySampleSize)
+                        : DEFAULT_ANOMALY_SAMPLE_SIZE;
+                    setLithiumValuation({ ...stored, customValue: safeCustom, sampleSize: safeSample });
+                }
+            } catch {
+                // Keep defaults
             }
-            setAnomaliesSupported(false);
         };
-        checkAnomalySupport();
-    }, [account?.playerId, account?.hasAnomalies, liveAccount?.hasAnomalies, onlyPlanets]);
+        loadValuation();
+        return () => { cancelled = true; };
+    }, []);
+
+    // Close Lithium Valuation modal on Escape
+    useEffect(() => {
+        if (!isLithiumModalOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsLithiumModalOpen(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isLithiumModalOpen]);
 
     // 1-second interval to keep live queue countdowns updating
     useEffect(() => {
@@ -277,107 +304,441 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
         };
     }, [planets, account, settings]);
 
-    const anomalyAverages = useLiveQuery(async () => {
-        if (!account?.playerId) return undefined;
-        const now = Date.now();
-        const startTS = now - (60 * 24 * 60 * 60 * 1000); // 60 days in ms
+    type NormalizedAnomalySampleItem = {
+        tsMs: number;
+        metal: number;
+        crystal: number;
+        deuterium: number;
+        shipMsu: number;
+        grossMsu: number;
+        lithium: number;
+    };
 
-        const missions = await db.anomalyMissions
-            .where('playerId')
-            .equals(account.playerId)
-            .filter(m => (m.createdAt || 0) >= startTS)
-            .toArray();
+    const qualifyingAnomalyRecords = useLiveQuery(async (): Promise<NormalizedAnomalySampleItem[]> => {
+        const effectiveAcc = liveAccount || account;
+        if (!effectiveAcc?.playerId) return [];
+        const activePid = String(effectiveAcc.playerId).trim();
+        const activeUni = effectiveAcc.universe ? cleanUniverseId(effectiveAcc.universe) : '';
+
+        const allMissions = await db.anomalyMissions.toArray();
+        const missions = allMissions.filter(m => {
+            const mPid = m.playerId ? String(m.playerId).trim() : '';
+            const mUni = m.universe ? cleanUniverseId(m.universe) : '';
+
+            if (mPid && mPid !== 'unknown' && mPid !== activePid) return false;
+            if (mUni && activeUni && !isSameUniverse(mUni, activeUni)) return false;
+
+            if (!mPid || mPid === 'unknown' || !mUni) {
+                if (m.originCoords) {
+                    const cleanOrigin = m.originCoords.replace(/[\[\]]/g, '').trim();
+                    return onlyPlanets.some(p => (p.coords || '').replace(/[\[\]]/g, '').trim() === cleanOrigin);
+                }
+                return false;
+            }
+            return true;
+        });
 
         const rates = settings || DEFAULT_RATES;
         const shipCosts: Record<number, any> = {};
         SHIP_DATA.forEach(s => shipCosts[s.id] = s.metadata?.cost);
 
-        let totalClaimedM = 0;
-        let totalClaimedC = 0;
-        let totalClaimedD = 0;
-        let totalClaimedShipMsu = 0;
-        let totalSpentLithium = 0;
-
-        const dailyYields: Record<number, { metal: number; crystal: number; deuterium: number; shipMsu: number; totalMsu: number }> = {};
+        const records: NormalizedAnomalySampleItem[] = [];
 
         missions.forEach(m => {
-            const waves = m.waves || [];
-            waves.forEach(w => {
-                const ts = w.claimedAt || m.updatedAt || m.createdAt || 0;
-                const dayKey = Math.floor(ts / (24 * 3600 * 1000));
-                if (!dailyYields[dayKey]) {
-                    dailyYields[dayKey] = { metal: 0, crystal: 0, deuterium: 0, shipMsu: 0, totalMsu: 0 };
-                }
+            // Deduplicate waves by waveNumber (preferring modal_confirmation), matching Anomalies.tsx
+            let uniqueWaves: AnomalyWaveReceipt[] = [];
+            if (m.waves && m.waves.length > 0) {
+                const map = new Map<number, AnomalyWaveReceipt>();
+                m.waves.forEach(w => {
+                    const cur = map.get(w.waveNumber);
+                    if (!cur || (w.claimMethod === 'modal_confirmation' && cur.claimMethod !== 'modal_confirmation')) {
+                        map.set(w.waveNumber, w);
+                    }
+                });
+                uniqueWaves = Array.from(map.values()).sort((a, b) => a.waveNumber - b.waveNumber);
+            }
 
-                const met = Number(w.metal) || 0;
-                const cry = Number(w.crystal) || 0;
-                const deut = Number(w.deuterium) || 0;
-                let shipMsu = 0;
-                if (w.ships) {
-                    Object.entries(w.ships).forEach(([sidStr, count]) => {
-                        const sid = parseInt(sidStr);
-                        const cost = shipCosts[sid];
-                        const num = Number(count) || 0;
-                        if (cost && num > 0) {
-                            const sCost = {
-                                metal: (Number(cost.metal) || 0) * num,
-                                crystal: (Number(cost.crystal) || 0) * num,
-                                deuterium: (Number(cost.deuterium) || 0) * num
-                            };
-                            shipMsu += calculateMSU(sCost, rates);
-                        }
-                    });
-                }
+            let met = 0;
+            let cry = 0;
+            let deut = 0;
+            let shipMsu = 0;
 
-                const resMsu = calculateMSU({ metal: met, crystal: cry, deuterium: deut }, rates);
-                const waveMsu = resMsu + shipMsu;
+            if (uniqueWaves.length > 0) {
+                uniqueWaves.forEach(w => {
+                    met += Number(w.metal) || 0;
+                    cry += Number(w.crystal) || 0;
+                    deut += Number(w.deuterium) || 0;
+                    if (w.ships) {
+                        Object.entries(w.ships).forEach(([sidStr, count]) => {
+                            const sid = parseInt(sidStr, 10);
+                            const cost = shipCosts[sid];
+                            const num = Number(count) || 0;
+                            if (cost && num > 0) {
+                                shipMsu += calculateMSU({
+                                    metal: (Number(cost.metal) || 0) * num,
+                                    crystal: (Number(cost.crystal) || 0) * num,
+                                    deuterium: (Number(cost.deuterium) || 0) * num
+                                }, rates);
+                            }
+                        });
+                    }
+                });
+            } else if (m.cumulativeRewards) {
+                met = Number(m.cumulativeRewards.metal) || 0;
+                cry = Number(m.cumulativeRewards.crystal) || 0;
+                deut = Number(m.cumulativeRewards.deuterium) || 0;
+            }
 
-                dailyYields[dayKey].metal += met;
-                dailyYields[dayKey].crystal += cry;
-                dailyYields[dayKey].deuterium += deut;
-                dailyYields[dayKey].shipMsu += shipMsu;
-                dailyYields[dayKey].totalMsu += waveMsu;
+            const computedResMsu = calculateMSU({ metal: met, crystal: cry, deuterium: deut }, rates);
+            const fallbackWaveMsu = uniqueWaves.length > 0
+                ? uniqueWaves.reduce((sum, w) => sum + (Number(w.msuValue) || 0), 0)
+                : (Number(m.totalClaimedMsu) || 0);
+            const waveGrossMsu = (computedResMsu + shipMsu) > 0 ? (computedResMsu + shipMsu) : fallbackWaveMsu;
 
-                totalClaimedM += met;
-                totalClaimedC += cry;
-                totalClaimedD += deut;
-                totalClaimedShipMsu += shipMsu;
-                totalSpentLithium += (Number(w.lithiumCost) || 0);
+            const debrisHarvests = m.debrisHarvests || [];
+            const debrisMsu = Number(m.totalDebrisHarvestedMsu) || debrisHarvests.reduce((sum, d) => sum + (Number(d.msuValue) || 0), 0);
+            const missionGrossMsu = waveGrossMsu + debrisMsu;
+
+            // Canonical lithium cost reconciliation (exact parity with Anomalies.tsx)
+            const canonicalWaveCost =
+                uniqueWaves.find(w => (w.lithiumCost || 0) >= 1000)?.lithiumCost ||
+                (m.completionLithiumCost && uniqueWaves.length > 0 ? Math.round(m.completionLithiumCost / uniqueWaves.length) : 0) ||
+                (m.totalLithiumBudget && (m.totalWaves || uniqueWaves.length) ? Math.round(m.totalLithiumBudget / (m.totalWaves || uniqueWaves.length)) : 0);
+
+            const wavesLithium = uniqueWaves.length > 0
+                ? uniqueWaves.reduce((sum, w) => {
+                    const cost = (w.lithiumCost && w.lithiumCost >= 1000)
+                        ? w.lithiumCost
+                        : (canonicalWaveCost > 0 ? canonicalWaveCost : (w.lithiumCost || 0));
+                    return sum + cost;
+                }, 0)
+                : (Number(m.totalClaimedLithium) || 0);
+            const completionLithium = Number(m.completionLithiumCost) || Number(m.totalClaimedLithium) || 0;
+            const missionLithium = (completionLithium > 0 && completionLithium > wavesLithium)
+                ? completionLithium
+                : wavesLithium;
+
+            if (missionLithium <= 0 || missionGrossMsu <= 0) return;
+
+            const rawTs = m.createdAt || m.spawnedTimestamp || m.updatedAt || 0;
+            const tsMs = rawTs > 1_000_000_000_000 ? rawTs : rawTs * 1000;
+
+            records.push({
+                tsMs,
+                metal: met,
+                crystal: cry,
+                deuterium: deut,
+                shipMsu,
+                grossMsu: missionGrossMsu,
+                lithium: missionLithium
             });
         });
 
-        const allDays = Object.values(dailyYields);
-        const bestDays = [...allDays].sort((a, b) => b.totalMsu - a.totalMsu).slice(0, 7);
-        const activeHours = Math.max(24, (bestDays.length || 1) * 24);
+        // Sort newest-first so slicing [0..X) always selects the most recent X qualifying anomalies
+        records.sort((a, b) => b.tsMs - a.tsMs);
+        return records;
+    }, [account?.playerId, account?.universe, liveAccount?.playerId, liveAccount?.universe, onlyPlanets, settings]) ?? [];
 
-        let sumMetal = 0, sumCrystal = 0, sumDeut = 0, sumShips = 0;
-        bestDays.forEach(d => {
-            sumMetal += d.metal;
-            sumCrystal += d.crystal;
-            sumDeut += d.deuterium;
-            sumShips += d.shipMsu;
-        });
+    // Detect if server/universe supports Orion / Anomaly update
+    useEffect(() => {
+        const checkAnomalySupport = async () => {
+            // 1. Authoritative positive evidence on this account's planets or logged anomalies
+            //    (cannot be clobbered by a stale flag or a non-Orion tab in another window)
+            const hasDbAnomalies = onlyPlanets.some((p: any) =>
+                p.iaScanner !== undefined ||
+                (Array.isArray(p.controlCenterBuildings) && p.controlCenterBuildings.length > 0) ||
+                (Array.isArray(p.facilities) && p.facilities.some((f: any) => f && (Number(f.id) === 45 || (Number(f.id) >= 4001 && Number(f.id) <= 4007))))
+            );
+            if (hasDbAnomalies || qualifyingAnomalyRecords.length > 0) {
+                setAnomaliesSupported(true);
+                return;
+            }
 
-        const totalClaimedMsu = calculateMSU({ metal: totalClaimedM, crystal: totalClaimedC, deuterium: totalClaimedD }, rates) + totalClaimedShipMsu;
-        const msuPerLithium = totalSpentLithium > 0 ? totalClaimedMsu / totalSpentLithium : 1.0;
+            const effAcc = liveAccount || account;
+            const effUni = effAcc?.universe ? cleanUniverseId(effAcc.universe) : '';
 
-        const basketTotal = totalClaimedMsu > 0 ? totalClaimedMsu : 1;
-        const rewardMix = {
-            metal: (calculateMSU({ metal: totalClaimedM, crystal: 0, deuterium: 0 }, rates)) / basketTotal,
-            crystal: (calculateMSU({ metal: 0, crystal: totalClaimedC, deuterium: 0 }, rates)) / basketTotal,
-            deuterium: (calculateMSU({ metal: 0, crystal: 0, deuterium: totalClaimedD }, rates)) / basketTotal,
-            ships: totalClaimedShipMsu / basketTotal
+            // 2. Universe + Player scoped flag in chrome.storage.local
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                const scopedKey = (effUni && effAcc?.playerId) ? `ognexus_has_anomalies_${effUni}_${effAcc.playerId}` : null;
+                const playerKey = effAcc?.playerId ? `ognexus_has_anomalies_${effAcc.playerId}` : 'ognexus_has_anomalies';
+                const keys = scopedKey ? [scopedKey, playerKey] : [playerKey];
+                const res = await chrome.storage.local.get(keys);
+                const supported = scopedKey && res[scopedKey] !== undefined
+                    ? res[scopedKey]
+                    : res[playerKey];
+                if (supported !== undefined) {
+                    setAnomaliesSupported(!!supported);
+                    return;
+                }
+            }
+
+            // 3. Account record flag
+            if (effAcc?.hasAnomalies !== undefined) {
+                setAnomaliesSupported(Boolean(effAcc.hasAnomalies));
+                return;
+            }
+
+            // 4. Legacy global fallback (only when no planet/account signal exists)
+            try {
+                const val = localStorage.getItem('ognexus_has_anomalies');
+                if (val !== null) {
+                    setAnomaliesSupported(val === 'true');
+                    return;
+                }
+            } catch (e) {}
+
+            setAnomaliesSupported(false);
         };
+        checkAnomalySupport();
+    }, [account?.playerId, account?.universe, account?.hasAnomalies, liveAccount?.playerId, liveAccount?.universe, liveAccount?.hasAnomalies, onlyPlanets, qualifyingAnomalyRecords.length]);
+
+    const summarizeAnomalySample = (
+        records: NormalizedAnomalySampleItem[],
+        sampleSize: AnomalySampleSize,
+        rates: any
+    ) => {
+        const sample = sampleSize === 'all' ? records : records.slice(0, sampleSize);
+        const totalMsu = sample.reduce((s, r) => s + r.grossMsu, 0);
+        const totalLithium = sample.reduce((s, r) => s + r.lithium, 0);
+        const totalMetal = sample.reduce((s, r) => s + r.metal, 0);
+        const totalCrystal = sample.reduce((s, r) => s + r.crystal, 0);
+        const totalDeut = sample.reduce((s, r) => s + r.deuterium, 0);
+        const totalShipMsu = sample.reduce((s, r) => s + r.shipMsu, 0);
+
+        const weightedYield = totalLithium > 0 ? totalMsu / totalLithium : null;
+        const hasHistory = weightedYield !== null && weightedYield > 0 && sample.length > 0;
+
+        // Calendar span from oldest mission in the sample to now (smooths out hoard-and-burst cycles)
+        const now = Date.now();
+        const oldestTsMs = sample.length > 0 ? sample[sample.length - 1].tsMs : now;
+        const spanHours = sample.length > 0 ? Math.max(24, (now - oldestTsMs) / (3600 * 1000)) : 0;
+        const spanDays = sample.length > 0 ? Math.max(1, Math.round(spanHours / 24)) : 0;
+
+        // Only allow calendar-averaged logged Lithium pace to raise Control Centre throughput
+        // once the sample covers at least 7 calendar days and >= 10 missions (guards against 1-day hoard dumps)
+        const loggedLithiumPerHour = (sample.length >= 10 && spanHours >= 168 && totalLithium > 0)
+            ? totalLithium / spanHours
+            : 0;
+
+        const resMsuTotal = calculateMSU({ metal: totalMetal, crystal: totalCrystal, deuterium: totalDeut }, rates);
+        const basketTotal = (resMsuTotal + totalShipMsu) > 0 ? (resMsuTotal + totalShipMsu) : 1;
+        const rewardMix = (resMsuTotal + totalShipMsu) > 0
+            ? {
+                metal: calculateMSU({ metal: totalMetal, crystal: 0, deuterium: 0 }, rates) / basketTotal,
+                crystal: calculateMSU({ metal: 0, crystal: totalCrystal, deuterium: 0 }, rates) / basketTotal,
+                deuterium: calculateMSU({ metal: 0, crystal: 0, deuterium: totalDeut }, rates) / basketTotal,
+                ships: totalShipMsu / basketTotal
+            }
+            : { metal: 0.45, crystal: 0.25, deuterium: 0.15, ships: 0.15 };
 
         return {
-            metal: sumMetal / activeHours,
-            crystal: sumCrystal / activeHours,
-            deuterium: sumDeut / activeHours,
-            ships: sumShips / activeHours,
-            msuPerLithium,
-            rewardMix
+            hourlyBaseline: {
+                metal: spanHours > 0 ? totalMetal / spanHours : 100000,
+                crystal: spanHours > 0 ? totalCrystal / spanHours : 50000,
+                deuterium: spanHours > 0 ? totalDeut / spanHours : 20000,
+                ships: spanHours > 0 ? totalShipMsu / spanHours : 50000
+            },
+            rewardMix,
+            weightedYield,
+            missionCount: sample.length,
+            totalAvailableCount: records.length,
+            spanDays,
+            loggedLithiumPerHour,
+            totalMsu,
+            totalLithium,
+            hasHistory
         };
-    }, [account?.playerId, settings]);
+    };
+
+    const activeSampleSize: AnomalySampleSize = lithiumValuation.sampleSize ?? DEFAULT_ANOMALY_SAMPLE_SIZE;
+
+    const anomalyHistory = useMemo(
+        () => summarizeAnomalySample(qualifyingAnomalyRecords, activeSampleSize, settings || DEFAULT_RATES),
+        [qualifyingAnomalyRecords, activeSampleSize, settings]
+    );
+
+    const draftAutoSummary = useMemo(
+        () => summarizeAnomalySample(qualifyingAnomalyRecords, draftSampleSize, settings || DEFAULT_RATES),
+        [qualifyingAnomalyRecords, draftSampleSize, settings]
+    );
+
+    // Smooth counting animation for the Auto MSU/Lithium preview whenever history window changes
+    useEffect(() => {
+        if (!isLithiumModalOpen) {
+            prevAutoYieldRef.current = null;
+            return;
+        }
+        const targetVal = draftAutoSummary.hasHistory && draftAutoSummary.weightedYield
+            ? draftAutoSummary.weightedYield
+            : DEFAULT_LITHIUM_MSU_FALLBACK;
+
+        const fromVal = prevAutoYieldRef.current;
+        prevAutoYieldRef.current = targetVal;
+
+        if (fromVal === null || Math.abs(fromVal - targetVal) < 0.005) {
+            setAnimatedAutoYield(targetVal);
+            return;
+        }
+
+        const durationMs = 420;
+        const startTime = performance.now();
+        let rafId = 0;
+
+        const tick = (now: number) => {
+            const t = Math.min(1, (now - startTime) / durationMs);
+            const eased = 1 - Math.pow(1 - t, 3); // cubic ease-out
+            setAnimatedAutoYield(t >= 1 ? targetVal : fromVal + (targetVal - fromVal) * eased);
+            if (t < 1) {
+                rafId = requestAnimationFrame(tick);
+            }
+        };
+        rafId = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(rafId);
+    }, [isLithiumModalOpen, draftAutoSummary.hasHistory, draftAutoSummary.weightedYield]);
+
+    const effectiveMsuPerLithium = useMemo(() => {
+        if (lithiumValuation.mode === 'custom' && Number.isFinite(lithiumValuation.customValue) && lithiumValuation.customValue > 0) {
+            return lithiumValuation.customValue;
+        }
+        if (anomalyHistory.hasHistory && anomalyHistory.weightedYield && anomalyHistory.weightedYield > 0) {
+            return anomalyHistory.weightedYield;
+        }
+        return DEFAULT_LITHIUM_MSU_FALLBACK;
+    }, [lithiumValuation.mode, lithiumValuation.customValue, anomalyHistory]);
+
+    const anomalyAverages = useMemo<AnomalyAverages | undefined>(() => {
+        return {
+            metal: anomalyHistory.hourlyBaseline.metal,
+            crystal: anomalyHistory.hourlyBaseline.crystal,
+            deuterium: anomalyHistory.hourlyBaseline.deuterium,
+            ships: anomalyHistory.hourlyBaseline.ships,
+            msuPerLithium: effectiveMsuPerLithium,
+            rewardMix: anomalyHistory.rewardMix,
+            loggedLithiumPerHour: anomalyHistory.loggedLithiumPerHour
+        };
+    }, [anomalyHistory, effectiveMsuPerLithium]);
+
+    // Persist fresh Last-X auto-calculated metadata to chrome.storage.local (keyed by universe+playerId)
+    // for Overseer / Terminal sync without touching user's chosen mode, sampleSize, or customValue.
+    useEffect(() => {
+        if (!anomalyHistory.hasHistory) return;
+        const effectiveAcc = liveAccount || account;
+        const accUni = effectiveAcc?.universe ? cleanUniverseId(effectiveAcc.universe) : '';
+        const accPid = effectiveAcc?.playerId ? String(effectiveAcc.playerId).trim() : '';
+        const accKey = accUni && accPid ? `${accUni}_${accPid}` : (accPid || accUni || 'default');
+
+        const syncAutoMeta = async () => {
+            try {
+                let existing: LithiumValuationSettings = {
+                    mode: 'auto',
+                    customValue: DEFAULT_LITHIUM_MSU_FALLBACK,
+                    sampleSize: DEFAULT_ANOMALY_SAMPLE_SIZE
+                };
+                if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+                    const res = await chrome.storage.local.get(LITHIUM_VALUATION_STORAGE_KEY);
+                    if (res && res[LITHIUM_VALUATION_STORAGE_KEY]) {
+                        existing = { ...existing, ...res[LITHIUM_VALUATION_STORAGE_KEY] };
+                    }
+                    const next: LithiumValuationSettings = {
+                        ...existing,
+                        lastAuto30dAvg: anomalyHistory.weightedYield,
+                        lastAutoActiveDays: anomalyHistory.spanDays,
+                        lastLoggedLithiumPerHour: anomalyHistory.loggedLithiumPerHour,
+                        lastHourlyBaseline: anomalyHistory.hourlyBaseline,
+                        lastRewardMix: anomalyHistory.rewardMix,
+                        autoByAccount: {
+                            ...(existing.autoByAccount || {}),
+                            [accKey]: {
+                                weighted30dYield: anomalyHistory.weightedYield,
+                                activeDaysCount: anomalyHistory.spanDays,
+                                sampleCount: anomalyHistory.missionCount,
+                                spanDays: anomalyHistory.spanDays,
+                                loggedLithiumPerHour: anomalyHistory.loggedLithiumPerHour,
+                                hourlyBaseline: anomalyHistory.hourlyBaseline,
+                                rewardMix: anomalyHistory.rewardMix
+                            }
+                        }
+                    };
+                    await chrome.storage.local.set({ [LITHIUM_VALUATION_STORAGE_KEY]: next });
+                }
+            } catch {
+                // Ignore storage sync errors
+            }
+        };
+        syncAutoMeta();
+    }, [anomalyHistory, account?.playerId, account?.universe, liveAccount?.playerId, liveAccount?.universe]);
+
+    const saveLithiumValuation = async (mode: 'auto' | 'custom', customValue: number, sampleSize: AnomalySampleSize) => {
+        const safeCustom = Number.isFinite(customValue) && customValue > 0 ? Number(customValue.toFixed(2)) : DEFAULT_LITHIUM_MSU_FALLBACK;
+        const effectiveAcc = liveAccount || account;
+        const accUni = effectiveAcc?.universe ? cleanUniverseId(effectiveAcc.universe) : '';
+        const accPid = effectiveAcc?.playerId ? String(effectiveAcc.playerId).trim() : '';
+        const accKey = accUni && accPid ? `${accUni}_${accPid}` : (accPid || accUni || 'default');
+        const nextSummary = summarizeAnomalySample(qualifyingAnomalyRecords, sampleSize, settings || DEFAULT_RATES);
+
+        let existingAutoMap = lithiumValuation.autoByAccount || {};
+        try {
+            if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+                const res = await chrome.storage.local.get(LITHIUM_VALUATION_STORAGE_KEY);
+                if (res?.[LITHIUM_VALUATION_STORAGE_KEY]?.autoByAccount) {
+                    existingAutoMap = res[LITHIUM_VALUATION_STORAGE_KEY].autoByAccount;
+                }
+            }
+        } catch {
+            // Ignore
+        }
+
+        const payload: LithiumValuationSettings = {
+            mode,
+            customValue: safeCustom,
+            sampleSize,
+            lastAuto30dAvg: nextSummary.weightedYield,
+            lastAutoActiveDays: nextSummary.spanDays,
+            lastLoggedLithiumPerHour: nextSummary.loggedLithiumPerHour,
+            lastHourlyBaseline: nextSummary.hourlyBaseline,
+            lastRewardMix: nextSummary.rewardMix,
+            autoByAccount: nextSummary.hasHistory
+                ? {
+                    ...existingAutoMap,
+                    [accKey]: {
+                        weighted30dYield: nextSummary.weightedYield,
+                        activeDaysCount: nextSummary.spanDays,
+                        sampleCount: nextSummary.missionCount,
+                        spanDays: nextSummary.spanDays,
+                        loggedLithiumPerHour: nextSummary.loggedLithiumPerHour,
+                        hourlyBaseline: nextSummary.hourlyBaseline,
+                        rewardMix: nextSummary.rewardMix
+                    }
+                }
+                : existingAutoMap,
+            updatedAt: Date.now()
+        };
+        setLithiumValuation(payload);
+        try {
+            localStorage.setItem(LITHIUM_VALUATION_STORAGE_KEY, JSON.stringify(payload));
+        } catch {
+            // Ignore
+        }
+        try {
+            if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+                await chrome.storage.local.set({ [LITHIUM_VALUATION_STORAGE_KEY]: payload });
+            }
+        } catch {
+            // Ignore
+        }
+    };
+
+    const openLithiumModal = () => {
+        setDraftLithiumMode(lithiumValuation.mode);
+        setDraftSampleSize(activeSampleSize);
+        const initialInput = lithiumValuation.mode === 'custom'
+            ? lithiumValuation.customValue
+            : (anomalyHistory.weightedYield
+                ? Number(anomalyHistory.weightedYield.toFixed(1))
+                : lithiumValuation.customValue || DEFAULT_LITHIUM_MSU_FALLBACK);
+        setDraftCustomInput(String(initialInput));
+        setIsLithiumModalOpen(true);
+    };
 
     useEffect(() => {
         const calculate = async () => {
@@ -894,40 +1255,124 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
                             { id: AmortizationType.PlasmaTechnology, label: 'Plasma Technology', sub: 'Global Empire Bonus', icon: <Zap size={16} /> },
                             { id: AmortizationType.Astrophysics, label: 'Astrophysics (New Colony)', sub: 'Colony Expansion & Expeditions', icon: <Rocket size={16} /> },
                             ...(anomaliesSupported ? [{ id: AmortizationType.AnomalyBuildings, label: 'Anomaly Buildings', sub: 'Scanner & Orion Control Centre', icon: <Radio size={16} /> }] : []),
-                        ].map(f => (
-                            <motion.button
-                                whileHover={{ scale: 1.01, background: 'rgba(255,255,255,0.05)' }}
-                                whileTap={{ scale: 0.99 }}
-                                key={f.id}
-                                onClick={() => toggleFilter(f.id)}
-                                style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '14px',
-                                    padding: '14px',
-                                    borderRadius: '20px',
-                                    background: filters[f.id] ? 'rgba(0, 242, 255, 0.05)' : 'rgba(255,255,255,0.02)',
-                                    border: `1px solid ${filters[f.id] ? THEME_CYAN + '44' : 'rgba(255,255,255,0.05)'}`,
-                                    color: filters[f.id] ? '#fff' : 'rgba(255,255,255,0.3)',
-                                    cursor: 'pointer',
-                                    transition: 'all 0.3s',
-                                    textAlign: 'left'
-                                }}
-                            >
-                                <div style={{
-                                    padding: '10px',
-                                    borderRadius: '14px',
-                                    background: filters[f.id] ? THEME_CYAN : 'rgba(255,255,255,0.05)',
-                                    color: filters[f.id] ? '#000' : 'inherit'
-                                }}>
-                                    {f.icon}
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontSize: '13px', fontWeight: 900 }}>{f.label}</span>
-                                </div>
-                                {filters[f.id] && <CheckCircle2 size={16} color={THEME_CYAN} style={{ marginLeft: 'auto' }} />}
-                            </motion.button>
-                        ))}
+                        ].map(f => {
+                            const isAnomalyCard = f.id === AmortizationType.AnomalyBuildings;
+                            const recentYield = anomalyHistory.hasHistory && anomalyHistory.weightedYield
+                                ? `${anomalyHistory.weightedYield.toFixed(1)}x`
+                                : null;
+                            const sampleLabel = activeSampleSize === 'all' ? 'All' : `Last ${activeSampleSize}`;
+                            const isCustomMode = lithiumValuation.mode === 'custom';
+
+                            return (
+                                <motion.div
+                                    role="button"
+                                    tabIndex={0}
+                                    whileHover={{ scale: 1.01, background: 'rgba(255,255,255,0.05)' }}
+                                    whileTap={{ scale: 0.99 }}
+                                    key={f.id}
+                                    onClick={() => toggleFilter(f.id)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            toggleFilter(f.id);
+                                        }
+                                    }}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '14px',
+                                        padding: '14px',
+                                        borderRadius: '20px',
+                                        background: filters[f.id] ? 'rgba(0, 242, 255, 0.05)' : 'rgba(255,255,255,0.02)',
+                                        border: `1px solid ${filters[f.id] ? THEME_CYAN + '44' : 'rgba(255,255,255,0.05)'}`,
+                                        color: filters[f.id] ? '#fff' : 'rgba(255,255,255,0.3)',
+                                        cursor: 'pointer',
+                                        transition: 'all 0.3s',
+                                        textAlign: 'left',
+                                        userSelect: 'none'
+                                    }}
+                                >
+                                    <div style={{
+                                        padding: '10px',
+                                        borderRadius: '14px',
+                                        background: filters[f.id] ? THEME_CYAN : 'rgba(255,255,255,0.05)',
+                                        color: filters[f.id] ? '#000' : 'inherit',
+                                        flexShrink: 0
+                                    }}>
+                                        {f.icon}
+                                    </div>
+                                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+                                        <span style={{ fontSize: '13px', fontWeight: 900 }}>{f.label}</span>
+                                        {isAnomalyCard && (
+                                            <span style={{
+                                                fontSize: '10.5px',
+                                                fontWeight: 700,
+                                                marginTop: '2px',
+                                                color: filters[f.id] ? 'rgba(148, 163, 184, 0.95)' : 'rgba(255,255,255,0.28)',
+                                                whiteSpace: 'nowrap',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                fontVariantNumeric: 'tabular-nums'
+                                            }}>
+                                                {isCustomMode ? (
+                                                    <>
+                                                        <span style={{ color: filters[f.id] ? '#fbbf24' : 'inherit' }}>
+                                                            Custom {effectiveMsuPerLithium.toFixed(1)}x
+                                                        </span>
+                                                        <span style={{ opacity: 0.55 }}> · </span>
+                                                        <span>{sampleLabel}: {recentYield || '—'}</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <span>{sampleLabel} MSU/Lith: </span>
+                                                        <span style={{ color: filters[f.id] ? '#34d399' : 'inherit' }}>
+                                                            {recentYield || `${DEFAULT_LITHIUM_MSU_FALLBACK}x (default)`}
+                                                        </span>
+                                                    </>
+                                                )}
+                                            </span>
+                                        )}
+                                    </div>
+                                    {isAnomalyCard && (
+                                        <button
+                                            type="button"
+                                            title="Configure Anomaly MSU / Lithium Valuation"
+                                            aria-label="Configure Anomaly MSU / Lithium Valuation"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                openLithiumModal();
+                                            }}
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px',
+                                                padding: '5px 8px',
+                                                borderRadius: '999px',
+                                                background: isCustomMode ? 'rgba(251, 191, 36, 0.14)' : 'rgba(255, 255, 255, 0.06)',
+                                                border: `1px solid ${isCustomMode ? 'rgba(251, 191, 36, 0.42)' : 'rgba(255, 255, 255, 0.14)'}`,
+                                                color: isCustomMode ? '#fbbf24' : '#cbd5e1',
+                                                cursor: 'pointer',
+                                                flexShrink: 0,
+                                                transition: 'all 0.2s ease'
+                                            }}
+                                            onMouseEnter={(e) => {
+                                                e.currentTarget.style.background = isCustomMode ? 'rgba(251, 191, 36, 0.24)' : 'rgba(0, 242, 255, 0.16)';
+                                                e.currentTarget.style.borderColor = isCustomMode ? 'rgba(251, 191, 36, 0.7)' : 'rgba(0, 242, 255, 0.5)';
+                                                e.currentTarget.style.color = isCustomMode ? '#fde68a' : '#fff';
+                                            }}
+                                            onMouseLeave={(e) => {
+                                                e.currentTarget.style.background = isCustomMode ? 'rgba(251, 191, 36, 0.14)' : 'rgba(255, 255, 255, 0.06)';
+                                                e.currentTarget.style.borderColor = isCustomMode ? 'rgba(251, 191, 36, 0.42)' : 'rgba(255, 255, 255, 0.14)';
+                                                e.currentTarget.style.color = isCustomMode ? '#fbbf24' : '#cbd5e1';
+                                            }}
+                                        >
+                                            <Settings size={13} />
+                                        </button>
+                                    )}
+                                    {filters[f.id] && <CheckCircle2 size={16} color={THEME_CYAN} style={{ marginLeft: isAnomalyCard ? '2px' : 'auto', flexShrink: 0 }} />}
+                                </motion.div>
+                            );
+                        })}
                     </div>
                 </motion.div>
                 </div>
@@ -1248,7 +1693,7 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
                                                 letterSpacing: '0.02em',
                                                 lineHeight: 1.3
                                             }}>
-                                                Package: Astro + Mines (M{item.details.avgMineLevels.metal}/C{item.details.avgMineLevels.crystal}/D{item.details.avgMineLevels.deuterium}) + LF + Colony Ship
+                                                Package: Astro + Mines (M{item.details.avgMineLevels.metal}/C{item.details.avgMineLevels.crystal}/D{item.details.avgMineLevels.deuterium}) + LF{item.details.costBreakdown?.orionCost ? ' + Orion' : ''} + Colony Ship
                                             </div>
                                         )}
                                     </div>
@@ -1303,6 +1748,442 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
                 </div>
             </div>
             </div>
+
+            {/* ANOMALY LITHIUM VALUATION SETTINGS MODAL */}
+            <AnimatePresence>
+                {isLithiumModalOpen && (() => {
+                    const parsedCustom = parseFloat(draftCustomInput.replace(',', '.'));
+                    const isCustomValid = Number.isFinite(parsedCustom) && parsedCustom > 0 && parsedCustom <= 10000;
+                    const canSave = draftLithiumMode === 'auto' || isCustomValid;
+                    const autoYield = draftAutoSummary.hasHistory && draftAutoSummary.weightedYield
+                        ? draftAutoSummary.weightedYield
+                        : null;
+                    const draftCount = draftAutoSummary.missionCount;
+                    const draftSpanDays = draftAutoSummary.spanDays;
+
+                    return (
+                        <motion.div
+                            key="lithium-valuation-backdrop"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            onClick={() => setIsLithiumModalOpen(false)}
+                            style={{
+                                position: 'fixed',
+                                inset: 0,
+                                background: 'rgba(2, 6, 16, 0.80)',
+                                backdropFilter: 'blur(10px)',
+                                WebkitBackdropFilter: 'blur(10px)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                zIndex: 9999,
+                                padding: '20px'
+                            }}
+                        >
+                            <motion.div
+                                initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                                animate={{ opacity: 1, scale: 1, y: 0 }}
+                                exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                    width: '100%',
+                                    maxWidth: '520px',
+                                    background: 'linear-gradient(180deg, rgba(14, 22, 39, 0.98) 0%, rgba(7, 12, 24, 0.99) 100%)',
+                                    border: '1px solid rgba(0, 242, 255, 0.22)',
+                                    borderRadius: '20px',
+                                    boxShadow: '0 32px 72px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+                                    overflow: 'hidden'
+                                }}
+                            >
+                                {/* Modal Header */}
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '20px 24px 16px',
+                                    borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                        <div style={{
+                                            width: '38px',
+                                            height: '38px',
+                                            borderRadius: '12px',
+                                            background: 'rgba(0, 242, 255, 0.10)',
+                                            border: '1px solid rgba(0, 242, 255, 0.30)',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            color: THEME_CYAN,
+                                            flexShrink: 0
+                                        }}>
+                                            <Radio size={18} />
+                                        </div>
+                                        <div>
+                                            <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 900, color: '#f8fafc', letterSpacing: '-0.015em' }}>
+                                                Anomaly Lithium Valuation
+                                            </h3>
+                                            <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#94a3b8', lineHeight: 1.35 }}>
+                                                Used for both Interstellar Anomaly Scanner &amp; Control Centre ROI.
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        aria-label="Close"
+                                        onClick={() => setIsLithiumModalOpen(false)}
+                                        style={{
+                                            background: 'rgba(255, 255, 255, 0.04)',
+                                            border: '1px solid rgba(255, 255, 255, 0.10)',
+                                            borderRadius: '10px',
+                                            color: '#94a3b8',
+                                            width: '32px',
+                                            height: '32px',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.15s ease'
+                                        }}
+                                        onMouseEnter={(e) => {
+                                            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.10)';
+                                            e.currentTarget.style.color = '#f8fafc';
+                                        }}
+                                        onMouseLeave={(e) => {
+                                            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
+                                            e.currentTarget.style.color = '#94a3b8';
+                                        }}
+                                    >
+                                        <X size={15} />
+                                    </button>
+                                </div>
+
+                                {/* Modal Body */}
+                                <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                                    {/* Option 1: Auto Last-X Anomalies Weighted Avg */}
+                                    <div
+                                        role="radio"
+                                        aria-checked={draftLithiumMode === 'auto'}
+                                        tabIndex={0}
+                                        onClick={() => setDraftLithiumMode('auto')}
+                                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDraftLithiumMode('auto'); } }}
+                                        style={{
+                                            padding: '16px 18px',
+                                            borderRadius: '15px',
+                                            cursor: 'pointer',
+                                            background: draftLithiumMode === 'auto'
+                                                ? 'linear-gradient(180deg, rgba(52, 211, 153, 0.10) 0%, rgba(16, 185, 129, 0.04) 100%)'
+                                                : 'rgba(255, 255, 255, 0.02)',
+                                            border: `1px solid ${draftLithiumMode === 'auto' ? 'rgba(52, 211, 153, 0.45)' : 'rgba(255, 255, 255, 0.07)'}`,
+                                            boxShadow: draftLithiumMode === 'auto' ? 'inset 0 1px 0 rgba(52, 211, 153, 0.16)' : 'none',
+                                            opacity: draftLithiumMode === 'auto' ? 1 : 0.82,
+                                            transition: 'all 0.2s ease'
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                                                {draftLithiumMode === 'auto'
+                                                    ? <CheckCircle2 size={17} color="#34d399" style={{ flexShrink: 0 }} />
+                                                    : <Circle size={17} color="#64748b" style={{ flexShrink: 0 }} />}
+                                                <div style={{ minWidth: 0 }}>
+                                                    <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.01em' }}>
+                                                        Auto — Past {draftSampleSize === 'all' ? 'All' : draftSampleSize} Anomalies
+                                                    </div>
+                                                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                                                        {autoYield !== null
+                                                            ? `Weighted avg across ${draftCount} logged ${draftCount === 1 ? 'mission' : 'missions'} (${draftSpanDays}d span)`
+                                                            : `No logged anomalies yet — uses ${DEFAULT_LITHIUM_MSU_FALLBACK}x default`}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'baseline',
+                                                gap: '5px',
+                                                padding: '5px 10px',
+                                                borderRadius: '10px',
+                                                background: autoYield !== null ? 'rgba(16, 185, 129, 0.12)' : 'rgba(255, 255, 255, 0.04)',
+                                                border: `1px solid ${autoYield !== null ? 'rgba(52, 211, 153, 0.28)' : 'rgba(255, 255, 255, 0.08)'}`,
+                                                flexShrink: 0
+                                            }}>
+                                                <span style={{
+                                                    fontSize: '16px',
+                                                    fontWeight: 900,
+                                                    color: autoYield !== null ? '#34d399' : '#94a3b8',
+                                                    fontVariantNumeric: 'tabular-nums',
+                                                    whiteSpace: 'nowrap',
+                                                    letterSpacing: '-0.02em'
+                                                }}>
+                                                    {animatedAutoYield.toFixed(1)}x
+                                                </span>
+                                                <span style={{
+                                                    fontSize: '10px',
+                                                    fontWeight: 700,
+                                                    color: autoYield !== null ? 'rgba(110, 231, 183, 0.78)' : '#64748b',
+                                                    whiteSpace: 'nowrap'
+                                                }}>
+                                                    MSU/Lithium
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {/* History Window — Single-Line Segmented Bar */}
+                                        <div
+                                            onClick={(e) => e.stopPropagation()}
+                                            style={{ marginTop: '14px', paddingLeft: '27px', display: 'flex', flexDirection: 'column', gap: '6px' }}
+                                        >
+                                            <span style={{
+                                                fontSize: '10px',
+                                                fontWeight: 800,
+                                                color: '#64748b',
+                                                textTransform: 'uppercase',
+                                                letterSpacing: '0.08em'
+                                            }}>
+                                                History Window
+                                            </span>
+                                            <div style={{
+                                                display: 'grid',
+                                                gridTemplateColumns: 'repeat(4, 1fr)',
+                                                gap: '4px',
+                                                padding: '3px',
+                                                borderRadius: '11px',
+                                                background: 'rgba(2, 6, 23, 0.65)',
+                                                border: '1px solid rgba(255, 255, 255, 0.07)'
+                                            }}>
+                                                {([25, 50, 100, 'all'] as AnomalySampleSize[]).map(sz => {
+                                                    const isSelected = draftSampleSize === sz && draftLithiumMode === 'auto';
+                                                    return (
+                                                        <button
+                                                            key={String(sz)}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setDraftLithiumMode('auto');
+                                                                setDraftSampleSize(sz);
+                                                            }}
+                                                            style={{
+                                                                padding: '6px 6px',
+                                                                borderRadius: '8px',
+                                                                fontSize: '11px',
+                                                                fontWeight: 800,
+                                                                cursor: 'pointer',
+                                                                whiteSpace: 'nowrap',
+                                                                textAlign: 'center',
+                                                                fontVariantNumeric: 'tabular-nums',
+                                                                transition: 'all 0.18s ease',
+                                                                background: isSelected ? 'rgba(52, 211, 153, 0.20)' : 'transparent',
+                                                                border: `1px solid ${isSelected ? 'rgba(52, 211, 153, 0.50)' : 'transparent'}`,
+                                                                color: isSelected ? '#6ee7b7' : '#94a3b8'
+                                                            }}
+                                                        >
+                                                            {sz === 'all' ? `All (${qualifyingAnomalyRecords.length})` : `Last ${sz}`}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Option 2: Custom MSU/Lithium */}
+                                    <div
+                                        role="radio"
+                                        aria-checked={draftLithiumMode === 'custom'}
+                                        tabIndex={0}
+                                        onClick={() => setDraftLithiumMode('custom')}
+                                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDraftLithiumMode('custom'); } }}
+                                        style={{
+                                            padding: '16px 18px',
+                                            borderRadius: '15px',
+                                            cursor: 'pointer',
+                                            background: draftLithiumMode === 'custom'
+                                                ? 'linear-gradient(180deg, rgba(251, 191, 36, 0.10) 0%, rgba(245, 158, 11, 0.04) 100%)'
+                                                : 'rgba(255, 255, 255, 0.02)',
+                                            border: `1px solid ${draftLithiumMode === 'custom' ? 'rgba(251, 191, 36, 0.48)' : 'rgba(255, 255, 255, 0.07)'}`,
+                                            boxShadow: draftLithiumMode === 'custom' ? 'inset 0 1px 0 rgba(251, 191, 36, 0.16)' : 'none',
+                                            opacity: draftLithiumMode === 'custom' ? 1 : 0.82,
+                                            transition: 'all 0.2s ease'
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                            {draftLithiumMode === 'custom'
+                                                ? <CheckCircle2 size={17} color="#fbbf24" style={{ flexShrink: 0 }} />
+                                                : <Circle size={17} color="#64748b" style={{ flexShrink: 0 }} />}
+                                            <div>
+                                                <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.01em' }}>
+                                                    Custom MSU/Lithium
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                                                    Override with your own expected MSU/Lithium (e.g. 20x).
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div
+                                            onClick={(e) => e.stopPropagation()}
+                                            style={{ marginTop: '13px', paddingLeft: '27px', display: 'flex', flexDirection: 'column', gap: '10px' }}
+                                        >
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                                <input
+                                                    type="number"
+                                                    min="0.1"
+                                                    max="10000"
+                                                    step="0.5"
+                                                    value={draftCustomInput}
+                                                    onFocus={() => setDraftLithiumMode('custom')}
+                                                    onChange={(e) => {
+                                                        setDraftLithiumMode('custom');
+                                                        setDraftCustomInput(e.target.value);
+                                                    }}
+                                                    style={{
+                                                        width: '124px',
+                                                        padding: '8px 12px',
+                                                        borderRadius: '10px',
+                                                        background: 'rgba(2, 6, 23, 0.85)',
+                                                        border: `1px solid ${
+                                                            draftLithiumMode === 'custom' && !isCustomValid
+                                                                ? '#f43f5e'
+                                                                : (draftLithiumMode === 'custom' ? 'rgba(251, 191, 36, 0.45)' : 'rgba(255, 255, 255, 0.14)')
+                                                        }`,
+                                                        color: '#f8fafc',
+                                                        fontSize: '14.5px',
+                                                        fontWeight: 800,
+                                                        fontVariantNumeric: 'tabular-nums',
+                                                        outline: 'none',
+                                                        transition: 'border-color 0.15s ease'
+                                                    }}
+                                                />
+                                                <span style={{ fontSize: '12px', fontWeight: 700, color: '#94a3b8' }}>
+                                                    MSU/Lithium
+                                                </span>
+                                            </div>
+
+                                            {/* Quick Presets */}
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'nowrap' }}>
+                                                {[10, 15, 20, 25, 30].map(preset => {
+                                                    const isSelected = draftLithiumMode === 'custom' && Math.abs(parsedCustom - preset) < 0.001;
+                                                    return (
+                                                        <button
+                                                            key={preset}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setDraftLithiumMode('custom');
+                                                                setDraftCustomInput(String(preset));
+                                                            }}
+                                                            style={{
+                                                                flex: 1,
+                                                                padding: '5px 0',
+                                                                borderRadius: '8px',
+                                                                fontSize: '11px',
+                                                                fontWeight: 800,
+                                                                cursor: 'pointer',
+                                                                fontVariantNumeric: 'tabular-nums',
+                                                                transition: 'all 0.15s ease',
+                                                                background: isSelected ? 'rgba(251, 191, 36, 0.22)' : 'rgba(255, 255, 255, 0.04)',
+                                                                border: `1px solid ${isSelected ? 'rgba(251, 191, 36, 0.55)' : 'rgba(255, 255, 255, 0.09)'}`,
+                                                                color: isSelected ? '#fde68a' : '#cbd5e1'
+                                                            }}
+                                                        >
+                                                            {preset}x
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+
+                                            {draftLithiumMode === 'custom' && !isCustomValid && (
+                                                <div style={{ fontSize: '11px', color: '#f43f5e', fontWeight: 600 }}>
+                                                    Enter a valid number greater than 0 (up to 10,000).
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Modal Footer */}
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '14px 24px 18px',
+                                    borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                                    background: 'rgba(2, 6, 18, 0.52)'
+                                }}>
+                                    <div>
+                                        {lithiumValuation.mode === 'custom' && (
+                                            <button
+                                                type="button"
+                                                onClick={async () => {
+                                                    await saveLithiumValuation('auto', lithiumValuation.customValue, DEFAULT_ANOMALY_SAMPLE_SIZE);
+                                                    setIsLithiumModalOpen(false);
+                                                }}
+                                                style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '6px',
+                                                    padding: '8px 12px',
+                                                    borderRadius: '10px',
+                                                    background: 'rgba(255, 255, 255, 0.04)',
+                                                    border: '1px solid rgba(255, 255, 255, 0.10)',
+                                                    color: '#94a3b8',
+                                                    fontSize: '12px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                    transition: 'all 0.15s ease'
+                                                }}
+                                            >
+                                                <RotateCcw size={13} />
+                                                Reset to Auto
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsLithiumModalOpen(false)}
+                                            style={{
+                                                padding: '8px 14px',
+                                                borderRadius: '10px',
+                                                background: 'transparent',
+                                                border: '1px solid rgba(255, 255, 255, 0.12)',
+                                                color: '#94a3b8',
+                                                fontSize: '12px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                                transition: 'all 0.15s ease'
+                                            }}
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={!canSave}
+                                            onClick={async () => {
+                                                if (!canSave) return;
+                                                const nextCustom = isCustomValid ? parsedCustom : lithiumValuation.customValue;
+                                                await saveLithiumValuation(draftLithiumMode, nextCustom, draftSampleSize);
+                                                setIsLithiumModalOpen(false);
+                                            }}
+                                            style={{
+                                                padding: '8px 18px',
+                                                borderRadius: '10px',
+                                                background: canSave ? THEME_CYAN : 'rgba(255, 255, 255, 0.08)',
+                                                border: 'none',
+                                                color: canSave ? '#04111d' : '#64748b',
+                                                fontSize: '12px',
+                                                fontWeight: 900,
+                                                cursor: canSave ? 'pointer' : 'not-allowed',
+                                                boxShadow: canSave ? '0 0 18px rgba(0, 242, 255, 0.25)' : 'none',
+                                                transition: 'all 0.15s ease'
+                                            }}
+                                        >
+                                            Save &amp; Recalculate
+                                        </button>
+                                    </div>
+                                </div>
+                            </motion.div>
+                        </motion.div>
+                    );
+                })()}
+            </AnimatePresence>
 
             <style>{`
                 .intelligence-track::-webkit-scrollbar { width: 6px; }

@@ -4,18 +4,20 @@ import {
   AssistantSettings,
   SnoozeRecord,
   DiscoveredDebrisField,
+  getDebrisFieldsStorageKey,
   AssistantDomainId,
   AssistantSubCategoryId,
   OVERSEER_TAXONOMY
 } from './types';
 import { getStoredImportExportInfo } from './importExport';
-import { getPlanetTechMultiplier, rankAmortizationItems, AmortizationType, DEFAULT_RATES, formatROI, getItemIcon, findMatchingQueueItem, AMORTIZATION_TABLE, getCollectorClassBoost } from '../../utils/amortizationCalc';
+import { getPlanetTechMultiplier, rankAmortizationItems, AmortizationType, DEFAULT_RATES, formatROI, getItemIcon, findMatchingQueueItem, AMORTIZATION_TABLE, getCollectorClassBoost, DEFAULT_LITHIUM_MSU_FALLBACK, LITHIUM_VALUATION_STORAGE_KEY, LithiumValuationSettings, AnomalyAverages } from '../../utils/amortizationCalc';
 import { getStoredFleetMovements, countActiveMissions, FleetMovementsData } from '../fleetMovement';
 import { SHIP_DATA } from '../../db/staticData';
 import { getProductionBoosters } from '../../utils/items';
 import { getStoredPlayerInventory } from '../inventory';
 import { getStoredProductionQueue, pruneExpiredProductionQueue } from '../productionQueue';
 import { getInventoryMeta } from '../syncState';
+import { cleanUniverseId } from '../../utils/universe';
 
 export { formatROI };
 
@@ -423,8 +425,8 @@ export async function evaluateAllNotifications(playerId: string): Promise<Assist
   const planetTodoNotes = await evaluatePlanetAmortizationTodos(planets, effectiveAccount, todoProjects, settings);
   notifications.push(...planetTodoNotes);
 
-  // Galaxy Debris Field Opportunities (scanned via Galaxy view)
-  const debrisNotes = await evaluateDebrisOpportunities(settings);
+  // Galaxy Debris Field Opportunities (scanned via Galaxy view, scoped by universe + playerId)
+  const debrisNotes = await evaluateDebrisOpportunities(effectiveAccount, settings);
   notifications.push(...debrisNotes);
 
   // Today's Expedition Yield Summary (Intel)
@@ -1111,7 +1113,44 @@ async function evaluateAmortization(
       [AmortizationType.AnomalyBuildings]: anomaliesSupported
     };
 
-    const items = rankAmortizationItems(validPlanets, account, filters, rates || DEFAULT_RATES, 1, expoAverages);
+    let anomalyAverages: AnomalyAverages | undefined = undefined;
+    if (anomaliesSupported) {
+      let storedVal: LithiumValuationSettings | null = null;
+      try {
+        const res = await chrome.storage.local.get(LITHIUM_VALUATION_STORAGE_KEY);
+        if (res && res[LITHIUM_VALUATION_STORAGE_KEY]) {
+          storedVal = res[LITHIUM_VALUATION_STORAGE_KEY] as LithiumValuationSettings;
+        }
+      } catch {
+        // Fallback to default below
+      }
+      const accUni = account?.universe ? cleanUniverseId(account.universe) : '';
+      const accPid = account?.playerId ? String(account.playerId).trim() : '';
+      const accKey = accUni && accPid ? `${accUni}_${accPid}` : (accPid || accUni || 'default');
+      const scopedAuto = storedVal?.autoByAccount?.[accKey];
+
+      const autoYield = scopedAuto?.weighted30dYield ?? (storedVal?.autoByAccount ? null : storedVal?.lastAuto30dAvg);
+      const msuPerLithium =
+        storedVal?.mode === 'custom' && Number.isFinite(storedVal.customValue) && storedVal.customValue > 0
+          ? storedVal.customValue
+          : (autoYield && autoYield > 0
+            ? autoYield
+            : DEFAULT_LITHIUM_MSU_FALLBACK);
+      const baseline = scopedAuto?.hourlyBaseline || storedVal?.lastHourlyBaseline || { metal: 100000, crystal: 50000, deuterium: 20000, ships: 50000 };
+      const rewardMix = scopedAuto?.rewardMix || storedVal?.lastRewardMix || { metal: 0.45, crystal: 0.25, deuterium: 0.15, ships: 0.15 };
+      const loggedLithiumPerHour = scopedAuto?.loggedLithiumPerHour ?? (storedVal?.autoByAccount ? 0 : (storedVal?.lastLoggedLithiumPerHour || 0));
+      anomalyAverages = {
+        metal: baseline.metal,
+        crystal: baseline.crystal,
+        deuterium: baseline.deuterium,
+        ships: baseline.ships,
+        msuPerLithium,
+        rewardMix,
+        loggedLithiumPerHour
+      };
+    }
+
+    const items = rankAmortizationItems(validPlanets, account, filters, rates || DEFAULT_RATES, 1, expoAverages, undefined, 'all', anomalyAverages);
     if (!items || items.length === 0) return results;
 
     const topItem = items[0];
@@ -1400,9 +1439,9 @@ async function evaluateArtifacts(account: Account, settings: AssistantSettings):
 // ==========================================================================
 // RULE 9: Galaxy Debris Field Opportunity Alerts
 // ==========================================================================
-async function evaluateDebrisOpportunities(settings: AssistantSettings): Promise<AssistantNotification[]> {
+async function evaluateDebrisOpportunities(account: Account | null, settings: AssistantSettings): Promise<AssistantNotification[]> {
   const results: AssistantNotification[] = [];
-  const storageKey = 'nexus_discovered_debris_fields';
+  const storageKey = getDebrisFieldsStorageKey(account?.playerId);
 
   try {
     const store = await chrome.storage.local.get(storageKey);

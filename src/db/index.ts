@@ -200,6 +200,11 @@ export interface Planet {
         deuterium: number;
         lastUpdated: number;
     };
+    baseProduction?: {
+        metal: number;
+        crystal: number;
+        deuterium: number;
+    };
     productionSettings?: {
         metalMine?: number;
         crystalMine?: number;
@@ -445,6 +450,18 @@ export interface ScannedAnomalyRecord {
     items?: string;
 }
 
+export interface OrionScanLog {
+    id?: number;
+    universe: string;
+    playerId: string;
+    timestamp: number;
+    scanLevel: number;
+    scanRange: number;
+    scanCostLithium: number;
+    resultsCount: number;
+    source?: 'indicator' | 'backfill';
+}
+
 export interface GameKnowledge {
     id: number;
     category: string; // 'ships', 'buildings', etc.
@@ -640,6 +657,7 @@ export class OGNexusDB extends Dexie {
     tacticalNotes!: Table<TacticalNote, string>;
     anomalyMissions!: Table<AnomalyMission, string>;
     scannedAnomalies!: Table<ScannedAnomalyRecord, number>;
+    orionScans!: Table<OrionScanLog, number>;
 
     constructor() {
         super('OGNexusDB');
@@ -910,6 +928,11 @@ export class OGNexusDB extends Dexie {
             scannedAnomalies: '++id, [universe+anomalyId], universe, playerId, scannedAt, name, level, stars, category, environment, waves, distance, lithiumCost, totalPossibleMsu, yieldRatio, isPureResource'
         });
 
+        // Version 44 adds orionScans table for exact Scan Lithium cost tracking & Effective MSU/Li
+        this.version(44).stores({
+            orionScans: '++id, universe, playerId, timestamp, [universe+playerId], scanLevel'
+        });
+
         // Seed data for new database installations
         this.on('populate', () => {
             this.seedKnowledge();
@@ -923,12 +946,17 @@ export class OGNexusDB extends Dexie {
             this.migrateSpiedPlanets();
             this.cleanPoisonedProductionSettings();
             this.migrateScannedAnomaliesPureStatus();
+            this.backfillOrionScansFromHistory();
             this.normalizePlanets();
         });
     }
 
     private async migrateScannedAnomaliesPureStatus() {
         await migrateScannedAnomaliesPureStatus();
+    }
+
+    private async backfillOrionScansFromHistory() {
+        await backfillOrionScansFromScannedAnomalies();
     }
 
     private async seedSettings() {
@@ -1254,6 +1282,124 @@ export async function getScannedAnomalies(universe?: string): Promise<ScannedAno
     } catch (err) {
         console.error('OGame Nexus: Error reading scanned anomalies from DB', err);
         return [];
+    }
+}
+
+export async function saveOrionScanToDB(record: Omit<OrionScanLog, 'id'>): Promise<boolean> {
+    try {
+        const cleanUni = cleanUniverseId(record.universe);
+        const cleanPid = String(record.playerId || '').trim();
+        const cost = Math.round(Number(record.scanCostLithium) || 0);
+        if (!cleanUni || cost <= 0) return false;
+
+        const ts = Number(record.timestamp) || Date.now();
+        // Dedupe: ignore duplicate log within 2.5s for same (universe, playerId, scanCostLithium)
+        const recent = await db.orionScans
+            .where('timestamp')
+            .between(ts - 2500, ts + 2500, true, true)
+            .toArray();
+        const isDup = recent.some(
+            (r) =>
+                cleanUniverseId(r.universe) === cleanUni &&
+                String(r.playerId || '').trim() === cleanPid &&
+                Math.abs((r.scanCostLithium || 0) - cost) <= 2
+        );
+        if (isDup) return false;
+
+        await db.orionScans.add({
+            universe: cleanUni,
+            playerId: cleanPid,
+            timestamp: ts,
+            scanLevel: Math.max(0, Math.round(Number(record.scanLevel) || 0)),
+            scanRange: Math.max(0, Math.round(Number(record.scanRange) || 0)),
+            scanCostLithium: cost,
+            resultsCount: Math.max(0, Math.round(Number(record.resultsCount) || 0)),
+            source: record.source || 'indicator',
+        });
+        return true;
+    } catch (err) {
+        console.error('OGame Nexus: Error saving Orion scan log to DB', err);
+        return false;
+    }
+}
+
+/**
+ * One-time passive backfill: groups historical scannedAnomalies bursts (within 5s sharing
+ * scanCostLithium > 0) into initial orionScans entries so existing users immediately have
+ * historical Scan Cost data.
+ */
+export async function backfillOrionScansFromScannedAnomalies(force = false): Promise<number> {
+    try {
+        if (!force) {
+            const flag = await db.settings.get('orion_scans_backfilled_v1');
+            if (flag) return 0;
+        }
+
+        const existingScans = await db.orionScans.toArray();
+        if (!force && existingScans.length > 0) {
+            await db.settings.put({ id: 'orion_scans_backfilled_v1', doneAt: Date.now() } as any);
+            return 0;
+        }
+
+        const all = await db.scannedAnomalies.toArray();
+        const withCost = all
+            .filter((r) => (Number(r.scanCostLithium) || 0) > 0 && (Number(r.scannedAt) || 0) > 0)
+            .sort((a, b) => (a.scannedAt || 0) - (b.scannedAt || 0));
+
+        if (withCost.length === 0) {
+            if (!force) {
+                await db.settings.put({ id: 'orion_scans_backfilled_v1', doneAt: Date.now() } as any);
+            }
+            return 0;
+        }
+
+        const bursts: Omit<OrionScanLog, 'id'>[] = [];
+        for (const r of withCost) {
+            const uni = cleanUniverseId(r.universe);
+            const pid = String(r.playerId || '').trim();
+            const cost = Math.round(Number(r.scanCostLithium) || 0);
+            const ts = Number(r.scannedAt) || 0;
+            const last = bursts[bursts.length - 1];
+            if (
+                last &&
+                last.universe === uni &&
+                last.playerId === pid &&
+                Math.abs(last.scanCostLithium - cost) <= 2 &&
+                ts - last.timestamp <= 5000
+            ) {
+                last.resultsCount += 1;
+            } else {
+                bursts.push({
+                    universe: uni,
+                    playerId: pid,
+                    timestamp: ts,
+                    scanLevel: Math.max(0, Math.round(Number(r.scanLevelSetting) || 0)),
+                    scanRange: Math.max(0, Math.round(Number(r.scanRangeSystems) || 0)),
+                    scanCostLithium: cost,
+                    resultsCount: 1,
+                    source: 'backfill',
+                });
+            }
+        }
+
+        // Skip any burst that already matches an existing scan log within 5s
+        const newBursts = bursts.filter((b) => !existingScans.some(
+            (ex) =>
+                cleanUniverseId(ex.universe) === b.universe &&
+                String(ex.playerId || '').trim() === b.playerId &&
+                Math.abs((ex.scanCostLithium || 0) - b.scanCostLithium) <= 2 &&
+                Math.abs((ex.timestamp || 0) - b.timestamp) <= 5000
+        ));
+
+        if (newBursts.length > 0) {
+            await db.orionScans.bulkAdd(newBursts);
+            console.log(`[OGame Nexus] Backfilled ${newBursts.length} historical Orion scans from ${withCost.length} scanned anomalies.`);
+        }
+        await db.settings.put({ id: 'orion_scans_backfilled_v1', doneAt: Date.now(), count: newBursts.length } as any);
+        return newBursts.length;
+    } catch (err) {
+        console.warn('OGame Nexus: Error backfilling Orion scans', err);
+        return 0;
     }
 }
 

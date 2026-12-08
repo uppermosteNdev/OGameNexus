@@ -276,7 +276,7 @@ export const ro: LocaleTranslations = {
     },
     changelog: {
         title: "Sistem Actualizat",
-        versionBadge: "v1.3.2",
+        versionBadge: "v1.3.3",
         telemetryReport: "RAPORT DE TELEMETRIE PUNTE DE COMANDÄ‚ OGAME NEXUS",
         dataPreservedNotice: "ConfigurÄƒrile planetare, datele de telemetrie È™i istoricul de monitorizare au fost pÄƒstrate Ã®n siguranÈ›Äƒ Ã®n timpul acestei actualizÄƒri.",
         acknowledge: "ConfirmÄƒ",

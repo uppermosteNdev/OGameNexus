@@ -30,6 +30,18 @@ export function findItemByStyle(styleStr: string | null) {
     });
 }
 
+// Fast O(1) lookup by item UUID / ref
+const ITEMS_BY_REF = new Map<string, (typeof itemsMapping)[number]>(
+    itemsMapping.map(item => [item.ref, item])
+);
+
+export function findItemByRef(ref: string | number | null | undefined) {
+    if (ref === null || ref === undefined) return null;
+    const key = String(ref).trim();
+    if (!key) return null;
+    return ITEMS_BY_REF.get(key) || null;
+}
+
 // Find item in itemsMapping by name (case-insensitive)
 export function findItemByName(name: string) {
     if (!name) return null;
@@ -42,29 +54,45 @@ export function getLegacyTypeAndBonus(mappedItem: any) {
     let type: ActiveItem['type'] = 'other';
     let bonus = 0;
 
-    const name = mappedItem.name.toLowerCase();
+    const effects = mappedItem.effects || [];
+    const prodEffect = effects.find((e: any) => e.type === 'production' && e.resource !== 'energy');
+    const expResEffect = effects.find((e: any) => e.type === 'expedition_res');
+    const expSlotsEffect = effects.find((e: any) => e.type === 'expedition_slots');
+    const fleetSlotsEffect = effects.find((e: any) => e.type === 'fleet_slots');
+    const fieldsEffect = effects.find((e: any) => e.type === 'fields');
+
+    if (prodEffect) {
+        bonus = prodEffect.value / 100;
+        if (prodEffect.resource === 'metal') type = 'metal';
+        else if (prodEffect.resource === 'crystal') type = 'crystal';
+        else if (prodEffect.resource === 'deuterium') type = 'deuterium';
+        else if (prodEffect.resource === 'all') type = 'resource';
+        return { type, bonus };
+    }
+    if (expResEffect) {
+        return { type: 'expedition_res' as ActiveItem['type'], bonus: expResEffect.value / 100 };
+    }
+    if (expSlotsEffect) {
+        return { type: 'expedition_slots' as ActiveItem['type'], bonus: expSlotsEffect.value || 0 };
+    }
+    if (fleetSlotsEffect) {
+        return { type: 'fleet_slots' as ActiveItem['type'], bonus: fleetSlotsEffect.value || 0 };
+    }
+    if (fieldsEffect) {
+        return { type: 'fields' as ActiveItem['type'], bonus: fieldsEffect.value || 0 };
+    }
+
+    const name = (mappedItem.name || '').toLowerCase();
     if (name.includes('expedition resource booster')) {
         type = 'expedition_res';
         const pctMatch = name.match(/\((\d+)%\)/);
-        if (pctMatch) {
-            bonus = parseInt(pctMatch[1], 10) / 100;
-        }
+        if (pctMatch) bonus = parseInt(pctMatch[1], 10) / 100;
     } else if (name.includes('expedition slots')) {
         type = 'expedition_slots';
     } else if (name.includes('fleet slots')) {
         type = 'fleet_slots';
     } else if (name.includes('planet fields') || name.includes('moon fields')) {
         type = 'fields';
-    } else {
-        const effects = mappedItem.effects || [];
-        const prodEffect = effects.find((e: any) => e.type === 'production');
-        if (prodEffect) {
-            bonus = prodEffect.value / 100;
-            if (prodEffect.resource === 'metal') type = 'metal';
-            else if (prodEffect.resource === 'crystal') type = 'crystal';
-            else if (prodEffect.resource === 'deuterium') type = 'deuterium';
-            else if (prodEffect.resource === 'all') type = 'resource';
-        }
     }
 
     return { type, bonus };
@@ -82,28 +110,29 @@ export function getProductionBoosters(activeItems: ActiveItem[] | undefined) {
             return;
         }
 
-        // If the item has a ref, resolve its effects from items_mapping
-        if (item.ref) {
-            const mappedItem = itemsMapping.find(m => m.ref === item.ref);
-            if (mappedItem) {
-                (mappedItem.effects || []).forEach((effect: any) => {
-                    if (effect.type === 'production') {
-                        const bonusVal = effect.value / 100;
-                        if (effect.resource === 'metal') boosters.metal += bonusVal;
-                        else if (effect.resource === 'crystal') boosters.crystal += bonusVal;
-                        else if (effect.resource === 'deuterium') boosters.deuterium += bonusVal;
-                        else if (effect.resource === 'all') {
-                            boosters.metal += bonusVal;
-                            boosters.crystal += bonusVal;
-                            boosters.deuterium += bonusVal;
-                        }
+        // If the item has a ref or itemUuid, resolve its effects from items_mapping
+        const lookupRef = item.ref || item.itemUuid || (typeof item.id === 'string' ? item.id : undefined);
+        const mappedItem = findItemByRef(lookupRef);
+        if (mappedItem && Array.isArray(mappedItem.effects) && mappedItem.effects.length > 0) {
+            let applied = false;
+            mappedItem.effects.forEach((effect: any) => {
+                if (effect.type === 'production') {
+                    const bonusVal = effect.value / 100;
+                    if (effect.resource === 'metal') { boosters.metal += bonusVal; applied = true; }
+                    else if (effect.resource === 'crystal') { boosters.crystal += bonusVal; applied = true; }
+                    else if (effect.resource === 'deuterium') { boosters.deuterium += bonusVal; applied = true; }
+                    else if (effect.resource === 'all') {
+                        boosters.metal += bonusVal;
+                        boosters.crystal += bonusVal;
+                        boosters.deuterium += bonusVal;
+                        applied = true;
                     }
-                });
-                return; // Resolved successfully
-            }
+                }
+            });
+            if (applied) return;
         }
 
-        // Fallback for legacy items without a ref
+        // Fallback for items without structured production effects in items_mapping
         if (item.bonus && item.bonus > 0) {
             if (item.type === 'metal') boosters.metal += item.bonus;
             else if (item.type === 'crystal') boosters.crystal += item.bonus;

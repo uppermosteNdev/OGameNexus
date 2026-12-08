@@ -581,9 +581,11 @@ export async function openAnomalyWaveSimModal(
   }
 
   let isSimulating = false;
-  let activeSimWaveIndex = -1;
+  let activeSimWaveNumber = -1;
   let simulatedResults: WaveSimResult[] = [];
   let latestSummary: MultiWaveSimulationSummary | null = null;
+  // All waves selected by default when opening the modal
+  const selectedWaveNumbers = new Set<number>(waves.map((w) => w.waveNumber));
 
   // Build Modal Overlay Container
   const overlay = document.createElement('div');
@@ -730,14 +732,16 @@ export async function openAnomalyWaveSimModal(
           </div>
 
           <div class="nexus-sim-quick-pills">
-            <button type="button" class="nexus-pill-btn" data-action="add" data-id="${id}" data-val="100" ${isSimulating ? 'disabled' : ''}>+100</button>
-            <button type="button" class="nexus-pill-btn" data-action="add" data-id="${id}" data-val="1000" ${isSimulating ? 'disabled' : ''}>+1k</button>
+            <button type="button" class="nexus-pill-btn nexus-pill-clear" data-action="set" data-id="${id}" data-val="0" title="Set ${meta.name} to 0" ${isSimulating ? 'disabled' : ''}>✕</button>
+            <button type="button" class="nexus-pill-btn nexus-pill-add" data-action="add" data-id="${id}" data-val="100" ${isSimulating ? 'disabled' : ''}>+100</button>
+            <button type="button" class="nexus-pill-btn nexus-pill-add" data-action="add" data-id="${id}" data-val="1000" ${isSimulating ? 'disabled' : ''}>+1k</button>
           </div>
         </div>
       `;
     }).join('');
 
     // 2. BOTTOM LEFT: Hostile Waves Stack
+    const selectedWavesCount = waves.filter((w) => selectedWaveNumbers.has(w.waveNumber)).length;
     let wavesHtml = '';
     if (waves.length === 0) {
       wavesHtml = `
@@ -746,16 +750,22 @@ export async function openAnomalyWaveSimModal(
         </div>
       `;
     } else {
-      wavesHtml = waves.map((wave, idx) => {
-        const isCurrentEngaging = isSimulating && activeSimWaveIndex === idx;
+      wavesHtml = waves.map((wave) => {
+        const isSelected = selectedWaveNumbers.has(wave.waveNumber);
+        const isCurrentEngaging = isSimulating && activeSimWaveNumber === wave.waveNumber;
         const res = simulatedResults.find((r) => r.waveNumber === wave.waveNumber);
         const waveTotalShips = wave.totalShips;
         const waveMsu = computeFleetMsu(wave.ships);
 
-        let statusBadge = '<span class="nexus-sim-wave-status ready">Ready</span>';
-        let cardModifier = 'pending';
+        let statusBadge = isSelected
+          ? '<span class="nexus-sim-wave-status ready">Ready</span>'
+          : '<span class="nexus-sim-wave-status skipped">Skipped</span>';
+        let cardModifier = isSelected ? 'pending' : 'deselected';
 
-        if (isCurrentEngaging) {
+        if (!isSelected) {
+          cardModifier = 'deselected';
+          statusBadge = '<span class="nexus-sim-wave-status skipped">Skipped</span>';
+        } else if (isCurrentEngaging) {
           cardModifier = 'simulating';
           statusBadge = '<span class="nexus-sim-wave-status engaging"><span class="nexus-sim-pulse-dot"></span> Engaging</span>';
         } else if (res) {
@@ -776,31 +786,44 @@ export async function openAnomalyWaveSimModal(
             <!-- Scanning Highlight Beam -->
             <div class="nexus-wave-scan-beam"></div>
 
-            <div class="nexus-wave-card-header">
-              <div class="nexus-wave-title-group">
-                <span class="nexus-wave-num-badge">Wave ${wave.waveNumber}</span>
-                ${wave.arrivalFormatted ? `<span class="nexus-wave-time">⏱ ${wave.arrivalFormatted}</span>` : ''}
-              </div>
-              ${statusBadge}
-            </div>
+            <label class="nexus-wave-select-label" title="${isSelected ? 'Uncheck to exclude Wave ' + wave.waveNumber + ' from simulation' : 'Check to include Wave ' + wave.waveNumber + ' in simulation'}">
+              <input
+                type="checkbox"
+                class="nexus-wave-checkbox"
+                data-wave-num="${wave.waveNumber}"
+                ${isSelected ? 'checked' : ''}
+                ${isSimulating ? 'disabled' : ''}
+              />
+              <span class="nexus-wave-checkbox-box" aria-hidden="true"></span>
+            </label>
 
-            <!-- Hostile Fleet Hover Trigger: Mouse-following inspection -->
-            <div class="nexus-wave-hostiles-bar">
-              <div class="nexus-hostile-inspect-btn" data-wave-idx="${wave.waveNumber}">
-                <div class="nexus-inspect-icon-wrap">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <line x1="22" y1="12" x2="18" y2="12"></line>
-                    <line x1="6" y1="12" x2="2" y2="12"></line>
-                    <line x1="12" y1="6" x2="12" y2="2"></line>
-                    <line x1="12" y1="22" x2="12" y2="18"></line>
-                  </svg>
+            <div class="nexus-wave-card-body">
+              <div class="nexus-wave-card-header">
+                <div class="nexus-wave-title-group">
+                  <span class="nexus-wave-num-badge">Wave ${wave.waveNumber}</span>
+                  ${wave.arrivalFormatted ? `<span class="nexus-wave-time">⏱ ${wave.arrivalFormatted}</span>` : ''}
                 </div>
-                <div class="nexus-hostile-info">
-                  <span class="nexus-hostile-count">${waveTotalShips.toLocaleString()} Hostiles</span>
-                  <span class="nexus-hostile-val">(${formatAmount(waveMsu)} MSU)</span>
+                ${statusBadge}
+              </div>
+
+              <!-- Hostile Fleet Hover Trigger: Mouse-following inspection -->
+              <div class="nexus-wave-hostiles-bar">
+                <div class="nexus-hostile-inspect-btn" data-wave-idx="${wave.waveNumber}">
+                  <div class="nexus-inspect-icon-wrap">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <line x1="22" y1="12" x2="18" y2="12"></line>
+                      <line x1="6" y1="12" x2="2" y2="12"></line>
+                      <line x1="12" y1="6" x2="12" y2="2"></line>
+                      <line x1="12" y1="22" x2="12" y2="18"></line>
+                    </svg>
+                  </div>
+                  <div class="nexus-hostile-info">
+                    <span class="nexus-hostile-count">${waveTotalShips.toLocaleString()} Hostiles</span>
+                    <span class="nexus-hostile-val">(${formatAmount(waveMsu)} MSU)</span>
+                  </div>
+                  <span class="nexus-hover-inspect-badge">Inspect</span>
                 </div>
-                <span class="nexus-hover-inspect-badge">Inspect</span>
               </div>
             </div>
           </div>
@@ -1141,8 +1164,8 @@ export async function openAnomalyWaveSimModal(
           <!-- LEFT HALF: Hostile Waves -->
           <div class="nexus-sim-bottom-left">
             <div class="nexus-sim-column-title-bar">
-              <span class="nexus-column-title">Hostile Waves (${waves.length})</span>
-              <span class="nexus-column-hint">Hover radar to inspect</span>
+              <span class="nexus-column-title">Hostile Waves (${selectedWavesCount === waves.length ? waves.length : `${selectedWavesCount}/${waves.length}`})</span>
+              <span class="nexus-column-hint">Check waves to simulate • Hover to inspect</span>
             </div>
             <div class="nexus-sim-waves-stack">
               ${wavesHtml}
@@ -1169,23 +1192,28 @@ export async function openAnomalyWaveSimModal(
         </div>
         <div class="nexus-sim-footer-actions">
           <button type="button" class="nexus-sim-btn-secondary" id="nexus-sim-cancel-btn">Close</button>
-          <button type="button" class="nexus-sim-btn-send-fleet" id="nexus-sim-send-fleet-btn" ${totalInputShips === 0 || isSimulating ? 'disabled' : ''} title="Send selected fleet to this Anomaly via Fleet Dispatch">
+          <button type="button" class="nexus-sim-btn-primary ${selectedWavesCount === 0 ? 'no-waves-selected' : ''}" id="nexus-sim-run-btn" ${totalInputShips === 0 || selectedWavesCount === 0 || isSimulating ? 'disabled' : ''}>
+            ${isSimulating ? `
+              <span class="nexus-sim-spinner"></span>
+              <span>Simulating Combat...</span>
+            ` : selectedWavesCount === 0 ? `
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              <span id="nexus-sim-run-label">Simulate 0 Waves (${activeIterations} runs)</span>
+            ` : `
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              <span id="nexus-sim-run-label">Simulate ${selectedWavesCount} Wave${selectedWavesCount === 1 ? '' : 's'} (${activeIterations} runs)</span>
+            `}
+          </button>
+          <button type="button" class="nexus-sim-btn-send-fleet" id="nexus-sim-send-fleet-btn" ${totalInputShips === 0 || isSimulating || (activePlanet && !activePlanet.isCurrent) ? 'disabled' : ''} title="${activePlanet && !activePlanet.isCurrent ? `Switch to ${String(activePlanet.name || '').replace(/"/g, '&quot;')} in OGame first to send this fleet` : 'Send selected fleet to this Anomaly via Fleet Dispatch'}">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 2L11 13"></path>
               <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
             </svg>
             <span>Send fleet to Anomaly</span>
-          </button>
-          <button type="button" class="nexus-sim-btn-primary" id="nexus-sim-run-btn" ${totalInputShips === 0 || isSimulating ? 'disabled' : ''}>
-            ${isSimulating ? `
-              <span class="nexus-sim-spinner"></span>
-              <span>Simulating Combat...</span>
-            ` : `
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
-                <polygon points="5 3 19 12 5 21 5 3"></polygon>
-              </svg>
-              <span>Simulate ${waves.length} Wave${waves.length === 1 ? '' : 's'} (${activeIterations} runs)</span>
-            `}
           </button>
         </div>
       </div>
@@ -1198,8 +1226,8 @@ export async function openAnomalyWaveSimModal(
       newStack.scrollTop = prevScrollTop;
     }
 
-    if (activeSimWaveIndex >= 0 && waves[activeSimWaveIndex]) {
-      const activeCard = modal.querySelector(`.nexus-wave-card[data-wave-num="${waves[activeSimWaveIndex].waveNumber}"]`);
+    if (activeSimWaveNumber >= 0) {
+      const activeCard = modal.querySelector(`.nexus-wave-card[data-wave-num="${activeSimWaveNumber}"]`);
       activeCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   };
@@ -1272,6 +1300,11 @@ export async function openAnomalyWaveSimModal(
       if (!isNaN(val)) {
         activeIterations = Math.max(20, Math.min(100, val));
         if (iterValEl) iterValEl.textContent = String(activeIterations);
+        const runLabelEl = modal.querySelector<HTMLElement>('#nexus-sim-run-label');
+        if (runLabelEl && !isSimulating) {
+          const selCount = waves.filter((w) => selectedWaveNumbers.has(w.waveNumber)).length;
+          runLabelEl.textContent = `Simulate ${selCount} Wave${selCount === 1 ? '' : 's'} (${activeIterations} runs)`;
+        }
         try {
           localStorage.setItem(STORAGE_KEY_ITERATIONS, String(activeIterations));
         } catch {
@@ -1383,7 +1416,7 @@ export async function openAnomalyWaveSimModal(
       });
     });
 
-    // Quick add pills
+    // Quick add / clear pills
     modal.querySelectorAll<HTMLButtonElement>('.nexus-pill-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         if (isSimulating) return;
@@ -1399,8 +1432,28 @@ export async function openAnomalyWaveSimModal(
             activeWarships[id] = val;
           }
           persistFleet();
+          latestSummary = null;
+          simulatedResults = [];
           render();
         }
+      });
+    });
+
+    // Wave selection checkboxes
+    modal.querySelectorAll<HTMLInputElement>('.nexus-wave-checkbox').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        if (isSimulating) return;
+        const input = e.currentTarget as HTMLInputElement;
+        const waveNum = parseInt(input.dataset.waveNum || '0', 10);
+        if (!waveNum) return;
+        if (input.checked) {
+          selectedWaveNumbers.add(waveNum);
+        } else {
+          selectedWaveNumbers.delete(waveNum);
+        }
+        latestSummary = null;
+        simulatedResults = [];
+        render();
       });
     });
 
@@ -1448,8 +1501,10 @@ export async function openAnomalyWaveSimModal(
       executeSimulation();
     });
 
-    // Send fleet to Anomaly via Fleet Dispatch
+    // Send fleet to Anomaly via Fleet Dispatch (active planet/moon only, zero cp= switching)
     modal.querySelector('#nexus-sim-send-fleet-btn')?.addEventListener('click', () => {
+      const activeOrigin = planetsList.find((p) => p.id === activePlanetId) || planetsList[0];
+      if (activeOrigin && !activeOrigin.isCurrent) return;
       const totalInput = Object.values(activeWarships).reduce((a, b) => a + b, 0);
       if (totalInput === 0 || isSimulating) return;
 
@@ -1479,7 +1534,7 @@ export async function openAnomalyWaveSimModal(
         position: missionData.position
       };
 
-      dispatchMultiFleetToAnomaly(targetCoords, selectedShips, activePlanetId);
+      dispatchMultiFleetToAnomaly(targetCoords, selectedShips);
     });
   };
 
@@ -1493,33 +1548,38 @@ export async function openAnomalyWaveSimModal(
 
   const updateSummaryPill = () => {
     const totalInputShips = Object.values(activeWarships).reduce((a, b) => a + b, 0);
+    const selectedWavesCount = waves.filter((w) => selectedWaveNumbers.has(w.waveNumber)).length;
     const fleetMsu = computeFleetMsu(activeWarships);
-    const fleetCargo = computeFleetCargo(activeWarships, profile.hyperspaceTech);
+    const fleetCargo = computeFleetCargo(activeWarships, profile.hyperspaceTech, lfBonuses.perShipCargo);
     const pill = modal.querySelector('.nexus-sim-fleet-summary-pill');
     if (pill) {
       pill.textContent = `${totalInputShips.toLocaleString()} Ships • ${formatAmount(fleetMsu)} MSU • ${formatAmount(fleetCargo)} Cargo`;
     }
     const runBtn = modal.querySelector<HTMLButtonElement>('#nexus-sim-run-btn');
     if (runBtn && !isSimulating) {
-      runBtn.disabled = totalInputShips === 0;
+      runBtn.disabled = totalInputShips === 0 || selectedWavesCount === 0;
     }
     const sendFleetBtn = modal.querySelector<HTMLButtonElement>('#nexus-sim-send-fleet-btn');
+    const activeOrigin = planetsList.find((p) => p.id === activePlanetId) || planetsList[0];
+    const isOtherPlanet = !!(activeOrigin && !activeOrigin.isCurrent);
     if (sendFleetBtn && !isSimulating) {
-      sendFleetBtn.disabled = totalInputShips === 0;
+      sendFleetBtn.disabled = totalInputShips === 0 || isOtherPlanet;
     }
   };
 
   /**
-   * Sequential multi-wave simulation with active step-by-step scanning highlight beam!
+   * Sequential multi-wave simulation across ONLY the selected waves,
+   * with surviving ships advancing sequentially from each selected wave to the next!
    */
   const executeSimulation = async () => {
     const totalInputShips = Object.values(activeWarships).reduce((a, b) => a + b, 0);
-    if (totalInputShips === 0 || isSimulating) return;
+    const wavesToSimulate = waves.filter((w) => selectedWaveNumbers.has(w.waveNumber));
+    if (totalInputShips === 0 || wavesToSimulate.length === 0 || isSimulating) return;
 
     isSimulating = true;
     simulatedResults = [];
     latestSummary = null;
-    activeSimWaveIndex = -1;
+    activeSimWaveNumber = -1;
     render();
 
     let currentFleet: Record<number, number> = { ...activeWarships };
@@ -1535,9 +1595,9 @@ export async function openAnomalyWaveSimModal(
       position: missionData.position || 1
     };
 
-    for (let i = 0; i < waves.length; i++) {
-      const wave = waves[i];
-      activeSimWaveIndex = i;
+    for (let i = 0; i < wavesToSimulate.length; i++) {
+      const wave = wavesToSimulate[i];
+      activeSimWaveNumber = wave.waveNumber;
 
       // Update UI with active wave highlighted
       render();
@@ -1583,18 +1643,18 @@ export async function openAnomalyWaveSimModal(
         if (defeatedAtWave === null) defeatedAtWave = wave.waveNumber;
       }
 
-      // Re-render immediately so casualties for wave i appear on the right half in real time!
+      // Re-render immediately so casualties for this wave appear on the right half in real time!
       render();
     }
 
-    activeSimWaveIndex = -1;
+    activeSimWaveNumber = -1;
     const wavesCleared = simulatedResults.filter((w) => w.outcome === 'victory').length;
     const totalFinalSurvivingCount = Object.values(currentFleet).reduce((a, b) => a + b, 0);
 
     latestSummary = {
       wavesCleared,
-      totalWaves: waves.length,
-      allCleared: wavesCleared === waves.length && defeatedAtWave === null,
+      totalWaves: wavesToSimulate.length,
+      allCleared: wavesCleared === wavesToSimulate.length && defeatedAtWave === null,
       defeatedAtWave,
       totalAttackerLossMsu,
       totalDefenderLossMsu,

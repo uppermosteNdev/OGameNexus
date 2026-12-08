@@ -17,6 +17,20 @@ export interface ChangelogVersion {
 export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]> = {
   en: [
     {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Orion Scanner Yield & Optimal Cutoff: Track your Past Lithium Yield (Claim & Effective MSU/Lithium) and Optimal Cutoff right in the Scanner, with a redesigned settings modal and a one-line Playstyle Filter (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Orion Missions Lithium Tracker: Ongoing missions now display the total Lithium needed across all active waves and how soon your production will generate enough Lithium to claim them.' },
+        { type: 'Feature', text: 'Orion Combat Simulator Wave Toggles: Use checkmarks to enable or skip individual battle waves during simulation, with a cleaner footer button order.' },
+        { type: 'Feature', text: 'Anomalies in Nexus Terminal & Overview: Anomaly profits are now integrated directly into the Nexus Terminal and Overview Dashboard alongside Expeditions.' },
+        { type: 'Feature', text: 'Manual Orion Amortization Rate: You can now enter a custom MSU/Lithium rate directly in Orion Amortization.' },
+        { type: 'Polishing', text: 'Nexus Terminal & Dashboard Redesign: Fresh At-A-Glance 3-card layout and redesigned Empire Power Core & Lifeform Hub, plus a cleaner Orion Scanner sorting bar (removed Nexus Recommended).' },
+        { type: 'Polishing', text: 'Costs Planner Overhaul & Empire Sync: Rebuilt the Costs Planner engine with smoother cost handling, improved Empire Sync, and Orion polish.' },
+        { type: 'Bugfix', text: 'Orion Ship Reward & Multi-Language Fixes: Fixed ship reward estimates that could double values for non-General classes, and resolved multi-language issues across Orion mission names and PvP/PvE/Combat/Delivery tags.' },
+        { type: 'Bugfix', text: 'Terminal, Overseer & Scrap Tool Fixes: Fixed production bugs in Nexus Terminal, stopped Overseer from showing debris from other universes, and fixed ship numbers and visual alignment in the Scrap Tool.' }
+      ]
+    },
+    {
       version: 'v1.3.2',
       items: [
         { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
@@ -140,6 +154,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   ro: [
     {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Randament Litiu & Prag Optim în Scanner Orion: Urmărește randamentul trecut de Litiu (Claim & Efectiv MSU/Litiu) și pragul optim direct în Scanner, cu un modal de setări redesenat și filtru Playstyle pe o singură linie (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Costuri Litiu & Cronometru în Tab-ul Misiuni Orion: Misiunile active afișează acum Litiul total necesar și în cât timp producția ta va genera suficient Litiu.' },
+        { type: 'Feature', text: 'Simulator Luptă Orion — Bife pe Valuri: Activează sau sari peste anumite valuri de luptă cu bife în simulare, plus o ordine mai clară a butoanelor.' },
+        { type: 'Feature', text: 'Anomalii în Nexus Terminal & Overview: Profiturile din Anomalii sunt acum integrate în Nexus Terminal și în panoul Overview alături de Expediții.' },
+        { type: 'Feature', text: 'Rată Manuală MSU/Litiu în Amortizare Orion: Poți specifica manual valoarea MSU/Litiu în calculatorul de amortizare Orion.' },
+        { type: 'Polishing', text: 'Redesign Nexus Terminal & Dashboard: Interfață modernizată pentru At-A-Glance, Empire Power Core și Lifeform Hub, plus bară de sortare mai curată în Scanner Orion (eliminat Nexus Recommended).' },
+        { type: 'Polishing', text: 'Refacere Motor Costs Planner & Empire Sync: Gestionare mult îmbunătățită a costurilor, sincronizare Empire optimizată și corecții Orion.' },
+        { type: 'Bugfix', text: 'Corecții Nave & Multi-Limbă Orion: Rezolvat bug-ul care dubla valoarea navelor pentru clasele non-General și corectat traducerile pentru numele misiunilor și etichetele PvP/PvE/Combat/Delivery.' },
+        { type: 'Bugfix', text: 'Corecții Terminal, Overseer & Scrap Tool: Rezolvate erorile de producție în Nexus Terminal, oprit afișarea câmpurilor de rămășițe din alte universuri în Overseer și corectat numărul de nave în Scrap Tool.' }
+      ]
+    },
+    {
       version: 'v1.3.0',
       items: [
         { type: 'Feature', text: 'Centru de Comandă Proiectul Orion: Modul complet pentru Proiectul Orion cu urmărirea anomaliilor, clasamentul scanerelor planetare, optimizarea profitului misiunilor și amortizarea clădirilor de Litiu.' },
@@ -248,6 +276,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   de: [
     {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Orion-Scanner Ertrag & Optimaler Grenzwert: Verfolge deinen bisherigen Lithium-Ertrag (Claim & Effektiv MSU/Lithium) und den optimalen Grenzwert direkt im Scanner – mit neuem Einstellungs-Modal und einzeiligem Playstyle-Filter (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Orion-Missionen Lithium-Tracker: Laufende Missionen zeigen nun die gesamten benötigten Lithium-Kosten sowie die Zeit bis genug Lithium produziert wurde.' },
+        { type: 'Feature', text: 'Orion-Kampfsimulator Wellen-Auswahl: Einzelne Kampfwellen lassen sich per Häkchen aktivieren oder überspringen, ergänzt durch eine übersichtlichere Button-Reihenfolge.' },
+        { type: 'Feature', text: 'Anomalien im Nexus Terminal & Overview: Anomalie-Erträge sind jetzt neben Expeditionen direkt im Nexus Terminal und Overview-Dashboard integriert.' },
+        { type: 'Feature', text: 'Manueller MSU/Lithium-Wert in der Orion-Amortisation: In der Orion-Amortisation lässt sich nun ein eigener MSU/Lithium-Wert festlegen.' },
+        { type: 'Polishing', text: 'Redesign von Nexus Terminal & Dashboard: Überarbeitetes At-A-Glance-Layout, Empire Power Core & Lifeform Hub sowie eine aufgeräumte Scanner-Sortierleiste (Nexus Recommended entfernt).' },
+        { type: 'Polishing', text: 'Costs Planner Engine-Überarbeitung & Empire Sync: Deutlich verbesserte Kostenberechnung, optimierter Empire-Sync und Orion-Feinschliff.' },
+        { type: 'Bugfix', text: 'Orion Schiffsbelohnungen & Mehrsprachigkeit: Behoben, dass Schiffsbelohnungen für Nicht-General-Klassen doppelt berechnet wurden, sowie Sprachfehler bei Missionsnamen und PvP/PvE/Combat/Delivery-Tags.' },
+        { type: 'Bugfix', text: 'Terminal-, Overseer- & Schrotthändler-Fixes: Produktionsfehler im Nexus Terminal behoben, Trümmerfeld-Warnungen aus fremden Universen im Overseer gestoppt und Schiffszahlen im Scrap Tool korrigiert.' }
+      ]
+    },
+    {
       version: 'v1.3.2',
       items: [
         { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
@@ -347,6 +389,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   fr: [
+    {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Rendement Lithium & Seuil Optimal dans le Scanner Orion : Suivez votre rendement passé (Claim & Effectif MSU/Lithium) et votre seuil optimal dans le Scanner, avec une fenêtre de réglages repensée et un filtre de style de jeu sur une ligne (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Suivi du Lithium des Missions Orion : L\'onglet Missions affiche le Lithium total requis pour toutes les missions en cours et le temps restant avant d\'en produire assez.' },
+        { type: 'Feature', text: 'Simulateur de Combat Orion — Vagues à cocher : Activez ou ignorez des vagues précises à l\'aide de cases à cocher, avec un ordre de boutons plus intuitif.' },
+        { type: 'Feature', text: 'Anomalies dans le Terminal Nexus & l\'Aperçu : Les profits d\'Anomalies sont désormais intégrés au Terminal Nexus et au tableau de bord Aperçu aux côtés des Expéditions.' },
+        { type: 'Feature', text: 'Taux MSU/Lithium manuel en Amortissement Orion : Vous pouvez désormais saisir une valeur MSU/Lithium personnalisée dans l\'amortissement Orion.' },
+        { type: 'Polishing', text: 'Refonte du Terminal Nexus & du Tableau de bord : Nouveau design At-A-Glance, Empire Power Core & Lifeform Hub, et barre de tri Orion simplifiée (retrait de Nexus Recommended).' },
+        { type: 'Polishing', text: 'Refonte du Costs Planner & Empire Sync : Moteur de coûts amélioré, synchronisation Empire optimisée et finitions Orion.' },
+        { type: 'Bugfix', text: 'Correctifs Vaisseaux & Multi-langues Orion : Correction des estimations de vaisseaux doublées pour les classes non-Général et des traductions de noms de missions et tags PvP/PvE/Combat/Delivery.' },
+        { type: 'Bugfix', text: 'Correctifs Terminal, Overseer & Ferrailleur : Correction des bugs de production du Terminal, isolation des débris Overseer par univers et correction des quantités de vaisseaux dans le Ferrailleur.' }
+      ]
+    },
     {
       version: 'v1.3.2',
       items: [
@@ -448,6 +504,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ]
 ,
   pl: [
+    {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Wydajność Litu i Optymalny Próg w Skanerze Orion: Śledź historyczną wydajność Litu (Claim i Efektywną MSU/Lit) oraz optymalny próg w Skanerze dzięki nowemu oknu ustawień i jednowierszowemu filtrowi stylu gry (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Koszt Litu i Czas Produkcji w Misjach Orion: Zakładka Misji pokazuje teraz łączny koszt Litu trwających misji oraz czas potrzebny na wyprodukowanie wystarczającej ilości Litu.' },
+        { type: 'Feature', text: 'Symulator Walki Orion — Wybór Fal: Zaznaczaj lub pomijaj wybrane fale bitwy za pomocą pól wyboru, z bardziej przejrzystym układem przycisków.' },
+        { type: 'Feature', text: 'Anomalie w Terminalu Nexus i Przeglądzie: Zyski z Anomalii są teraz widoczne w Terminalu Nexus oraz panelu Przeglądu obok Ekspedycji.' },
+        { type: 'Feature', text: 'Ręczny przelicznik MSU/Lit w Amortyzacji Orion: Możesz teraz wpisać własną wartość MSU/Lit w kalkulatorze amortyzacji Orion.' },
+        { type: 'Polishing', text: 'Odświeżony Terminal Nexus i Dashboard: Nowy układ At-A-Glance, Empire Power Core i Lifeform Hub oraz uproszczony pasek sortowania Skanera (usunięto Nexus Recommended).' },
+        { type: 'Polishing', text: 'Przebudowa Silnika Costs Planner i Empire Sync: Znacznie lepsza obsługa kosztów, ulepszona synchronizacja Imperium i poprawki po Orionie.' },
+        { type: 'Bugfix', text: 'Poprawki Statków i Języków Orion: Naprawiono zawyżone wyceny statków dla klas innych niż Generał oraz poprawiono wielojęzyczność nazw misji i tagów PvP/PvE/Combat/Delivery.' },
+        { type: 'Bugfix', text: 'Poprawki Terminala, Overseera i Złomiarza: Naprawiono błędy produkcji w Terminalu Nexus, usunięto pola zniszczeń z innych uniwersów w Overseerze oraz poprawiono liczby statków w Złomiarzu.' }
+      ]
+    },
     {
       version: 'v1.3.2',
       items: [
@@ -578,6 +648,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   nl: [
     {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Orion Scanner Opbrengst & Optimale Grens: Bekijk je eerdere Lithium-opbrengst (Claim & Effectief MSU/Lithium) en optimale grens direct in de Scanner, met een vernieuwd instellingenvenster en een compacte Playstyle-filter (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Orion Missies Lithium-overzicht: Lopende missies tonen nu de totale benodigde Lithium en hoe snel je productie voldoende Lithium oplevert.' },
+        { type: 'Feature', text: 'Orion Gevechtssimulator Golven Aan/Uit: Schakel individuele golven in of uit met vinkjes tijdens het simuleren, met een logischere knopvolgorde.' },
+        { type: 'Feature', text: 'Anomalieën in Nexus Terminal & Overzicht: Anomalie-opbrengsten worden nu samen met Expedities getoond in Nexus Terminal en het Overzicht-dashboard.' },
+        { type: 'Feature', text: 'Handmatige MSU/Lithium-waarde in Orion Amortisatie: Je kunt nu zelf een MSU/Lithium-waarde instellen voor Orion-amortisatie.' },
+        { type: 'Polishing', text: 'Redesign Nexus Terminal & Dashboard: Vernieuwde At-A-Glance indeling, Empire Power Core & Lifeform Hub, en een opgeruimde Scanner-sorteerbalk (Nexus Recommended verwijderd).' },
+        { type: 'Polishing', text: 'Costs Planner Engine-overhaul & Empire Sync: Sterk verbeterde kostenberekening, betere Empire Sync en Orion-verbeteringen.' },
+        { type: 'Bugfix', text: 'Orion Schipbeloningen & Meertaligheid: Opgelost dat schipbeloningen voor niet-Generaal klassen verdubbeld werden, plus taalfixes voor missienamen en PvP/PvE/Combat/Delivery-tags.' },
+        { type: 'Bugfix', text: 'Terminal-, Overseer- & Schroottool-fixes: Productiebugs in Nexus Terminal opgelost, puinvelden uit andere universums in Overseer verholpen en schipaantallen in de Scrap Tool gecorrigeerd.' }
+      ]
+    },
+    {
       version: 'v1.3.2',
       items: [
         { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
@@ -706,6 +790,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   es: [
+    {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Rendimiento de Litio y Umbral Óptimo en el Escáner Orion: Consulta tu rendimiento pasado (Claim y Efectivo MSU/Litio) y el umbral óptimo en el Escáner, con un modal rediseñado y filtro de estilo en una sola línea (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Costes de Litio y Tiempo en Misiones Orion: Las misiones activas muestran el Litio total necesario y cuánto falta para generar suficiente Litio con tu producción.' },
+        { type: 'Feature', text: 'Simulador de Combate Orion — Selección de Oleadas: Activa o salta oleadas concretas con casillas de verificación y disfruta de un orden de botones más limpio.' },
+        { type: 'Feature', text: 'Anomalías en Nexus Terminal y Resumen: Las ganancias de Anomalías ahora aparecen junto a las Expediciones en el Terminal y el panel de Resumen.' },
+        { type: 'Feature', text: 'MSU/Litio manual en Amortización Orion: Ahora puedes indicar un valor manual de MSU/Litio en la amortización de Orion.' },
+        { type: 'Polishing', text: 'Rediseño del Terminal Nexus y Dashboard: Nuevo diseño At-A-Glance, Empire Power Core y Lifeform Hub, además de una barra de ordenación más limpia en el Escáner (se quitó Nexus Recommended).' },
+        { type: 'Polishing', text: 'Renovación del Costs Planner y Empire Sync: Motor de costes renovado, sincronización de Imperio mejorada y ajustes de Orion.' },
+        { type: 'Bugfix', text: 'Correcciones de Naves e Idiomas en Orion: Corregido el fallo que duplicaba las recompensas de naves en clases que no son General y mejoras multilenguaje en nombres de misiones y etiquetas PvP/PvE/Combat/Delivery.' },
+        { type: 'Bugfix', text: 'Correcciones en Terminal, Overseer y Chatarra: Corregidos fallos de producción en Terminal, aislados los escombros de Overseer por universo y corregidas las cifras de naves en la herramienta de Chatarra.' }
+      ]
+    },
     {
       version: 'v1.3.2',
       items: [
@@ -836,6 +934,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   it: [
     {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Rendimento Litio e Soglia Ottimale nello Scanner Orion: Monitora il rendimento passato (Claim ed Effettivo MSU/Litio) e la soglia ottimale nello Scanner, con una finestra impostazioni ridisegnata e filtro Playstyle su una riga (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Costi Litio e Timer nelle Missioni Orion: Le missioni in corso mostrano ora il Litio totale richiesto e il tempo necessario alla produzione per accumularlo.' },
+        { type: 'Feature', text: 'Simulatore di Combattimento Orion — Selezione Ondate: Attiva o salta singole ondate tramite spunte durante la simulazione, con un ordine dei pulsanti più pulito.' },
+        { type: 'Feature', text: 'Anomalie nel Terminale Nexus e Panoramica: I profitti delle Anomalie sono ora integrati nel Terminale Nexus e nella dashboard Panoramica insieme alle Spedizioni.' },
+        { type: 'Feature', text: 'Valore MSU/Litio manuale in Ammortamento Orion: Ora puoi inserire manualmente il rapporto MSU/Litio nel calcolo di ammortamento Orion.' },
+        { type: 'Polishing', text: 'Redesign Terminale Nexus e Dashboard: Nuovo layout At-A-Glance, Empire Power Core & Lifeform Hub e barra di ordinamento Scanner semplificata (rimosso Nexus Recommended).' },
+        { type: 'Polishing', text: 'Rinnovamento Costs Planner ed Empire Sync: Motore costi rinnovato, sincronizzazione Impero migliorata e rifiniture Orion.' },
+        { type: 'Bugfix', text: 'Fix Navi e Multilingua Orion: Corretta la stima delle navi che raddoppiava per le classi non-Generale e risolti i problemi multilingua su nomi missioni e tag PvP/PvE/Combat/Delivery.' },
+        { type: 'Bugfix', text: 'Fix Terminale, Overseer e Rottamatore: Risolti bug di produzione nel Terminale, impediti avvisi di detriti da altri universi in Overseer e corretti i numeri delle navi nello Scrap Tool.' }
+      ]
+    },
+    {
       version: 'v1.3.2',
       items: [
         { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
@@ -964,6 +1076,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   ru: [
+    {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Доходность Лития и Оптимальный Порог в Сканере Orion: Отслеживайте прошлую доходность (Claim и Эффективную MSU/Литий) и оптимальный порог прямо в Сканере с обновлённым окном настроек и фильтром стиля игры в одну строку (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Литий и Таймер во вкладке Миссий Orion: Текущие миссии показывают общий требуемый Литий и время до его выработки.' },
+        { type: 'Feature', text: 'Симулятор Боя Orion — Выбор Волн: Отмечайте или пропускайте отдельные волны боя с помощью флажков, а также улучшен порядок кнопок.' },
+        { type: 'Feature', text: 'Аномалии в Nexus Terminal и Обзоре: Прибыль от Аномалий теперь отображается в Nexus Terminal и на панели Обзора вместе с Экспедициями.' },
+        { type: 'Feature', text: 'Ручной курс MSU/Литий в Окупаемости Orion: Теперь можно задать собственное значение MSU/Литий вручную.' },
+        { type: 'Polishing', text: 'Редизайн Nexus Terminal и Панели: Обновлённый блок At-A-Glance, Empire Power Core и Lifeform Hub, а также более чистая панель сортировки Сканера (убран Nexus Recommended).' },
+        { type: 'Polishing', text: 'Переработка движка Costs Planner и Empire Sync: Улучшенный расчёт затрат, синхронизация Империи и доработки для Orion.' },
+        { type: 'Bugfix', text: 'Исправления Кораблей и Языков Orion: Исправлено удвоение оценки кораблей для не-Генералов и мультиязычные ошибки в названиях миссий и тегах PvP/PvE/Combat/Delivery.' },
+        { type: 'Bugfix', text: 'Исправления Terminal, Overseer и Скупщика: Исправлены ошибки выработки в Terminal, убраны поля обломков из других вселенных в Overseer и исправлено количество кораблей в Scrap Tool.' }
+      ]
+    },
     {
       version: 'v1.3.2',
       items: [
@@ -1094,6 +1220,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   tr: [
     {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Orion Tarayıcı Lityum Verimi ve Optimum Eşik: Geçmiş Lityum veriminizi (Claim ve Efektif MSU/Lityum) ve optimum eşiği yenilenen ayar penceresi ve tek satırlık Oyun Tarzı filtresiyle (All, PvP/PvE Combat & Delivery) doğrudan Tarayıcıda takip edin.' },
+        { type: 'Feature', text: 'Orion Görevleri Lityum Takibi: Devam eden görevler artık gereken toplam Lityumu ve üretiminizin bu miktara ne zaman ulaşacağını gösteriyor.' },
+        { type: 'Feature', text: 'Orion Savaş Simülatörü Dalga Seçimi: Onay kutularıyla belirli savaş dalgalarını etkinleştirin veya atlayın; daha düzenli alt buton sırası eklendi.' },
+        { type: 'Feature', text: 'Nexus Terminal ve Genel Bakışta Anomaliler: Anomali kazançları artık Keşiflerle birlikte Nexus Terminal ve Genel Bakış panelinde yer alıyor.' },
+        { type: 'Feature', text: 'Orion Amortismanında Manuel MSU/Lityum: Orion amortisman hesaplamasında artık manuel MSU/Lityum değeri girebilirsiniz.' },
+        { type: 'Polishing', text: 'Nexus Terminal ve Panel Tasarımı: Yenilenen At-A-Glance, Empire Power Core ve Lifeform Hub tasarımı ile daha sade Tarayıcı sıralama çubuğu (Nexus Recommended kaldırıldı).' },
+        { type: 'Polishing', text: 'Costs Planner Motor Yenilemesi ve Empire Sync: Çok daha tutarlı maliyet hesaplama, gelişmiş İmparatorluk Senkronizasyonu ve Orion iyileştirmeleri.' },
+        { type: 'Bugfix', text: 'Orion Gemi Ödülü ve Çoklu Dil Düzeltmeleri: General olmayan sınıflarda gemi ödüllerinin iki kat görünmesi düzeltildi; görev adları ve PvP/PvE/Combat/Delivery etiketlerindeki dil sorunları giderildi.' },
+        { type: 'Bugfix', text: 'Terminal, Overseer ve Hurdacı Düzeltmeleri: Nexus Terminal üretim hataları, Overseer\'da başka evrenlerden enkaz görünmesi ve Hurdacı aracındaki gemi sayıları düzeltildi.' }
+      ]
+    },
+    {
       version: 'v1.3.2',
       items: [
         { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
@@ -1223,6 +1363,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   br: [
     {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Rendimento de Lítio e Corte Ideal no Scanner Orion: Acompanhe seu rendimento passado (Claim e Efetivo MSU/Lítio) e o corte ideal no Scanner, com novo modal de configurações e filtro de estilo em uma linha (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Custos de Lítio e Tempo nas Missões Orion: As missões em andamento agora mostram o Lítio total necessário e em quanto tempo sua produção atingirá esse valor.' },
+        { type: 'Feature', text: 'Simulador de Combate Orion — Seleção de Ondas: Marque ou pule ondas específicas na simulação com caixas de seleção e aproveite uma ordem de botões mais clara.' },
+        { type: 'Feature', text: 'Anomalias no Nexus Terminal e Visão Geral: Os lucros de Anomalias agora aparecem junto às Expedições no Terminal e no painel Visão Geral.' },
+        { type: 'Feature', text: 'MSU/Lítio manual na Amortização Orion: Agora você pode informar um valor manual de MSU/Lítio na amortização Orion.' },
+        { type: 'Polishing', text: 'Redesign do Nexus Terminal e Dashboard: Novo visual At-A-Glance, Empire Power Core e Lifeform Hub, além de uma barra de ordenação mais limpa no Scanner (removido Nexus Recommended).' },
+        { type: 'Polishing', text: 'Reformulação do Costs Planner e Empire Sync: Motor de custos reformulado, sincronização de Império aprimorada e ajustes para Orion.' },
+        { type: 'Bugfix', text: 'Correções de Naves e Idiomas no Orion: Corrigido o cálculo que dobrava recompensas de naves para classes que não são General e corrigidos nomes de missões e tags PvP/PvE/Combat/Delivery em vários idiomas.' },
+        { type: 'Bugfix', text: 'Correções no Terminal, Overseer e Sucateiro: Corrigidos bugs de produção no Terminal, removidos destroços de outros universos no Overseer e corrigida a contagem de naves no Sucateiro.' }
+      ]
+    },
+    {
       version: 'v1.3.2',
       items: [
         { type: 'Feature', text: 'Incoming Espionage Alert Strip: Clean, compact alert cards for incoming enemy espionage in the Espionage inbox with planet/moon icons, counter-espionage indicator, galaxy links, and an info popover preserving the original OGame message.' },
@@ -1351,6 +1505,20 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   pt: [
+    {
+      version: 'v1.3.3',
+      items: [
+        { type: 'Feature', text: 'Rendimento de Lítio e Limite Ideal no Scanner Orion: Acompanhe o rendimento passado (Claim e Efetivo MSU/Lítio) e o limite ideal no Scanner, com janela de definições redesenhada e filtro de estilo numa linha (All, PvP/PvE Combat & Delivery).' },
+        { type: 'Feature', text: 'Custos de Lítio e Tempo nas Missões Orion: As missões em curso mostram agora o Lítio total necessário e quanto tempo falta para a produção gerar o suficiente.' },
+        { type: 'Feature', text: 'Simulador de Combate Orion — Seleção de Ondas: Ative ou ignore ondas individuais com caixas de seleção durante a simulação, com uma ordem de botões mais limpa.' },
+        { type: 'Feature', text: 'Anomalias no Nexus Terminal e Visão Geral: Os lucros de Anomalias estão agora integrados no Nexus Terminal e no painel Visão Geral ao lado das Expedições.' },
+        { type: 'Feature', text: 'MSU/Lítio manual na Amortização Orion: Pode agora definir manualmente um valor de MSU/Lítio na amortização Orion.' },
+        { type: 'Polishing', text: 'Redesign do Nexus Terminal e Dashboard: Novo layout At-A-Glance, Empire Power Core e Lifeform Hub, além de uma barra de ordenação mais limpa no Scanner (removido Nexus Recommended).' },
+        { type: 'Polishing', text: 'Remodelação do Costs Planner e Empire Sync: Motor de custos melhorado, sincronização do Império otimizada e melhorias para Orion.' },
+        { type: 'Bugfix', text: 'Correções de Naves e Idiomas no Orion: Corrigida a estimativa de naves que duplicava para classes não-General e resolvidos problemas multilingue nos nomes de missões e etiquetas PvP/PvE/Combat/Delivery.' },
+        { type: 'Bugfix', text: 'Correções no Terminal, Overseer e Sucateiro: Corrigidos erros de produção no Terminal, evitados avisos de destroços de outros universos no Overseer e corrigidas as quantidades de naves na ferramenta de Sucata.' }
+      ]
+    },
     {
       version: 'v1.3.2',
       items: [

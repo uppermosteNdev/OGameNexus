@@ -1,3 +1,5 @@
+import { cleanUniverseId } from '../../utils/universe';
+
 export type AssistantCategory = 'critical' | 'logistics' | 'intel' | 'growth' | 'reminder';
 
 export type AssistantSeverity = 'danger' | 'warning' | 'info' | 'success';
@@ -66,6 +68,25 @@ export interface DiscoveredDebrisField {
   recyclersNeeded: number;
   timestamp: number;
   expiresAt: number;
+  universe?: string;
+  playerId?: string;
+}
+
+/**
+ * Returns the universe- and player-scoped chrome.storage.local key for
+ * discovered galaxy debris fields so alerts never leak across universes or accounts.
+ */
+export function getDebrisFieldsStorageKey(explicitPlayerId?: string, explicitUniverse?: string): string {
+  const playerId = explicitPlayerId
+    || (typeof document !== 'undefined' ? document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content') || '' : '');
+  const rawUni = explicitUniverse
+    || (typeof document !== 'undefined' ? document.querySelector('meta[name="ogame-universe"]')?.getAttribute('content') || window.location.hostname : '');
+  const universe = rawUni ? cleanUniverseId(rawUni) : '';
+
+  if (universe && playerId) return `nexus_discovered_debris_fields_${universe}_${playerId}`;
+  if (universe) return `nexus_discovered_debris_fields_${universe}`;
+  if (playerId) return `nexus_discovered_debris_fields_${playerId}`;
+  return 'nexus_discovered_debris_fields';
 }
 
 export interface AssistantSettings {

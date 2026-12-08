@@ -217,14 +217,15 @@ const AtAGlancePanel: React.FC<{
     lifeforms: any[];
     combats: any[];
     debrisHarvests: any[];
-}> = ({ expeditions, lifeforms, combats, debrisHarvests }) => {
+    anomalyMissions: any[];
+}> = ({ expeditions, lifeforms, combats, debrisHarvests, anomalyMissions }) => {
     const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         if (containerRef.current) {
-            renderAnalyticsTab(containerRef.current, expeditions, lifeforms, combats, debrisHarvests);
+            renderAnalyticsTab(containerRef.current, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions);
         }
-    }, [expeditions, lifeforms, combats, debrisHarvests]);
+    }, [expeditions, lifeforms, combats, debrisHarvests, anomalyMissions]);
 
     return (
         <div ref={containerRef} className="nexus-at-a-glance" style={{ width: '100%' }} />
@@ -455,7 +456,9 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
         if (!calcResults) return result;
 
         planets.forEach(p => {
-            const prod = calcResults.planets[p.id]?.total;
+            if (!p || p.type === 'moon') return;
+            const pRes = calcResults.planets[p.id];
+            const prod = pRes?.serverTotal ?? pRes?.total;
             if (prod) {
                 result.metal += prod.metal;
                 result.crystal += prod.crystal;
@@ -862,6 +865,7 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
 
     const [yieldConfig, setYieldConfig] = useEmpireYieldConfig();
     const [isScrapModalOpen, setIsScrapModalOpen] = useState(false);
+    const [hoveredPowerCat, setHoveredPowerCat] = useState<string | null>(null);
     const [scrapPercentInput, setScrapPercentInput] = useState<number>(() => Math.round((yieldConfig.scrapMerchantRatio || 0.75) * 100));
 
     useEffect(() => {
@@ -908,125 +912,6 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                    {activeAccount && !isMergerBannerDismissed && (
-                        <motion.div
-                            initial={{ opacity: 0, x: -15 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            whileHover={{
-                                scale: 1.015,
-                                borderColor: 'rgba(245, 158, 11, 0.45)',
-                                boxShadow: '0 0 25px rgba(245, 158, 11, 0.22)'
-                            }}
-                            whileTap={{ scale: 0.985 }}
-                            onClick={() => onSelect && onSelect('dataManagement')}
-                            title="Open Universe Merger Backup & Restore"
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '14px',
-                                background: 'linear-gradient(135deg, rgba(28, 20, 10, 0.85) 0%, rgba(14, 18, 28, 0.95) 100%)',
-                                padding: '12px 18px',
-                                borderRadius: '20px',
-                                border: '1px solid rgba(245, 158, 11, 0.3)',
-                                backdropFilter: 'blur(16px)',
-                                height: '100px',
-                                boxSizing: 'border-box',
-                                transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                                cursor: 'pointer',
-                                position: 'relative',
-                                boxShadow: '0 10px 30px rgba(0,0,0,0.5), inset 0 0 15px rgba(245, 158, 11, 0.05)',
-                                maxWidth: '390px'
-                            }}
-                        >
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    try {
-                                        localStorage.setItem('ogame_nexus_merger_banner_dismissed', String(Date.now()));
-                                    } catch {}
-                                    setIsMergerBannerDismissed(true);
-                                }}
-                                title="Dismiss notification for 3 days"
-                                style={{
-                                    position: 'absolute',
-                                    top: '8px',
-                                    right: '8px',
-                                    background: 'transparent',
-                                    border: 'none',
-                                    color: 'rgba(255, 255, 255, 0.35)',
-                                    cursor: 'pointer',
-                                    padding: '4px',
-                                    borderRadius: '50%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    transition: 'color 0.2s'
-                                }}
-                                onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
-                                onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255, 255, 255, 0.35)')}
-                            >
-                                <X size={14} />
-                            </button>
-
-                            <div style={{
-                                width: '42px',
-                                height: '42px',
-                                minWidth: '42px',
-                                borderRadius: '12px',
-                                background: 'rgba(245, 158, 11, 0.15)',
-                                border: '1px solid rgba(245, 158, 11, 0.35)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                color: '#f59e0b',
-                                boxShadow: '0 0 14px rgba(245, 158, 11, 0.25)'
-                            }}>
-                                <ArrowRightLeft size={20} />
-                            </div>
-
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', paddingRight: '12px' }}>
-                                <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '6px',
-                                    fontSize: '0.72rem',
-                                    fontWeight: 900,
-                                    color: '#f59e0b',
-                                    letterSpacing: '0.08em',
-                                    textTransform: 'uppercase'
-                                }}>
-                                    <span style={{
-                                        width: '6px',
-                                        height: '6px',
-                                        borderRadius: '50%',
-                                        background: '#f59e0b',
-                                        boxShadow: '0 0 8px #f59e0b'
-                                    }} />
-                                    Universe Merger Notice
-                                </div>
-                                <div style={{
-                                    fontSize: '0.76rem',
-                                    color: 'rgba(255, 255, 255, 0.85)',
-                                    lineHeight: 1.35,
-                                    fontWeight: 500
-                                }}>
-                                    Keep your expeditions, combats & debris stats after the merge.
-                                </div>
-                                <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '5px',
-                                    fontSize: '0.74rem',
-                                    fontWeight: 700,
-                                    color: 'var(--primary)',
-                                    marginTop: '2px'
-                                }}>
-                                    Backup & Restore Guide <ArrowRight size={12} />
-                                </div>
-                            </div>
-                        </motion.div>
-                    )}
-
                     {activeAccount && (
                         <motion.div
                             onMouseEnter={() => setIsDonateHovered(true)}
@@ -1275,149 +1160,183 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                 gridTemplateRows: 'repeat(4, auto)',
                 gap: '16px'
             }}>
-                {/* Production Summary - ECONOMIC CORE REDESIGN */}
-                <BentoCard
-                    title="Empire Power Core"
-                    icon={<ThemeIcon name="diamond" size={18} />}
-                    gridArea="1 / 1 / 3 / 6"
-                >
-                    {(() => {
-                        const yieldBreakdown = calculateTotalEmpireDailyYield({
-                            activeAccount,
-                            planets,
-                            expeditions,
-                            combatReports,
-                            debrisHarvests,
-                            anomalyMissions,
-                            rates,
-                            yieldConfig
+                {/* Production Summary - EMPIRE POWER CORE (Option 1: Order-Book Depth) */}
+                {(() => {
+                    const yieldBreakdown = calculateTotalEmpireDailyYield({
+                        activeAccount,
+                        planets,
+                        expeditions,
+                        combatReports,
+                        debrisHarvests,
+                        anomalyMissions,
+                        rates,
+                        yieldConfig
+                    });
+                    const mineDaily = yieldBreakdown.mineDailyMSU;
+                    const expResDaily = yieldBreakdown.expResDailyMSU;
+                    const anomalyDaily = yieldBreakdown.anomalyDailyMSU;
+                    const expShipDaily = yieldBreakdown.expShipDailyMSU;
+                    const combatDaily = yieldBreakdown.combatDailyMSU;
+                    const debrisDaily = yieldBreakdown.debrisDailyMSU;
+                    const totalRevenue = yieldBreakdown.totalDailyYieldMSU;
+                    const safeTotal = Math.max(1, totalRevenue);
+
+                    const categories = [
+                        {
+                            id: 'mines' as const,
+                            label: 'Planetary Mines',
+                            short: 'Mines',
+                            modal: 'mines' as const,
+                            included: yieldConfig.includeMines,
+                            activeAmount: mineDaily,
+                            displayAmount: yieldBreakdown.rawMineDailyMSU,
+                            color: '#38bdf8',
+                            onToggle: () => setYieldConfig({ includeMines: !yieldConfig.includeMines }),
+                            tooltip: yieldConfig.includeMines ? 'Exclude Planetary Mines from Empire Daily Yield' : 'Include Planetary Mines in Empire Daily Yield',
+                            rowTitle: 'Click to inspect Planetary Network Efficiency'
+                        },
+                        {
+                            id: 'expo' as const,
+                            label: 'Expeditions',
+                            short: 'Expeditions',
+                            modal: 'expedition' as const,
+                            included: yieldConfig.includeExpeditions,
+                            activeAmount: expResDaily,
+                            displayAmount: yieldBreakdown.rawExpResDailyMSU,
+                            color: '#34d399',
+                            onToggle: () => setYieldConfig({ includeExpeditions: !yieldConfig.includeExpeditions }),
+                            tooltip: yieldConfig.includeExpeditions ? 'Exclude Expedition Resources from Empire Daily Yield' : 'Include Expedition Resources in Empire Daily Yield',
+                            rowTitle: 'Click to inspect Expedition Resource Breakdown'
+                        },
+                        {
+                            id: 'anomalies' as const,
+                            label: 'Anomalies',
+                            short: 'Anomalies',
+                            modal: 'anomalies' as const,
+                            included: yieldConfig.includeAnomalies,
+                            activeAmount: anomalyDaily,
+                            displayAmount: yieldBreakdown.rawAnomalyDailyMSU,
+                            color: '#a855f7',
+                            onToggle: () => setYieldConfig({ includeAnomalies: !yieldConfig.includeAnomalies }),
+                            tooltip: yieldConfig.includeAnomalies ? 'Exclude Anomaly Resources from Empire Daily Yield' : 'Include Anomaly Resources in Empire Daily Yield',
+                            rowTitle: 'Click to inspect Anomaly Yield Breakdown'
+                        },
+                        {
+                            id: 'salvage' as const,
+                            label: 'Salvaged Fleet',
+                            short: 'Salvage',
+                            modal: 'fleet' as const,
+                            included: yieldConfig.includeSalvagedFleet,
+                            activeAmount: expShipDaily,
+                            displayAmount: yieldBreakdown.expShipDailyMSU,
+                            color: '#fb923c',
+                            onToggle: () => setYieldConfig({ includeSalvagedFleet: !yieldConfig.includeSalvagedFleet }),
+                            tooltip: yieldConfig.includeSalvagedFleet ? 'Exclude Salvaged Fleet from Empire Daily Yield' : 'Include Salvaged Fleet in Empire Daily Yield',
+                            rowTitle: yieldConfig.scrapMerchantRatio < 1
+                                ? `Click to inspect Salvaged Fleet (${formatNumber(yieldBreakdown.rawExpShipDailyMSU)} MSU/d raw before ${Math.round((yieldConfig.scrapMerchantRatio || 0.75) * 100)}% scrap rate)`
+                                : 'Click to inspect Salvaged Fleet Breakdown'
+                        },
+                        {
+                            id: 'combat' as const,
+                            label: 'Combats',
+                            short: 'Combats',
+                            modal: 'combats' as const,
+                            included: yieldConfig.includeCombatProfits,
+                            activeAmount: combatDaily,
+                            displayAmount: yieldBreakdown.rawCombatDailyMSU,
+                            color: '#f87171',
+                            onToggle: () => setYieldConfig({ includeCombatProfits: !yieldConfig.includeCombatProfits }),
+                            tooltip: yieldConfig.includeCombatProfits ? 'Exclude Combat Profits from Empire Daily Yield' : 'Include Combat Profits in Empire Daily Yield',
+                            rowTitle: 'Click to inspect Combat Profits Breakdown'
+                        },
+                        {
+                            id: 'debris' as const,
+                            label: 'Debris Fields',
+                            short: 'Debris',
+                            modal: 'debris' as const,
+                            included: yieldConfig.includeDebrisFields,
+                            activeAmount: debrisDaily,
+                            displayAmount: yieldBreakdown.rawDebrisDailyMSU,
+                            color: '#facc15',
+                            onToggle: () => setYieldConfig({ includeDebrisFields: !yieldConfig.includeDebrisFields }),
+                            tooltip: yieldConfig.includeDebrisFields ? 'Exclude Debris Fields from Empire Daily Yield' : 'Include Debris Fields in Empire Daily Yield',
+                            rowTitle: 'Click to inspect Debris Fields Breakdown'
+                        }
+                    ];
+
+                    const categoryCandidates = [
+                        { label: 'Production Dominant', color: '#38bdf8', amount: mineDaily },
+                        { label: 'Expedition Dominant', color: '#34d399', amount: expResDaily + expShipDaily },
+                        { label: 'Anomaly Dominant', color: '#a855f7', amount: anomalyDaily },
+                        { label: 'Combat Dominant', color: '#f87171', amount: combatDaily },
+                        { label: 'Debris Dominant', color: '#facc15', amount: debrisDaily }
+                    ].sort((a, b) => b.amount - a.amount);
+
+                    const topCandidate = categoryCandidates[0]?.amount > 0 ? categoryCandidates[0] : null;
+                    const dominantLabel = totalRevenue === 0 || !topCandidate ? 'No Active Sources' : topCandidate.label;
+                    const dominantColor = totalRevenue === 0 || !topCandidate ? '#64748b' : topCandidate.color;
+                    const dominantPercent = totalRevenue > 0 && topCandidate ? (topCandidate.amount / totalRevenue) * 100 : 0;
+
+                    const activeCount = categories.filter(c => c.included).length;
+
+                    // Precision ring arcs (r = 42, C = 263.89)
+                    const ringR = 42;
+                    const ringC = 2 * Math.PI * ringR;
+                    let arcOffset = 0;
+                    const ringArcs = categories
+                        .filter(c => c.included && c.activeAmount > 0)
+                        .map(c => {
+                            const frac = c.activeAmount / safeTotal;
+                            const len = Math.max(2, frac * ringC - 2.6);
+                            const currentOffset = arcOffset;
+                            arcOffset += frac * ringC;
+                            const isHov = hoveredPowerCat === c.id;
+                            const isDimmed = hoveredPowerCat !== null && !isHov;
+                            return (
+                                <circle
+                                    key={c.id}
+                                    cx="50"
+                                    cy="50"
+                                    r={ringR}
+                                    fill="none"
+                                    stroke={c.color}
+                                    strokeWidth={isHov ? 9.5 : 7.5}
+                                    strokeDasharray={`${len} ${ringC}`}
+                                    strokeDashoffset={-currentOffset}
+                                    style={{ transition: 'all 0.22s ease', opacity: isDimmed ? 0.28 : 1 }}
+                                />
+                            );
                         });
-                        const mineDaily = yieldBreakdown.mineDailyMSU;
-                        const expResDaily = yieldBreakdown.expResDailyMSU;
-                        const anomalyDaily = yieldBreakdown.anomalyDailyMSU;
-                        const expShipDaily = yieldBreakdown.expShipDailyMSU;
-                        const combatDaily = yieldBreakdown.combatDailyMSU;
-                        const debrisDaily = yieldBreakdown.debrisDailyMSU;
-                        const totalRevenue = yieldBreakdown.totalDailyYieldMSU;
 
-                        const mineProp = totalRevenue > 0 ? (mineDaily / totalRevenue) * 283 : 0;
-                        const expResProp = totalRevenue > 0 ? (expResDaily / totalRevenue) * 283 : 0;
-                        const anomalyProp = totalRevenue > 0 ? (anomalyDaily / totalRevenue) * 283 : 0;
-                        const expShipProp = totalRevenue > 0 ? (expShipDaily / totalRevenue) * 283 : 0;
-                        const combatProp = totalRevenue > 0 ? (combatDaily / totalRevenue) * 283 : 0;
-                        const debrisProp = totalRevenue > 0 ? (debrisDaily / totalRevenue) * 283 : 0;
+                    return (
+                        <BentoCard
+                            title="Empire Power Core"
+                            icon={<ThemeIcon name="diamond" size={18} />}
+                            badge={
+                                <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                                    {activeCount}/6 active
+                                </span>
+                            }
+                            gridArea="1 / 1 / 3 / 6"
+                        >
+                            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', justifyContent: 'space-between', position: 'relative' }}>
+                                {/* Subtle focal ambient wash */}
+                                <div style={{
+                                    position: 'absolute',
+                                    top: '-90px',
+                                    left: '-60px',
+                                    width: '240px',
+                                    height: '240px',
+                                    background: 'radial-gradient(circle, rgba(0, 242, 255, 0.08) 0%, transparent 68%)',
+                                    pointerEvents: 'none'
+                                }} />
 
-                        // Dynamic dominant calculation across all revenue categories
-                        const categoryCandidates = [
-                            { label: 'PRODUCTION DOMINANT', color: THEME_CYAN, amount: mineDaily },
-                            { label: 'EXPEDITION DOMINANT', color: '#22c55e', amount: expResDaily + expShipDaily },
-                            { label: 'ANOMALY DOMINANT', color: '#a855f7', amount: anomalyDaily },
-                            { label: 'COMBAT DOMINANT', color: '#ef4444', amount: combatDaily },
-                            { label: 'DEBRIS DOMINANT', color: '#eab308', amount: debrisDaily }
-                        ].sort((a, b) => b.amount - a.amount);
-
-                        const topCandidate = categoryCandidates[0]?.amount > 0 ? categoryCandidates[0] : null;
-                        const dominantLabel = totalRevenue === 0 || !topCandidate
-                            ? "NO ACTIVE SOURCES"
-                            : topCandidate.label;
-                        const dominantColor = totalRevenue === 0 || !topCandidate
-                            ? "#64748b"
-                            : topCandidate.color;
-                        const dominantPercent = totalRevenue > 0 && topCandidate
-                            ? ((topCandidate.amount / totalRevenue) * 100).toFixed(1)
-                            : "0.0";
-
-                        const activeCount = [
-                            yieldConfig.includeMines,
-                            yieldConfig.includeExpeditions,
-                            yieldConfig.includeAnomalies,
-                            yieldConfig.includeSalvagedFleet,
-                            yieldConfig.includeCombatProfits,
-                            yieldConfig.includeDebrisFields
-                        ].filter(Boolean).length;
-
-                        return (
-                            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', justifyContent: 'space-between', padding: '6px 0 0 0' }}>
-                                {/* THE POWER CORE HEADER */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '22px' }}>
-                                    <div style={{ position: 'relative', width: '102px', height: '102px', flexShrink: 0 }}>
-                                        {/* Outer technical radar ticks */}
-                                        <svg viewBox="0 0 100 100" style={{ position: 'absolute', inset: -6, width: 'calc(100% + 12px)', height: 'calc(100% + 12px)', pointerEvents: 'none' }}>
-                                            <circle cx="50" cy="50" r="48" fill="none" stroke="rgba(0, 242, 255, 0.25)" strokeWidth="1" strokeDasharray="3 6" opacity="0.7" />
-                                            <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255, 255, 255, 0.05)" strokeWidth="1" />
-                                        </svg>
-
-                                        {/* Reactor Ambient Glow */}
-                                        <div style={{
-                                            position: 'absolute',
-                                            inset: '10%',
-                                            borderRadius: '50%',
-                                            background: 'radial-gradient(circle, rgba(0, 242, 255, 0.18) 0%, rgba(0, 242, 255, 0.04) 60%, transparent 80%)',
-                                            filter: 'blur(5px)',
-                                            pointerEvents: 'none'
-                                        }} />
-
+                                {/* HERO: PRECISION RING + MONUMENTAL YIELD */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '22px', padding: '4px 0', position: 'relative', zIndex: 30 }}>
+                                    <div style={{ position: 'relative', width: '104px', height: '104px', flexShrink: 0 }}>
                                         <svg viewBox="0 0 100 100" style={{ transform: 'rotate(-90deg)', width: '100%', height: '100%' }}>
-                                            <circle cx="50" cy="50" r="45" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth="8.5" />
-                                            {/* 1. Planetary Mines (Cyan) */}
-                                            {yieldConfig.includeMines && (
-                                                <circle
-                                                    cx="50" cy="50" r="45" fill="none" stroke={THEME_CYAN} strokeWidth="8.5"
-                                                    strokeDasharray={`${mineProp} 283`}
-                                                    strokeLinecap="round"
-                                                    style={{ transition: 'all 0.6s ease-out' }}
-                                                />
-                                            )}
-                                            {/* 2. Expedition Resources (Green) */}
-                                            {yieldConfig.includeExpeditions && (
-                                                <circle
-                                                    cx="50" cy="50" r="45" fill="none" stroke="#22c55e" strokeWidth="8.5"
-                                                    strokeDasharray={`${expResProp} 283`}
-                                                    strokeDashoffset={-mineProp}
-                                                    strokeLinecap="round"
-                                                    style={{ transition: 'all 0.6s ease-out' }}
-                                                />
-                                            )}
-                                            {/* 3. Anomaly Resources (Purple) */}
-                                            {yieldConfig.includeAnomalies && (
-                                                <circle
-                                                    cx="50" cy="50" r="45" fill="none" stroke="#a855f7" strokeWidth="8.5"
-                                                    strokeDasharray={`${anomalyProp} 283`}
-                                                    strokeDashoffset={-(mineProp + expResProp)}
-                                                    strokeLinecap="round"
-                                                    style={{ transition: 'all 0.6s ease-out' }}
-                                                />
-                                            )}
-                                            {/* 4. Salvaged Fleet (Orange) */}
-                                            {yieldConfig.includeSalvagedFleet && (
-                                                <circle
-                                                    cx="50" cy="50" r="45" fill="none" stroke="#f97316" strokeWidth="8.5"
-                                                    strokeDasharray={`${expShipProp} 283`}
-                                                    strokeDashoffset={-(mineProp + expResProp + anomalyProp)}
-                                                    strokeLinecap="round"
-                                                    style={{ transition: 'all 0.6s ease-out' }}
-                                                />
-                                            )}
-                                            {/* 5. Combat Profits (Red) */}
-                                            {yieldConfig.includeCombatProfits && (
-                                                <circle
-                                                    cx="50" cy="50" r="45" fill="none" stroke="#ef4444" strokeWidth="8.5"
-                                                    strokeDasharray={`${combatProp} 283`}
-                                                    strokeDashoffset={-(mineProp + expResProp + anomalyProp + expShipProp)}
-                                                    strokeLinecap="round"
-                                                    style={{ transition: 'all 0.6s ease-out' }}
-                                                />
-                                            )}
-                                            {/* 6. Debris Fields (Yellow) */}
-                                            {yieldConfig.includeDebrisFields && (
-                                                <circle
-                                                    cx="50" cy="50" r="45" fill="none" stroke="#eab308" strokeWidth="8.5"
-                                                    strokeDasharray={`${debrisProp} 283`}
-                                                    strokeDashoffset={-(mineProp + expResProp + anomalyProp + expShipProp + combatProp)}
-                                                    strokeLinecap="round"
-                                                    style={{ transition: 'all 0.6s ease-out' }}
-                                                />
-                                            )}
+                                            <circle cx="50" cy="50" r={ringR} fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="7.5" />
+                                            {ringArcs}
                                         </svg>
                                         <div style={{
                                             position: 'absolute',
@@ -1428,35 +1347,36 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                                             pointerEvents: 'none'
                                         }}>
                                             <div style={{
-                                                width: '44px',
-                                                height: '44px',
+                                                width: '70px',
+                                                height: '70px',
                                                 borderRadius: '50%',
-                                                background: 'rgba(6, 11, 20, 0.94)',
-                                                border: '1.5px solid rgba(0, 242, 255, 0.35)',
-                                                boxShadow: '0 0 16px rgba(0, 242, 255, 0.3), inset 0 0 12px rgba(0, 242, 255, 0.15)',
+                                                overflow: 'hidden',
+                                                border: '1.5px solid rgba(255, 255, 255, 0.12)',
+                                                background: '#060b14',
                                                 display: 'flex',
                                                 alignItems: 'center',
-                                                justifyContent: 'center'
+                                                justifyContent: 'center',
+                                                position: 'relative',
+                                                boxShadow: 'inset 0 2px 8px rgba(0, 0, 0, 0.6)'
                                             }}>
-                                                <Zap size={20} color={THEME_CYAN} style={{ filter: `drop-shadow(0 0 8px ${THEME_CYAN})` }} />
+                                                {activeAccount?.avatarUrl ? (
+                                                    <img
+                                                        src={activeAccount.avatarUrl}
+                                                        alt={activeAccount.playerName || 'Commander'}
+                                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                                    />
+                                                ) : (
+                                                    <User size={28} color="rgba(148, 163, 184, 0.65)" />
+                                                )}
                                             </div>
                                         </div>
                                     </div>
 
-                                    <div style={{ flex: 1, position: 'relative' }}>
+                                    <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative', zIndex: 50 }}>
-                                            <div style={{
-                                                fontSize: '0.72rem',
-                                                color: 'rgba(255,255,255,0.65)',
-                                                fontWeight: 900,
-                                                letterSpacing: '0.14em',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: '6px'
-                                            }}>
-                                                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: THEME_CYAN, boxShadow: `0 0 8px ${THEME_CYAN}` }} />
+                                            <span style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
                                                 EMPIRE DAILY YIELD
-                                            </div>
+                                            </span>
                                             <span
                                                 className="nexus-yield-info-btn"
                                                 data-nexus-tooltip={`Empire Daily Yield Calculation\n\n• Checkboxes: Toggle any revenue category to customize your global empire calculation.\n• Planetary Mines: 24h theoretical output based on live mine levels, plasma tech, lifeforms & active bonuses.\n• Expeditions, Anomalies, Fleet Salvage, Combat & Debris: Rolling daily average calculated over the last 7 days.\n• Salvaged Fleet: Scaled by your average Scrap Merchant recovery rate (${Math.round((yieldConfig.scrapMerchantRatio || 0.75) * 100)}%).\n• MSU (Metal Standard Units): Standardized revenue based on your conversion rates (${rates.metal}:${rates.crystal}:${rates.deuterium}).`}
@@ -1465,739 +1385,431 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                                             </span>
                                         </div>
                                         <div style={{
-                                            fontSize: '3.1rem',
+                                            fontSize: '2.65rem',
                                             fontWeight: 900,
                                             color: '#ffffff',
-                                            lineHeight: 1,
-                                            margin: '8px 0',
+                                            lineHeight: 1.05,
+                                            margin: '6px 0 8px',
                                             display: 'flex',
                                             alignItems: 'baseline',
                                             gap: '10px',
-                                            position: 'relative',
-                                            zIndex: 1,
                                             fontFamily: 'var(--font-title, sans-serif)',
-                                            textShadow: '0 0 25px rgba(0, 242, 255, 0.2)'
+                                            fontVariantNumeric: 'tabular-nums',
+                                            letterSpacing: '-0.02em'
                                         }}>
                                             {formatNumber(totalRevenue)}
                                             <span style={{
-                                                fontSize: '0.95rem',
-                                                fontWeight: 900,
-                                                color: THEME_CYAN,
-                                                background: 'rgba(0, 242, 255, 0.1)',
-                                                border: '1px solid rgba(0, 242, 255, 0.28)',
-                                                padding: '2px 8px',
+                                                fontSize: '0.72rem',
+                                                fontWeight: 800,
+                                                color: '#38bdf8',
+                                                background: 'rgba(56, 189, 248, 0.1)',
+                                                border: '1px solid rgba(56, 189, 248, 0.22)',
+                                                padding: '2px 7px',
                                                 borderRadius: '6px',
-                                                letterSpacing: '0.06em',
-                                                textShadow: 'none'
+                                                letterSpacing: '0.05em'
                                             }}>
                                                 MSU/d
                                             </span>
                                         </div>
                                         <div style={{
                                             display: 'inline-flex',
-                                            gap: '8px',
                                             alignItems: 'center',
-                                            background: totalRevenue === 0
-                                                ? 'rgba(255,255,255,0.03)'
-                                                : `${dominantColor}18`,
-                                            border: `1px solid ${totalRevenue === 0 ? 'rgba(255,255,255,0.08)' : `${dominantColor}45`}`,
-                                            padding: '5px 12px',
-                                            borderRadius: '8px',
-                                            boxShadow: totalRevenue === 0 ? 'none' : `0 0 14px ${dominantColor}25`
+                                            gap: '7px',
+                                            background: 'rgba(255, 255, 255, 0.035)',
+                                            border: '1px solid rgba(255, 255, 255, 0.075)',
+                                            padding: '4px 10px',
+                                            borderRadius: '7px',
+                                            fontSize: '0.74rem',
+                                            fontWeight: 600,
+                                            color: '#e2e8f0'
                                         }}>
-                                            <div style={{
-                                                width: '7px',
-                                                height: '7px',
-                                                borderRadius: '50%',
-                                                background: dominantColor,
-                                                boxShadow: `0 0 8px ${dominantColor}`
-                                            }} />
-                                            <div style={{ fontSize: '0.74rem', color: '#fff', fontWeight: 800, letterSpacing: '0.03em' }}>
-                                                {dominantLabel} <span style={{ color: dominantColor }}>({dominantPercent}%)</span>
-                                            </div>
+                                            <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: dominantColor, flexShrink: 0 }} />
+                                            <span>{dominantLabel}</span>
+                                            <span style={{ color: dominantColor, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                                                {dominantPercent.toFixed(1)}%
+                                            </span>
                                         </div>
                                     </div>
                                 </div>
 
-                                {/* DATA SLATS - 6 CATEGORIES IN 3x2 GRID */}
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginTop: '18px' }}>
-                                    {/* 1. PLANETARY MINES */}
-                                    <div
-                                        className="glass-hover"
-                                        onClick={() => setActiveModal('mines')}
-                                        style={{
-                                            padding: '12px 14px',
-                                            background: yieldConfig.includeMines ? 'linear-gradient(135deg, rgba(14, 23, 38, 0.85) 0%, rgba(8, 14, 24, 0.95) 100%)' : 'rgba(255, 255, 255, 0.015)',
-                                            border: yieldConfig.includeMines ? '1px solid rgba(0, 242, 255, 0.25)' : '1px solid rgba(255, 255, 255, 0.06)',
-                                            boxShadow: yieldConfig.includeMines ? '0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 16px rgba(0, 242, 255, 0.04)' : 'none',
-                                            position: 'relative',
-                                            cursor: 'pointer',
-                                            borderRadius: '14px',
-                                            opacity: yieldConfig.includeMines ? 1 : 0.45,
-                                            transition: 'all 0.2s ease',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            justifyContent: 'space-between',
-                                            minHeight: '68px'
-                                        }}
-                                    >
-                                        <div style={{ position: 'absolute', left: 0, top: '15%', height: '70%', width: '3.5px', borderRadius: '0 2px 2px 0', background: yieldConfig.includeMines ? THEME_CYAN : 'rgba(255,255,255,0.2)', boxShadow: yieldConfig.includeMines ? `0 0 8px ${THEME_CYAN}88` : 'none' }} />
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <div
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setYieldConfig({ includeMines: !yieldConfig.includeMines });
-                                                    }}
-                                                    title={yieldConfig.includeMines ? "Exclude Planetary Mines from Empire Daily Yield" : "Include Planetary Mines in Empire Daily Yield"}
-                                                    style={{
-                                                        width: '16px',
-                                                        height: '16px',
-                                                        borderRadius: '4px',
-                                                        border: yieldConfig.includeMines ? `1.5px solid ${THEME_CYAN}` : '1px solid rgba(255,255,255,0.25)',
-                                                        background: yieldConfig.includeMines ? 'rgba(0, 242, 255, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        cursor: 'pointer',
-                                                        boxShadow: yieldConfig.includeMines ? `0 0 8px ${THEME_CYAN}55` : 'none'
-                                                    }}
-                                                >
-                                                    {yieldConfig.includeMines && <Check size={11} color={THEME_CYAN} strokeWidth={3} />}
-                                                </div>
-                                                <span style={{ fontSize: '0.64rem', color: yieldConfig.includeMines ? THEME_CYAN : 'rgba(255,255,255,0.5)', fontWeight: 900, letterSpacing: '0.04em' }}>PLANETARY MINES</span>
-                                            </div>
-                                            {!yieldConfig.includeMines && (
-                                                <span style={{ fontSize: '0.52rem', fontWeight: 900, color: '#ef4444', background: 'rgba(239,68,68,0.15)', padding: '1px 5px', borderRadius: '4px', border: '1px solid rgba(239,68,68,0.35)', letterSpacing: '0.04em' }}>OFF</span>
-                                            )}
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                                            <div style={{ fontSize: '1.22rem', fontWeight: 900, color: yieldConfig.includeMines ? '#fff' : 'rgba(255,255,255,0.4)', letterSpacing: '-0.02em' }}>
-                                                {formatNumber(yieldBreakdown.rawMineDailyMSU)}
-                                            </div>
-                                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>MSU/d</span>
-                                        </div>
-                                    </div>
-
-                                    {/* 2. EXPEDITION RESOURCES */}
-                                    <div
-                                        className="glass-hover"
-                                        onClick={() => setActiveModal('expedition')}
-                                        style={{
-                                            padding: '12px 14px',
-                                            background: yieldConfig.includeExpeditions ? 'linear-gradient(135deg, rgba(14, 23, 38, 0.85) 0%, rgba(8, 14, 24, 0.95) 100%)' : 'rgba(255, 255, 255, 0.015)',
-                                            border: yieldConfig.includeExpeditions ? '1px solid rgba(34, 197, 94, 0.25)' : '1px solid rgba(255, 255, 255, 0.06)',
-                                            boxShadow: yieldConfig.includeExpeditions ? '0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 16px rgba(34, 197, 94, 0.04)' : 'none',
-                                            position: 'relative',
-                                            cursor: 'pointer',
-                                            borderRadius: '14px',
-                                            opacity: yieldConfig.includeExpeditions ? 1 : 0.45,
-                                            transition: 'all 0.2s ease',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            justifyContent: 'space-between',
-                                            minHeight: '68px'
-                                        }}
-                                    >
-                                        <div style={{ position: 'absolute', left: 0, top: '15%', height: '70%', width: '3.5px', borderRadius: '0 2px 2px 0', background: yieldConfig.includeExpeditions ? '#22c55e' : 'rgba(255,255,255,0.2)', boxShadow: yieldConfig.includeExpeditions ? '0 0 8px rgba(34, 197, 94, 0.6)' : 'none' }} />
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <div
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setYieldConfig({ includeExpeditions: !yieldConfig.includeExpeditions });
-                                                    }}
-                                                    title={yieldConfig.includeExpeditions ? "Exclude Expedition Resources from Empire Daily Yield" : "Include Expedition Resources in Empire Daily Yield"}
-                                                    style={{
-                                                        width: '16px',
-                                                        height: '16px',
-                                                        borderRadius: '4px',
-                                                        border: yieldConfig.includeExpeditions ? '1.5px solid #22c55e' : '1px solid rgba(255,255,255,0.25)',
-                                                        background: yieldConfig.includeExpeditions ? 'rgba(34, 197, 94, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        cursor: 'pointer',
-                                                        boxShadow: yieldConfig.includeExpeditions ? '0 0 8px rgba(34, 197, 94, 0.55)' : 'none'
-                                                    }}
-                                                >
-                                                    {yieldConfig.includeExpeditions && <Check size={11} color="#22c55e" strokeWidth={3} />}
-                                                </div>
-                                                <span style={{ fontSize: '0.64rem', color: yieldConfig.includeExpeditions ? '#22c55e' : 'rgba(255,255,255,0.5)', fontWeight: 900, letterSpacing: '0.04em' }}>EXPEDITION RESOURCES</span>
-                                            </div>
-                                            {!yieldConfig.includeExpeditions && (
-                                                <span style={{ fontSize: '0.52rem', fontWeight: 900, color: '#ef4444', background: 'rgba(239,68,68,0.15)', padding: '1px 5px', borderRadius: '4px', border: '1px solid rgba(239,68,68,0.35)', letterSpacing: '0.04em' }}>OFF</span>
-                                            )}
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                                            <div style={{ fontSize: '1.22rem', fontWeight: 900, color: yieldConfig.includeExpeditions ? '#fff' : 'rgba(255,255,255,0.4)', letterSpacing: '-0.02em' }}>
-                                                {formatNumber(yieldBreakdown.rawExpResDailyMSU)}
-                                            </div>
-                                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>MSU/d</span>
-                                        </div>
-                                    </div>
-
-                                    {/* 3. ANOMALY RESOURCES (PURPLE) */}
-                                    <div
-                                        className="glass-hover"
-                                        onClick={() => setActiveModal('anomalies')}
-                                        style={{
-                                            padding: '12px 14px',
-                                            background: yieldConfig.includeAnomalies ? 'linear-gradient(135deg, rgba(14, 23, 38, 0.85) 0%, rgba(8, 14, 24, 0.95) 100%)' : 'rgba(255, 255, 255, 0.015)',
-                                            border: yieldConfig.includeAnomalies ? '1px solid rgba(168, 85, 247, 0.28)' : '1px solid rgba(255, 255, 255, 0.06)',
-                                            boxShadow: yieldConfig.includeAnomalies ? '0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 16px rgba(168, 85, 247, 0.05)' : 'none',
-                                            position: 'relative',
-                                            cursor: 'pointer',
-                                            borderRadius: '14px',
-                                            opacity: yieldConfig.includeAnomalies ? 1 : 0.45,
-                                            transition: 'all 0.2s ease',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            justifyContent: 'space-between',
-                                            minHeight: '68px'
-                                        }}
-                                    >
-                                        <div style={{ position: 'absolute', left: 0, top: '15%', height: '70%', width: '3.5px', borderRadius: '0 2px 2px 0', background: yieldConfig.includeAnomalies ? '#a855f7' : 'rgba(255,255,255,0.2)', boxShadow: yieldConfig.includeAnomalies ? '0 0 8px rgba(168, 85, 247, 0.7)' : 'none' }} />
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <div
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setYieldConfig({ includeAnomalies: !yieldConfig.includeAnomalies });
-                                                    }}
-                                                    title={yieldConfig.includeAnomalies ? "Exclude Anomaly Resources from Empire Daily Yield" : "Include Anomaly Resources in Empire Daily Yield"}
-                                                    style={{
-                                                        width: '16px',
-                                                        height: '16px',
-                                                        borderRadius: '4px',
-                                                        border: yieldConfig.includeAnomalies ? '1.5px solid #a855f7' : '1px solid rgba(255,255,255,0.25)',
-                                                        background: yieldConfig.includeAnomalies ? 'rgba(168, 85, 247, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        cursor: 'pointer',
-                                                        boxShadow: yieldConfig.includeAnomalies ? '0 0 8px rgba(168, 85, 247, 0.55)' : 'none'
-                                                    }}
-                                                >
-                                                    {yieldConfig.includeAnomalies && <Check size={11} color="#a855f7" strokeWidth={3} />}
-                                                </div>
-                                                <span style={{ fontSize: '0.64rem', color: yieldConfig.includeAnomalies ? '#a855f7' : 'rgba(255,255,255,0.5)', fontWeight: 900, letterSpacing: '0.04em' }}>ANOMALY RESOURCES</span>
-                                            </div>
-                                            {!yieldConfig.includeAnomalies && (
-                                                <span style={{ fontSize: '0.52rem', fontWeight: 900, color: '#ef4444', background: 'rgba(239,68,68,0.15)', padding: '1px 5px', borderRadius: '4px', border: '1px solid rgba(239,68,68,0.35)', letterSpacing: '0.04em' }}>OFF</span>
-                                            )}
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                                            <div style={{ fontSize: '1.22rem', fontWeight: 900, color: yieldConfig.includeAnomalies ? '#fff' : 'rgba(255,255,255,0.4)', letterSpacing: '-0.02em' }}>
-                                                {formatNumber(yieldBreakdown.rawAnomalyDailyMSU)}
-                                            </div>
-                                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>MSU/d</span>
-                                        </div>
-                                    </div>
-
-                                    {/* 4. SALVAGED FLEET (ORANGE) */}
-                                    <div
-                                        className="glass-hover"
-                                        onClick={() => setActiveModal('fleet')}
-                                        style={{
-                                            padding: '12px 14px',
-                                            background: yieldConfig.includeSalvagedFleet ? 'linear-gradient(135deg, rgba(14, 23, 38, 0.85) 0%, rgba(8, 14, 24, 0.95) 100%)' : 'rgba(255, 255, 255, 0.015)',
-                                            border: yieldConfig.includeSalvagedFleet ? '1px solid rgba(249, 115, 22, 0.28)' : '1px solid rgba(255, 255, 255, 0.06)',
-                                            boxShadow: yieldConfig.includeSalvagedFleet ? '0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 16px rgba(249, 115, 22, 0.05)' : 'none',
-                                            position: 'relative',
-                                            cursor: 'pointer',
-                                            borderRadius: '14px',
-                                            opacity: yieldConfig.includeSalvagedFleet ? 1 : 0.45,
-                                            transition: 'all 0.2s ease',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            justifyContent: 'space-between',
-                                            minHeight: '68px'
-                                        }}
-                                    >
-                                        <div style={{ position: 'absolute', left: 0, top: '15%', height: '70%', width: '3.5px', borderRadius: '0 2px 2px 0', background: yieldConfig.includeSalvagedFleet ? '#f97316' : 'rgba(255,255,255,0.2)', boxShadow: yieldConfig.includeSalvagedFleet ? '0 0 8px rgba(249, 115, 22, 0.7)' : 'none' }} />
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <div
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setYieldConfig({ includeSalvagedFleet: !yieldConfig.includeSalvagedFleet });
-                                                    }}
-                                                    title={yieldConfig.includeSalvagedFleet ? "Exclude Salvaged Fleet from Empire Daily Yield" : "Include Salvaged Fleet in Empire Daily Yield"}
-                                                    style={{
-                                                        width: '16px',
-                                                        height: '16px',
-                                                        borderRadius: '4px',
-                                                        border: yieldConfig.includeSalvagedFleet ? '1.5px solid #f97316' : '1px solid rgba(255,255,255,0.25)',
-                                                        background: yieldConfig.includeSalvagedFleet ? 'rgba(249, 115, 22, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        cursor: 'pointer',
-                                                        boxShadow: yieldConfig.includeSalvagedFleet ? '0 0 8px rgba(249, 115, 22, 0.55)' : 'none'
-                                                    }}
-                                                >
-                                                    {yieldConfig.includeSalvagedFleet && <Check size={11} color="#f97316" strokeWidth={3} />}
-                                                </div>
-                                                <span style={{ fontSize: '0.64rem', color: yieldConfig.includeSalvagedFleet ? '#f97316' : 'rgba(255,255,255,0.5)', fontWeight: 900, letterSpacing: '0.04em' }}>SALVAGED FLEET</span>
-                                            </div>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                {!yieldConfig.includeSalvagedFleet && (
-                                                    <span style={{ fontSize: '0.52rem', fontWeight: 900, color: '#ef4444', background: 'rgba(239,68,68,0.15)', padding: '1px 5px', borderRadius: '4px', border: '1px solid rgba(239,68,68,0.35)', letterSpacing: '0.04em' }}>OFF</span>
-                                                )}
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setScrapPercentInput(Math.round((yieldConfig.scrapMerchantRatio || 0.75) * 100));
-                                                        setIsScrapModalOpen(true);
-                                                    }}
-                                                    title="Configure Scrap Merchant Recovery Rate"
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        gap: '4px',
-                                                        padding: '2px 7px',
-                                                        background: 'rgba(249, 115, 22, 0.18)',
-                                                        border: '1px solid rgba(249, 115, 22, 0.45)',
-                                                        color: '#fb923c',
-                                                        borderRadius: '5px',
-                                                        cursor: 'pointer',
-                                                        fontSize: '0.62rem',
-                                                        fontWeight: 800,
-                                                        lineHeight: 1,
-                                                        transition: 'all 0.2s ease'
-                                                    }}
-                                                >
-                                                    <Settings size={10} />
-                                                    <span>{Math.round((yieldConfig.scrapMerchantRatio || 0.75) * 100)}%</span>
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
-                                            <div style={{ fontSize: '1.22rem', fontWeight: 900, color: yieldConfig.includeSalvagedFleet ? '#fff' : 'rgba(255,255,255,0.4)', letterSpacing: '-0.02em' }}>
-                                                {formatNumber(yieldBreakdown.expShipDailyMSU)}
-                                            </div>
-                                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>MSU/d</span>
-                                            {yieldConfig.includeSalvagedFleet && yieldConfig.scrapMerchantRatio < 1 && (
-                                                <div style={{ fontSize: '0.65rem', color: 'rgba(255,255,255,0.35)', fontWeight: 600, marginLeft: '2px' }}>
-                                                    ({formatNumber(yieldBreakdown.rawExpShipDailyMSU)} raw)
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {/* 5. COMBAT PROFITS */}
-                                    <div
-                                        className="glass-hover"
-                                        onClick={() => setActiveModal('combats')}
-                                        style={{
-                                            padding: '12px 14px',
-                                            background: yieldConfig.includeCombatProfits ? 'linear-gradient(135deg, rgba(14, 23, 38, 0.85) 0%, rgba(8, 14, 24, 0.95) 100%)' : 'rgba(255, 255, 255, 0.015)',
-                                            border: yieldConfig.includeCombatProfits ? '1px solid rgba(239, 68, 68, 0.25)' : '1px solid rgba(255, 255, 255, 0.06)',
-                                            boxShadow: yieldConfig.includeCombatProfits ? '0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 16px rgba(239, 68, 68, 0.04)' : 'none',
-                                            position: 'relative',
-                                            cursor: 'pointer',
-                                            borderRadius: '14px',
-                                            opacity: yieldConfig.includeCombatProfits ? 1 : 0.45,
-                                            transition: 'all 0.2s ease',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            justifyContent: 'space-between',
-                                            minHeight: '68px'
-                                        }}
-                                    >
-                                        <div style={{ position: 'absolute', left: 0, top: '15%', height: '70%', width: '3.5px', borderRadius: '0 2px 2px 0', background: yieldConfig.includeCombatProfits ? '#ef4444' : 'rgba(255,255,255,0.2)', boxShadow: yieldConfig.includeCombatProfits ? '0 0 8px rgba(239, 68, 68, 0.6)' : 'none' }} />
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <div
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setYieldConfig({ includeCombatProfits: !yieldConfig.includeCombatProfits });
-                                                    }}
-                                                    title={yieldConfig.includeCombatProfits ? "Exclude Combat Profits from Empire Daily Yield" : "Include Combat Profits in Empire Daily Yield"}
-                                                    style={{
-                                                        width: '16px',
-                                                        height: '16px',
-                                                        borderRadius: '4px',
-                                                        border: yieldConfig.includeCombatProfits ? '1.5px solid #ef4444' : '1px solid rgba(255,255,255,0.25)',
-                                                        background: yieldConfig.includeCombatProfits ? 'rgba(239, 68, 68, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        cursor: 'pointer',
-                                                        boxShadow: yieldConfig.includeCombatProfits ? '0 0 8px rgba(239, 68, 68, 0.55)' : 'none'
-                                                    }}
-                                                >
-                                                    {yieldConfig.includeCombatProfits && <Check size={11} color="#ef4444" strokeWidth={3} />}
-                                                </div>
-                                                <span style={{ fontSize: '0.64rem', color: yieldConfig.includeCombatProfits ? '#ef4444' : 'rgba(255,255,255,0.5)', fontWeight: 900, letterSpacing: '0.04em' }}>COMBAT PROFITS</span>
-                                            </div>
-                                            {!yieldConfig.includeCombatProfits && (
-                                                <span style={{ fontSize: '0.52rem', fontWeight: 900, color: '#ef4444', background: 'rgba(239,68,68,0.15)', padding: '1px 5px', borderRadius: '4px', border: '1px solid rgba(239,68,68,0.35)', letterSpacing: '0.04em' }}>OFF</span>
-                                            )}
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                                            <div style={{ fontSize: '1.22rem', fontWeight: 900, color: yieldConfig.includeCombatProfits ? '#fff' : 'rgba(255,255,255,0.4)', letterSpacing: '-0.02em' }}>
-                                                {formatNumber(yieldBreakdown.rawCombatDailyMSU)}
-                                            </div>
-                                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>MSU/d</span>
-                                        </div>
-                                    </div>
-
-                                    {/* 6. DEBRIS FIELDS */}
-                                    <div
-                                        className="glass-hover"
-                                        onClick={() => setActiveModal('debris')}
-                                        style={{
-                                            padding: '12px 14px',
-                                            background: yieldConfig.includeDebrisFields ? 'linear-gradient(135deg, rgba(14, 23, 38, 0.85) 0%, rgba(8, 14, 24, 0.95) 100%)' : 'rgba(255, 255, 255, 0.015)',
-                                            border: yieldConfig.includeDebrisFields ? '1px solid rgba(234, 179, 8, 0.25)' : '1px solid rgba(255, 255, 255, 0.06)',
-                                            boxShadow: yieldConfig.includeDebrisFields ? '0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 16px rgba(234, 179, 8, 0.04)' : 'none',
-                                            position: 'relative',
-                                            cursor: 'pointer',
-                                            borderRadius: '14px',
-                                            opacity: yieldConfig.includeDebrisFields ? 1 : 0.45,
-                                            transition: 'all 0.2s ease',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            justifyContent: 'space-between',
-                                            minHeight: '68px'
-                                        }}
-                                    >
-                                        <div style={{ position: 'absolute', left: 0, top: '15%', height: '70%', width: '3.5px', borderRadius: '0 2px 2px 0', background: yieldConfig.includeDebrisFields ? '#eab308' : 'rgba(255,255,255,0.2)', boxShadow: yieldConfig.includeDebrisFields ? '0 0 8px rgba(234, 179, 8, 0.6)' : 'none' }} />
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <div
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setYieldConfig({ includeDebrisFields: !yieldConfig.includeDebrisFields });
-                                                    }}
-                                                    title={yieldConfig.includeDebrisFields ? "Exclude Debris Fields from Empire Daily Yield" : "Include Debris Fields in Empire Daily Yield"}
-                                                    style={{
-                                                        width: '16px',
-                                                        height: '16px',
-                                                        borderRadius: '4px',
-                                                        border: yieldConfig.includeDebrisFields ? '1.5px solid #eab308' : '1px solid rgba(255,255,255,0.25)',
-                                                        background: yieldConfig.includeDebrisFields ? 'rgba(234, 179, 8, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        cursor: 'pointer',
-                                                        boxShadow: yieldConfig.includeDebrisFields ? '0 0 8px rgba(234, 179, 8, 0.55)' : 'none'
-                                                    }}
-                                                >
-                                                    {yieldConfig.includeDebrisFields && <Check size={11} color="#eab308" strokeWidth={3} />}
-                                                </div>
-                                                <span style={{ fontSize: '0.64rem', color: yieldConfig.includeDebrisFields ? '#eab308' : 'rgba(255,255,255,0.5)', fontWeight: 900, letterSpacing: '0.04em' }}>DEBRIS FIELDS</span>
-                                            </div>
-                                            {!yieldConfig.includeDebrisFields && (
-                                                <span style={{ fontSize: '0.52rem', fontWeight: 900, color: '#ef4444', background: 'rgba(239,68,68,0.15)', padding: '1px 5px', borderRadius: '4px', border: '1px solid rgba(239,68,68,0.35)', letterSpacing: '0.04em' }}>OFF</span>
-                                            )}
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                                            <div style={{ fontSize: '1.22rem', fontWeight: 900, color: yieldConfig.includeDebrisFields ? '#fff' : 'rgba(255,255,255,0.4)', letterSpacing: '-0.02em' }}>
-                                                {formatNumber(yieldBreakdown.rawDebrisDailyMSU)}
-                                            </div>
-                                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>MSU/d</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        );
-                    })()}
-                </BentoCard>
-
-                {/* Lifeform Summary - THE CIVILIZATION HUB */}
-                <BentoCard
-                    title="Lifeform Hub"
-                    icon={<ThemeIcon name="leaf" size={18} />}
-                    gridArea="1 / 6 / 3 / 13"
-                >
-                    {!lfStats ? (
-                        <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.5 }}>
-                            No Lifeform data found
-                        </div>
-                    ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', height: '100%', position: 'relative' }}>
-                            {/* DOMINANT SPECIES COMMAND BANNER */}
-                            <div style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '22px',
-                                padding: '16px 20px',
-                                background: 'linear-gradient(135deg, rgba(14, 23, 38, 0.8) 0%, rgba(8, 14, 24, 0.9) 100%)',
-                                borderRadius: '16px',
-                                border: '1px solid rgba(0, 242, 255, 0.18)',
-                                position: 'relative',
-                                overflow: 'hidden'
-                            }}>
-                                {/* Ambient Glow */}
-                                <div style={{
-                                    position: 'absolute',
-                                    top: '-40%',
-                                    right: '-10%',
-                                    width: '180px',
-                                    height: '180px',
-                                    background: 'radial-gradient(circle, rgba(0, 242, 255, 0.12) 0%, transparent 70%)',
-                                    pointerEvents: 'none'
-                                }} />
-
-                                {/* Dominant Species Avatar */}
-                                <div style={{ position: 'relative', width: '82px', height: '82px', flexShrink: 0 }}>
-                                    <div style={{
-                                        position: 'absolute',
-                                        inset: -4,
-                                        borderRadius: '50%',
-                                        background: 'linear-gradient(135deg, #00F2FF, #43D159, #BD00FF)',
-                                        opacity: 0.35,
-                                        filter: 'blur(8px)'
-                                    }} />
-                                    <div style={{
-                                        width: '100%',
-                                        height: '100%',
-                                        borderRadius: '50%',
-                                        overflow: 'hidden',
-                                        border: '2px solid rgba(0, 242, 255, 0.4)',
-                                        boxShadow: '0 0 20px rgba(0, 242, 255, 0.25)',
-                                        background: '#060b14',
-                                        position: 'relative',
-                                        zIndex: 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center'
-                                    }}>
-                                        <img
-                                            src={`icons/lifeforms/${lfStats.domSpecies.toLowerCase().replace(/['’‘`\s]/g, "")}-icon-large.jpg`}
-                                            alt={lfStats.domSpecies}
-                                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                            onError={(e) => { (e.target as any).src = 'icons/lifeforms/humans-icon-large.jpg'; }}
-                                        />
-                                    </div>
-                                    <div style={{
-                                        position: 'absolute',
-                                        bottom: -2,
-                                        right: -2,
-                                        width: '28px',
-                                        height: '28px',
-                                        borderRadius: '50%',
-                                        background: '#060b14',
-                                        border: '1.5px solid rgba(0, 242, 255, 0.4)',
-                                        boxShadow: '0 0 10px rgba(0, 242, 255, 0.3)',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        zIndex: 2
-                                    }}>
-                                        <Globe size={14} color={THEME_CYAN} />
-                                    </div>
-                                </div>
-
-                                {/* Dominant Species Text & Badges */}
-                                <div style={{ flex: 1, minWidth: 0, position: 'relative', zIndex: 1 }}>
-                                    <div style={{
-                                        fontSize: '0.68rem',
-                                        color: 'rgba(255,255,255,0.55)',
-                                        fontWeight: 900,
-                                        letterSpacing: '0.14em',
-                                        textTransform: 'uppercase',
-                                        marginBottom: '4px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '6px'
-                                    }}>
-                                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#43D159', boxShadow: '0 0 8px #43D159' }} />
-                                        DOMINANT SPECIES
-                                    </div>
-                                    <div style={{
-                                        fontSize: '1.85rem',
-                                        fontWeight: 900,
-                                        color: '#ffffff',
-                                        letterSpacing: '0.01em',
-                                        lineHeight: 1.1,
-                                        fontFamily: 'var(--font-title, sans-serif)',
-                                        textShadow: '0 0 20px rgba(0, 242, 255, 0.25)'
-                                    }}>
-                                        {lfStats.domSpecies}
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px', flexWrap: 'wrap' }}>
-                                        <div style={{
-                                            background: 'rgba(67, 209, 89, 0.12)',
-                                            border: '1px solid rgba(67, 209, 89, 0.35)',
-                                            padding: '3px 10px',
-                                            borderRadius: '6px',
-                                            fontSize: '0.68rem',
-                                            fontWeight: 900,
-                                            color: '#43D159',
-                                            letterSpacing: '0.04em',
-                                            boxShadow: '0 0 10px rgba(67, 209, 89, 0.15)'
-                                        }}>
-                                            {lfStats.coverage}% COLONY COVERAGE
-                                        </div>
-                                        <div style={{
-                                            background: 'rgba(255, 255, 255, 0.05)',
-                                            border: '1px solid rgba(255, 255, 255, 0.1)',
-                                            padding: '3px 10px',
-                                            borderRadius: '6px',
-                                            fontSize: '0.68rem',
-                                            fontWeight: 800,
-                                            color: 'rgba(255, 255, 255, 0.85)',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '5px'
-                                        }}>
-                                            <Box size={12} color="rgba(0, 242, 255, 0.7)" />
-                                            <span>{lfStats.totalBuildings.toLocaleString()} STRUCTURES</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* 2X2 SPECIES EVOLUTION & MASTERY MATRIX */}
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '2px' }}>
-                                <div style={{
-                                    fontSize: '0.68rem',
-                                    fontWeight: 900,
-                                    color: 'rgba(255, 255, 255, 0.55)',
-                                    letterSpacing: '0.12em',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between'
-                                }}>
-                                    <span>SPECIES EVOLUTION & MASTERY</span>
-                                    <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'rgba(255,255,255,0.35)' }}>4 SPECIES REGISTERED</span>
-                                </div>
-
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
-                                    {[1, 2, 3, 4].map(id => {
-                                        const species = safeArray(lifeformSpecies).find((s: any) => s.lifeformId === id);
-                                        const experience = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === id || e.id === id);
-                                        const name = species?.lifeformName || (id === 1 ? 'Humans' : id === 2 ? "Rock'tal" : id === 3 ? 'Mechas' : 'Kaelesh');
-                                        const slug = id === 1 ? 'humans' : id === 2 ? 'rocktal' : id === 3 ? 'mechas' : 'kaelesh';
-
-                                        const level = experience?.level || 0;
-                                        const progress = level >= 100 ? 100 : (experience && experience.nextLevelExp > 0 ? (experience.currentExp / experience.nextLevelExp) * 100 : 0);
-
-                                        const colors: Record<number, string> = {
-                                            1: '#43D159', // Humans - Green
-                                            2: '#f97316', // Rock'tal - Volcanic Orange
-                                            3: '#00F2FF', // Mechas - Cyan
-                                            4: '#BD00FF'  // Kaelesh - Magenta
-                                        };
-                                        const color = colors[id];
-                                        const isActive = level > 0;
+                                {/* 6 ORDER-BOOK DEPTH ROWS (2x3 Grid — click row for modal, click checkbox to toggle) */}
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', marginTop: '14px', position: 'relative', zIndex: 1 }}>
+                                    {categories.map(cat => {
+                                        const pct = cat.included && totalRevenue > 0 ? (cat.activeAmount / totalRevenue) * 100 : 0;
+                                        const isZero = cat.displayAmount <= 0;
+                                        const isHov = hoveredPowerCat === cat.id;
 
                                         return (
                                             <div
-                                                key={id}
-                                                className="glass-hover"
+                                                key={cat.id}
+                                                onClick={() => setActiveModal(cat.modal)}
+                                                onMouseEnter={() => setHoveredPowerCat(cat.id)}
+                                                onMouseLeave={() => setHoveredPowerCat(null)}
+                                                title={cat.rowTitle}
                                                 style={{
+                                                    position: 'relative',
+                                                    overflow: 'hidden',
                                                     display: 'flex',
                                                     alignItems: 'center',
-                                                    gap: '12px',
-                                                    padding: '12px 14px',
-                                                    background: isActive ? 'linear-gradient(135deg, rgba(14, 22, 36, 0.8) 0%, rgba(8, 14, 24, 0.9) 100%)' : 'rgba(255, 255, 255, 0.015)',
-                                                    borderRadius: '14px',
-                                                    border: `1px solid ${isActive ? `${color}44` : 'rgba(255, 255, 255, 0.05)'}`,
-                                                    boxShadow: isActive ? `0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 16px ${color}11` : 'none',
-                                                    opacity: isActive ? 1 : 0.45,
-                                                    transition: 'all 0.2s ease',
-                                                    minHeight: '66px'
+                                                    justifyContent: 'space-between',
+                                                    gap: '6px',
+                                                    padding: '9px 10px',
+                                                    borderRadius: '9px',
+                                                    background: isHov ? 'rgba(255, 255, 255, 0.045)' : 'rgba(15, 23, 42, 0.38)',
+                                                    border: `1px solid ${isHov ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.055)'}`,
+                                                    cursor: 'pointer',
+                                                    opacity: cat.included ? 1 : 0.38,
+                                                    transition: 'border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease',
+                                                    minWidth: 0
                                                 }}
                                             >
-                                                {/* Species Avatar Thumbnail */}
+                                                {/* Proportional Order-Book Depth Fill */}
                                                 <div style={{
-                                                    position: 'relative',
-                                                    width: '42px',
-                                                    height: '42px',
-                                                    borderRadius: '10px',
-                                                    overflow: 'hidden',
-                                                    border: `1.5px solid ${isActive ? color : 'rgba(255,255,255,0.1)'}`,
-                                                    boxShadow: isActive ? `0 0 10px ${color}55` : 'none',
-                                                    flexShrink: 0,
-                                                    background: '#060b14'
-                                                }}>
-                                                    <img
-                                                        src={`icons/lifeforms/${slug}-icon-large.jpg`}
-                                                        alt={name}
-                                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                                        onError={(e) => { (e.target as any).src = 'icons/lifeforms/humans-icon-large.jpg'; }}
-                                                    />
+                                                    position: 'absolute',
+                                                    top: 0,
+                                                    bottom: 0,
+                                                    left: 0,
+                                                    width: `${pct}%`,
+                                                    background: `linear-gradient(90deg, ${cat.color}24 0%, ${cat.color}0a 100%)`,
+                                                    pointerEvents: 'none',
+                                                    transition: 'width 0.35s cubic-bezier(0.22, 1, 0.36, 1)'
+                                                }} />
+
+                                                {/* Left: Checkbox + Label + optional Scrap Rate Button */}
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0, position: 'relative', zIndex: 1 }}>
+                                                    <div
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            cat.onToggle();
+                                                        }}
+                                                        title={cat.tooltip}
+                                                        style={{
+                                                            width: '15px',
+                                                            height: '15px',
+                                                            borderRadius: '4px',
+                                                            border: cat.included ? `1.5px solid ${cat.color}` : '1.5px solid rgba(148, 163, 184, 0.35)',
+                                                            background: cat.included ? `${cat.color}24` : 'transparent',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            cursor: 'pointer',
+                                                            flexShrink: 0,
+                                                            transition: 'all 0.15s ease'
+                                                        }}
+                                                    >
+                                                        {cat.included && <Check size={10} color={cat.color} strokeWidth={3.2} />}
+                                                    </div>
+                                                    <span style={{
+                                                        fontSize: '0.73rem',
+                                                        fontWeight: 600,
+                                                        color: cat.included ? '#e2e8f0' : '#94a3b8',
+                                                        whiteSpace: 'nowrap',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis'
+                                                    }}>
+                                                        {cat.label}
+                                                    </span>
+                                                    {cat.id === 'salvage' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setScrapPercentInput(Math.round((yieldConfig.scrapMerchantRatio || 0.75) * 100));
+                                                                setIsScrapModalOpen(true);
+                                                            }}
+                                                            title="Configure Scrap Merchant Recovery Rate"
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '3px',
+                                                                padding: '2px 5px',
+                                                                background: 'rgba(251, 146, 60, 0.14)',
+                                                                border: '1px solid rgba(251, 146, 60, 0.3)',
+                                                                color: '#fdba74',
+                                                                borderRadius: '4px',
+                                                                cursor: 'pointer',
+                                                                fontSize: '0.62rem',
+                                                                fontWeight: 700,
+                                                                lineHeight: 1,
+                                                                flexShrink: 0
+                                                            }}
+                                                        >
+                                                            <Settings size={9} />
+                                                            <span>{Math.round((yieldConfig.scrapMerchantRatio || 0.75) * 100)}%</span>
+                                                        </button>
+                                                    )}
                                                 </div>
 
-                                                {/* Species Info & Progress */}
-                                                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                        <span style={{ fontSize: '0.78rem', fontWeight: 900, color: '#fff', letterSpacing: '0.04em' }}>
-                                                            {name.toUpperCase()}
-                                                        </span>
-                                                        <div style={{
-                                                            fontSize: '0.75rem',
-                                                            fontWeight: 900,
-                                                            color: color,
-                                                            display: 'flex',
-                                                            alignItems: 'baseline',
-                                                            gap: '3px'
-                                                        }}>
-                                                            <span style={{ opacity: 0.55, fontSize: '0.55rem', color: '#fff', fontWeight: 700 }}>LVL</span>
-                                                            <span>{level}</span>
-                                                        </div>
-                                                    </div>
-
-                                                    {/* 6px Glowing Energy Conduit Progress Bar */}
-                                                    <div style={{
-                                                        height: '6px',
-                                                        background: 'rgba(255, 255, 255, 0.06)',
-                                                        borderRadius: '3px',
-                                                        overflow: 'hidden',
-                                                        position: 'relative'
+                                                {/* Right: Value + % Share */}
+                                                <div style={{ display: 'flex', alignItems: 'baseline', gap: '7px', flexShrink: 0, position: 'relative', zIndex: 1, fontVariantNumeric: 'tabular-nums' }}>
+                                                    <span style={{
+                                                        fontSize: '0.8rem',
+                                                        fontWeight: 700,
+                                                        color: isZero ? 'rgba(148, 163, 184, 0.32)' : '#ffffff'
                                                     }}>
-                                                        <motion.div
-                                                            initial={{ width: 0 }}
-                                                            animate={{ width: `${progress}%` }}
-                                                            transition={{ duration: 0.8, ease: 'easeOut' }}
-                                                            style={{
-                                                                height: '100%',
-                                                                background: `linear-gradient(90deg, ${color}88, ${color})`,
-                                                                boxShadow: `0 0 10px ${color}`,
-                                                                borderRadius: '3px'
-                                                            }}
-                                                        />
-                                                    </div>
-
-                                                    {/* Status line */}
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                        <span style={{ fontSize: '0.58rem', fontWeight: 700, color: isActive ? 'rgba(255, 255, 255, 0.55)' : 'rgba(255, 255, 255, 0.25)' }}>
-                                                            {level >= 100
-                                                                ? 'MAX LEVEL'
-                                                                : isActive
-                                                                    ? `${progress.toFixed(1)}% TO LVL ${level + 1}`
-                                                                    : 'DORMANT'}
-                                                        </span>
-                                                        {level >= 100 && (
-                                                            <span style={{
-                                                                fontSize: '0.52rem',
-                                                                fontWeight: 900,
-                                                                color: '#fbbf24',
-                                                                background: 'rgba(251, 191, 36, 0.15)',
-                                                                padding: '1px 5px',
-                                                                borderRadius: '3px',
-                                                                border: '1px solid rgba(251, 191, 36, 0.35)',
-                                                                letterSpacing: '0.04em'
-                                                            }}>
-                                                                MASTERED
-                                                            </span>
-                                                        )}
-                                                    </div>
+                                                        {formatNumber(cat.displayAmount)}
+                                                    </span>
+                                                    <span style={{
+                                                        fontSize: '0.67rem',
+                                                        fontWeight: 600,
+                                                        color: cat.included && !isZero ? cat.color : 'rgba(148, 163, 184, 0.28)',
+                                                        minWidth: '34px',
+                                                        textAlign: 'right'
+                                                    }}>
+                                                        {cat.included && !isZero ? (pct < 0.1 ? '<0.1%' : `${pct.toFixed(1)}%`) : '—'}
+                                                    </span>
                                                 </div>
                                             </div>
                                         );
                                     })}
                                 </div>
                             </div>
-                        </div>
-                    )}
-                </BentoCard>
+                        </BentoCard>
+                    );
+                })()}
+
+                {/* Lifeform Summary - LIFEFORM HUB (Option 1: Asymmetric Dominant Spotlight + Ranked Ladder) */}
+                {(() => {
+                    const speciesColors: Record<number, string> = {
+                        1: '#34d399', // Humans
+                        2: '#fb923c', // Rock'tal
+                        3: '#38bdf8', // Mechas
+                        4: '#c084fc'  // Kaelesh
+                    };
+
+                    const rankedSpecies = [1, 2, 3, 4].map(id => {
+                        const species = safeArray(lifeformSpecies).find((s: any) => s.lifeformId === id);
+                        const experience = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === id || e.id === id);
+                        const name = species?.lifeformName || (id === 1 ? 'Humans' : id === 2 ? "Rock'tal" : id === 3 ? 'Mechas' : 'Kaelesh');
+                        const slug = id === 1 ? 'humans' : id === 2 ? 'rocktal' : id === 3 ? 'mechas' : 'kaelesh';
+                        const level = experience?.level || 0;
+                        const progress = level >= 100
+                            ? 100
+                            : (experience && experience.nextLevelExp > 0 ? (experience.currentExp / experience.nextLevelExp) * 100 : 0);
+                        return { id, name, slug, level, progress, color: speciesColors[id] };
+                    }).sort((a, b) => (b.level - a.level) || (b.progress - a.progress));
+
+                    const combinedLevels = rankedSpecies.reduce((sum, s) => sum + s.level, 0);
+                    const avgLevel = (combinedLevels / rankedSpecies.length).toFixed(1);
+                    const domSlug = lfStats ? lfStats.domSpecies.toLowerCase().replace(/['’‘`\s]/g, '') : 'humans';
+                    const domSpeciesColor = domSlug === 'rocktal' ? '#fb923c' : domSlug === 'mechas' ? '#38bdf8' : domSlug === 'kaelesh' ? '#c084fc' : '#34d399';
+
+                    return (
+                        <BentoCard
+                            title="Lifeform Hub"
+                            icon={<ThemeIcon name="leaf" size={18} />}
+                            badge={
+                                lfStats ? (
+                                    <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                                        4 Species · Avg Lv {avgLevel}
+                                    </span>
+                                ) : undefined
+                            }
+                            gridArea="1 / 6 / 3 / 13"
+                        >
+                            {!lfStats ? (
+                                <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.5 }}>
+                                    No Lifeform data found
+                                </div>
+                            ) : (
+                                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 5fr) minmax(260px, 7fr)', gap: '16px', height: '100%', alignItems: 'stretch', position: 'relative' }}>
+                                    {/* Subtle focal ambient wash */}
+                                    <div style={{
+                                        position: 'absolute',
+                                        top: '-90px',
+                                        left: '-40px',
+                                        width: '240px',
+                                        height: '240px',
+                                        background: `radial-gradient(circle, ${domSpeciesColor}16 0%, transparent 68%)`,
+                                        pointerEvents: 'none'
+                                    }} />
+
+                                    {/* LEFT: DOMINANT SPECIES SPOTLIGHT */}
+                                    <div style={{
+                                        borderRadius: '14px',
+                                        background: `linear-gradient(180deg, ${domSpeciesColor}12 0%, rgba(15, 23, 42, 0.45) 55%, rgba(8, 14, 24, 0.65) 100%)`,
+                                        border: `1px solid ${domSpeciesColor}30`,
+                                        padding: '18px',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        justifyContent: 'space-between',
+                                        position: 'relative',
+                                        zIndex: 1
+                                    }}>
+                                        <div>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+                                                <div style={{
+                                                    width: '56px',
+                                                    height: '56px',
+                                                    borderRadius: '14px',
+                                                    overflow: 'hidden',
+                                                    border: `1.5px solid ${domSpeciesColor}66`,
+                                                    background: '#060b14',
+                                                    flexShrink: 0
+                                                }}>
+                                                    <img
+                                                        src={`icons/lifeforms/${domSlug}-icon-large.jpg`}
+                                                        alt={lfStats.domSpecies}
+                                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                                        onError={(e) => { (e.target as any).src = 'icons/lifeforms/humans-icon-large.jpg'; }}
+                                                    />
+                                                </div>
+                                                <span style={{
+                                                    padding: '3px 8px',
+                                                    borderRadius: '6px',
+                                                    fontSize: '0.62rem',
+                                                    fontWeight: 800,
+                                                    letterSpacing: '0.07em',
+                                                    textTransform: 'uppercase',
+                                                    background: `${domSpeciesColor}1c`,
+                                                    color: domSpeciesColor,
+                                                    border: `1px solid ${domSpeciesColor}38`
+                                                }}>
+                                                    Dominant
+                                                </span>
+                                            </div>
+                                            <div style={{
+                                                fontSize: '1.7rem',
+                                                fontWeight: 900,
+                                                color: '#ffffff',
+                                                letterSpacing: '-0.01em',
+                                                lineHeight: 1.1,
+                                                fontFamily: 'var(--font-title, sans-serif)'
+                                            }}>
+                                                {lfStats.domSpecies}
+                                            </div>
+                                            <div style={{ fontSize: '0.76rem', fontWeight: 600, color: domSpeciesColor, marginTop: '5px', fontVariantNumeric: 'tabular-nums' }}>
+                                                {lfStats.coverage}% Colony Coverage
+                                            </div>
+                                        </div>
+
+                                        <div style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: 'repeat(2, 1fr)',
+                                            gap: '10px',
+                                            paddingTop: '14px',
+                                            marginTop: '14px',
+                                            borderTop: '1px solid rgba(255, 255, 255, 0.07)',
+                                            fontVariantNumeric: 'tabular-nums'
+                                        }}>
+                                            <div>
+                                                <div style={{ fontSize: '0.62rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#64748b' }}>
+                                                    Structures
+                                                </div>
+                                                <div style={{ fontSize: '1rem', fontWeight: 800, color: '#f8fafc', marginTop: '2px' }}>
+                                                    {lfStats.totalBuildings.toLocaleString()}
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <div style={{ fontSize: '0.62rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#64748b' }}>
+                                                    Combined Lv
+                                                </div>
+                                                <div style={{ fontSize: '1rem', fontWeight: 800, color: '#f8fafc', marginTop: '2px' }}>
+                                                    {combinedLevels}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* RIGHT: RANKED 4-ROW SPECIES MASTERY LADDER */}
+                                    <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px', position: 'relative', zIndex: 1 }}>
+                                        {rankedSpecies.map(s => {
+                                            const isActive = s.level > 0;
+                                            const bonusPct = (s.level * 0.1).toFixed(1);
+                                            return (
+                                                <div
+                                                    key={s.id}
+                                                    style={{
+                                                        borderRadius: '11px',
+                                                        background: isActive ? 'rgba(15, 23, 42, 0.46)' : 'rgba(255, 255, 255, 0.015)',
+                                                        border: '1px solid rgba(255, 255, 255, 0.055)',
+                                                        padding: '9px 13px',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: '12px',
+                                                        opacity: isActive ? 1 : 0.42
+                                                    }}
+                                                >
+                                                    <div style={{
+                                                        width: '36px',
+                                                        height: '36px',
+                                                        borderRadius: '8px',
+                                                        overflow: 'hidden',
+                                                        border: `1px solid ${isActive ? `${s.color}55` : 'rgba(255,255,255,0.1)'}`,
+                                                        flexShrink: 0,
+                                                        background: '#060b14'
+                                                    }}>
+                                                        <img
+                                                            src={`icons/lifeforms/${s.slug}-icon-large.jpg`}
+                                                            alt={s.name}
+                                                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                                            onError={(e) => { (e.target as any).src = 'icons/lifeforms/humans-icon-large.jpg'; }}
+                                                        />
+                                                    </div>
+
+                                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                                        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px', marginBottom: '5px' }}>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                                                                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f1f5f9', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                                    {s.name}
+                                                                </span>
+                                                                {s.level >= 100 && (
+                                                                    <span style={{
+                                                                        fontSize: '0.52rem',
+                                                                        fontWeight: 800,
+                                                                        color: '#fbbf24',
+                                                                        background: 'rgba(251, 191, 36, 0.14)',
+                                                                        padding: '1px 5px',
+                                                                        borderRadius: '4px',
+                                                                        border: '1px solid rgba(251, 191, 36, 0.3)',
+                                                                        letterSpacing: '0.04em'
+                                                                    }}>
+                                                                        MAX
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <span style={{ fontSize: '0.68rem', color: '#94a3b8', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                                                                {s.level >= 100
+                                                                    ? 'MAX LEVEL'
+                                                                    : isActive
+                                                                        ? `${s.progress.toFixed(1)}% → ${s.level + 1}`
+                                                                        : 'Dormant'}
+                                                            </span>
+                                                        </div>
+                                                        <div style={{ height: '5px', background: 'rgba(255, 255, 255, 0.06)', borderRadius: '999px', overflow: 'hidden' }}>
+                                                            <motion.div
+                                                                initial={{ width: 0 }}
+                                                                animate={{ width: `${s.progress}%` }}
+                                                                transition={{ duration: 0.7, ease: 'easeOut' }}
+                                                                style={{ height: '100%', background: s.color, borderRadius: '999px' }}
+                                                            />
+                                                        </div>
+                                                    </div>
+
+                                                    <div style={{
+                                                        textAlign: 'right',
+                                                        flexShrink: 0,
+                                                        paddingLeft: '10px',
+                                                        borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
+                                                        minWidth: '48px',
+                                                        fontVariantNumeric: 'tabular-nums'
+                                                    }}>
+                                                        <div style={{ fontSize: '1.05rem', fontWeight: 900, color: s.color, lineHeight: 1 }}>
+                                                            {s.level}
+                                                        </div>
+                                                        <div style={{ fontSize: '0.6rem', fontWeight: 600, color: '#64748b', marginTop: '3px' }}>
+                                                            +{bonusPct}%
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+                        </BentoCard>
+                    );
+                })()}
 
                 {/* At-A-Glance Overview Card */}
                 <BentoCard
@@ -2210,6 +1822,7 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                         lifeforms={lifeformDiscoveries}
                         combats={combatReports}
                         debrisHarvests={debrisHarvests}
+                        anomalyMissions={anomalyMissions}
                     />
                 </BentoCard>
             </div>

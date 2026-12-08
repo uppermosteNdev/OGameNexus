@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     ShoppingCart, Plus, Minus, Trash2, Globe, ChevronUp, ChevronDown,
@@ -13,7 +13,8 @@ import { calculateTotalEmpireDailyYield, formatGatherTime, useEmpireYieldConfig 
 import { LIFEFORM_TECH_DATA, getLfTech } from '../../db/lifeformTechData';
 import { SHIP_DATA, BUILDING_DATA, RESEARCH_DATA, DEFENCE_DATA, LIFEFORM_BUILDING_DATA } from '../../db/staticData';
 import { ThemeIcon } from '../components/ThemeIcon';
-import { isSameUniverse } from '../../utils/universe';
+import { cleanUniverseId, isSameUniverse } from '../../utils/universe';
+import { filterActiveOwnFleets } from './tools/ScrapOptimizer';
 import { useTranslation } from '../../i18n';
 import './CostsPlanner.css';
 
@@ -522,7 +523,7 @@ const CostsPlanner: React.FC = () => {
         return calculateEmpireProduction({ account: activeAccount, planets: effectivePlanets });
     }, [activeAccount, effectivePlanets]);
 
-    // Daily Production Summarizer
+    // Daily Production Summarizer (prefer authoritative server production so Pack Yields match OGame 1:1)
     const dailyProduction = useMemo(() => {
         let metal = 0;
         let crystal = 0;
@@ -530,7 +531,9 @@ const CostsPlanner: React.FC = () => {
         
         if (calcResults) {
             effectivePlanets.forEach(p => {
-                const prod = calcResults.planets[p.id]?.total;
+                if (!p || p.type === 'moon') return;
+                const pRes = calcResults.planets[p.id];
+                const prod = pRes?.serverTotal ?? pRes?.total;
                 if (prod) {
                     metal += (prod.metal || 0) * 24;
                     crystal += (prod.crystal || 0) * 24;
@@ -539,7 +542,11 @@ const CostsPlanner: React.FC = () => {
             });
         }
         
-        return { metal, crystal, deuterium };
+        return {
+            metal: Math.floor(metal),
+            crystal: Math.floor(crystal),
+            deuterium: Math.floor(deuterium)
+        };
     }, [effectivePlanets, calcResults]);
 
     // UI Workspace States
@@ -1662,6 +1669,21 @@ const CostsPlanner: React.FC = () => {
         };
     }, [cart, rates]);
 
+    const [empireRefreshTrigger, setEmpireRefreshTrigger] = useState(0);
+
+    // Subscribe to EMPIRE_DATA_UPDATED broadcasts (e.g. Overseer Sync)
+    useEffect(() => {
+        const handleMsg = (msg: any) => {
+            if (msg && msg.type === 'EMPIRE_DATA_UPDATED') {
+                setEmpireRefreshTrigger(n => n + 1);
+            }
+        };
+        chrome.runtime?.onMessage?.addListener(handleMsg);
+        return () => {
+            chrome.runtime?.onMessage?.removeListener(handleMsg);
+        };
+    }, []);
+
     const allPlanetsAndMoons = useLiveQuery(
         async () => {
             if (!strPid) return [];
@@ -1673,12 +1695,137 @@ const CostsPlanner: React.FC = () => {
             const all = await db.planets.toArray();
             return all.filter(p => String(p.playerId) === strPid);
         },
-        [strPid]
+        [strPid, empireRefreshTrigger]
     ) || [];
 
     const stableAllPlanetsRef = useRef<any[]>([]);
     if (allPlanetsAndMoons.length > 0) stableAllPlanetsRef.current = allPlanetsAndMoons;
     const effectiveAllPlanetsAndMoons = allPlanetsAndMoons.length > 0 ? allPlanetsAndMoons : stableAllPlanetsRef.current;
+
+    // Strictly deduplicate planets + moons by String(id), keeping the newest record
+    const dedupedAllPlanetsAndMoons = useMemo(() => {
+        const map = new Map<string, any>();
+        effectiveAllPlanetsAndMoons.forEach(p => {
+            if (!p || p.id === undefined) return;
+            const k = String(p.id);
+            const prev = map.get(k);
+            if (!prev || (p.lastUpdated || 0) >= (prev.lastUpdated || 0)) {
+                map.set(k, p);
+            }
+        });
+        return Array.from(map.values());
+    }, [effectiveAllPlanetsAndMoons]);
+
+    const allCoordsSet = useMemo(() => {
+        const set = new Set<string>();
+        dedupedAllPlanetsAndMoons.forEach(p => {
+            if (p.coords) set.add(p.coords);
+        });
+        return set;
+    }, [dedupedAllPlanetsAndMoons]);
+
+    // Live flying fleet movements from chrome.storage.local (0 network requests, auto-pruned against Date.now())
+    const [rawFlyingFleets, setRawFlyingFleets] = useState<any[] | null>(null);
+    const [flyingNowTick, setFlyingNowTick] = useState<number>(() => Date.now());
+
+    const reloadLocalFlyingMovements = useCallback(async () => {
+        if (!strPid) {
+            setRawFlyingFleets(null);
+            return;
+        }
+        const uni = activeUniverse ? cleanUniverseId(activeUniverse) : '';
+        const scopedMovementKey1 = uni ? `nexus_fleet_movements_${uni}_${strPid}` : null;
+        const scopedMovementKey2 = `nexus_fleet_movements_${strPid}`;
+
+        try {
+            if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+                const keys = [
+                    ...(scopedMovementKey1 ? [scopedMovementKey1] : []),
+                    scopedMovementKey2,
+                    'nexus_fleet_movements'
+                ];
+                const res = await chrome.storage.local.get(keys);
+                const matchesActive = (obj: any): boolean => {
+                    if (!obj || typeof obj !== 'object') return false;
+                    const pidOk = !obj.playerId || String(obj.playerId) === strPid;
+                    const uniOk = !obj.universe || !uni || isSameUniverse(obj.universe, uni);
+                    return pidOk && uniOk;
+                };
+                const movementObj = (scopedMovementKey1 ? res[scopedMovementKey1] : null)
+                    || (matchesActive(res[scopedMovementKey2]) ? res[scopedMovementKey2] : null)
+                    || (matchesActive(res?.nexus_fleet_movements) ? res.nexus_fleet_movements : null);
+                if (movementObj && Array.isArray(movementObj.fleets)) {
+                    setRawFlyingFleets(movementObj.fleets);
+                } else {
+                    setRawFlyingFleets(null);
+                }
+                setFlyingNowTick(Date.now());
+            }
+        } catch {
+            // ignore storage errors
+        }
+    }, [strPid, activeUniverse]);
+
+    useEffect(() => {
+        let isMounted = true;
+        if (!strPid) {
+            setRawFlyingFleets(null);
+            return;
+        }
+        const uni = activeUniverse ? cleanUniverseId(activeUniverse) : '';
+        const scopedMovementKey1 = uni ? `nexus_fleet_movements_${uni}_${strPid}` : null;
+        const scopedMovementKey2 = `nexus_fleet_movements_${strPid}`;
+
+        reloadLocalFlyingMovements();
+
+        const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
+            if (areaName !== 'local' || !isMounted) return;
+            // Strictly listen only to this account+universe scoped key so concurrent accounts never interfere
+            const hit = (scopedMovementKey1 ? changes[scopedMovementKey1] : changes[scopedMovementKey2]);
+            if (hit) {
+                const val = hit.newValue;
+                setRawFlyingFleets(Array.isArray(val?.fleets) ? val.fleets : null);
+                setFlyingNowTick(Date.now());
+            }
+        };
+
+        const handleVisibilityOrFocus = () => {
+            if (document.visibilityState === 'visible' && isMounted) {
+                setEmpireRefreshTrigger(n => n + 1);
+                reloadLocalFlyingMovements();
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+        window.addEventListener('focus', handleVisibilityOrFocus);
+        if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+            chrome.storage.onChanged.addListener(handleStorageChange);
+        }
+
+        return () => {
+            isMounted = false;
+            document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+            window.removeEventListener('focus', handleVisibilityOrFocus);
+            if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+                chrome.storage.onChanged.removeListener(handleStorageChange);
+            }
+        };
+    }, [strPid, activeUniverse, reloadLocalFlyingMovements]);
+
+    const activeOwnFlyingFleets = useMemo(() => {
+        if (!rawFlyingFleets || !strPid) return [];
+        const uni = activeUniverse ? cleanUniverseId(activeUniverse) : undefined;
+        return filterActiveOwnFleets(rawFlyingFleets, strPid, uni, allCoordsSet, flyingNowTick);
+    }, [rawFlyingFleets, strPid, activeUniverse, allCoordsSet, flyingNowTick]);
+
+    // Pure client-side expiry timer (only while active flying fleets exist; 0 network requests)
+    useEffect(() => {
+        if (activeOwnFlyingFleets.length === 0) return;
+        const id = window.setInterval(() => {
+            setFlyingNowTick(Date.now());
+        }, 15_000);
+        return () => window.clearInterval(id);
+    }, [activeOwnFlyingFleets.length]);
 
     // Dynamic multipliers for daily yield MSU calculation
     const [yieldConfig] = useEmpireYieldConfig();
@@ -1701,13 +1848,13 @@ const CostsPlanner: React.FC = () => {
 
     const totalEmpireDailyYieldMSU = yieldBreakdown.totalDailyYieldMSU;
 
-    // Available resources across all planets and moons
+    // Available resources across all planets, moons, and live un-expired flying cargo
     const currentEmpireResources = useMemo(() => {
         let metal = 0;
         let crystal = 0;
         let deuterium = 0;
 
-        effectiveAllPlanetsAndMoons.forEach(p => {
+        dedupedAllPlanetsAndMoons.forEach(p => {
             const m = typeof p.metal === 'number' ? p.metal : (p.resources?.metal ?? 0);
             const c = typeof p.crystal === 'number' ? p.crystal : (p.resources?.crystal ?? 0);
             const d = typeof p.deuterium === 'number' ? p.deuterium : (p.resources?.deuterium ?? 0);
@@ -1716,14 +1863,33 @@ const CostsPlanner: React.FC = () => {
             deuterium += d;
         });
 
-        // Only include flying resources if updated within the last 4 hours (to prevent ghost cargo)
-        const flying = activeAccount?.flyingResources;
-        const isRecentFlying = flying?.lastUpdated && (Date.now() - flying.lastUpdated < 4 * 3600 * 1000);
-        if (isRecentFlying) {
-            metal += flying.metal || 0;
-            crystal += flying.crystal || 0;
-            deuterium += flying.deuterium || 0;
+        let flyingMetal = 0;
+        let flyingCrystal = 0;
+        let flyingDeut = 0;
+
+        if (rawFlyingFleets !== null) {
+            activeOwnFlyingFleets.forEach(f => {
+                const res = f.resources || f.cargo;
+                if (res) {
+                    flyingMetal += Number(res.metal) || 0;
+                    flyingCrystal += Number(res.crystal) || 0;
+                    flyingDeut += Number(res.deuterium ?? res.deut) || 0;
+                }
+            });
+        } else {
+            // Fallback to Overview-scraped activeAccount.flyingResources if nexus_fleet_movements isn't populated yet
+            const flying = activeAccount?.flyingResources;
+            const isRecentFlying = flying?.lastUpdated && (flyingNowTick - flying.lastUpdated < 4 * 3600 * 1000);
+            if (isRecentFlying) {
+                flyingMetal = flying.metal || 0;
+                flyingCrystal = flying.crystal || 0;
+                flyingDeut = flying.deuterium || 0;
+            }
         }
+
+        metal += flyingMetal;
+        crystal += flyingCrystal;
+        deuterium += flyingDeut;
 
         const msu = (metal * mMultiplier) + (crystal * cMultiplier) + (deuterium * dMultiplier);
 
@@ -1732,12 +1898,16 @@ const CostsPlanner: React.FC = () => {
             crystal,
             deuterium,
             msu,
-            hasFlying: Boolean(isRecentFlying && ((flying?.metal || 0) + (flying?.crystal || 0) + (flying?.deuterium || 0) > 0))
+            hasFlying: (flyingMetal + flyingCrystal + flyingDeut) > 0
         };
-    }, [effectiveAllPlanetsAndMoons, activeAccount, mMultiplier, cMultiplier, dMultiplier]);
+    }, [dedupedAllPlanetsAndMoons, rawFlyingFleets, activeOwnFlyingFleets, activeAccount, flyingNowTick, mMultiplier, cMultiplier, dMultiplier]);
 
 
     const packageMetrics = useMemo(() => {
+        const METAL_PACK_DM = 60_000;
+        const CRYSTAL_PACK_DM = 120_000;
+        const DEUT_PACK_DM = 180_000;
+
         const metalCost = cartSummary.cost.metal;
         const crystalCost = cartSummary.cost.crystal;
         const deuteriumCost = cartSummary.cost.deuterium;
@@ -1746,26 +1916,84 @@ const CostsPlanner: React.FC = () => {
         const crystalDeficit = Math.max(0, crystalCost - currentEmpireResources.crystal);
         const deuteriumDeficit = Math.max(0, deuteriumCost - currentEmpireResources.deuterium);
 
-        const metalPacksNeeded = dailyProduction.metal > 0 ? (metalCost / dailyProduction.metal) : 0;
-        const crystalPacksNeeded = dailyProduction.crystal > 0 ? (crystalCost / dailyProduction.crystal) : 0;
-        const deuteriumPacksNeeded = dailyProduction.deuterium > 0 ? (deuteriumCost / dailyProduction.deuterium) : 0;
+        // 1-pack yield converted to MSU at active trade rates
+        const metalPackMsu = dailyProduction.metal * mMultiplier;
+        const crystalPackMsu = dailyProduction.crystal * cMultiplier;
+        const deuteriumPackMsu = dailyProduction.deuterium * dMultiplier;
 
-        const metalPacksRemaining = dailyProduction.metal > 0 ? (metalDeficit / dailyProduction.metal) : 0;
-        const crystalPacksRemaining = dailyProduction.crystal > 0 ? (crystalDeficit / dailyProduction.crystal) : 0;
-        const deuteriumPacksRemaining = dailyProduction.deuterium > 0 ? (deuteriumDeficit / dailyProduction.deuterium) : 0;
+        const totalCartMsu = cartSummary.msu;
+        const totalDeficitMsu = Math.max(0, totalCartMsu - currentEmpireResources.msu);
+
+        // Packs needed to cover the FULL Cart MSU (via Merchant conversion)
+        const metalPacksNeeded = metalPackMsu > 0 ? (totalCartMsu / metalPackMsu) : 0;
+        const crystalPacksNeeded = crystalPackMsu > 0 ? (totalCartMsu / crystalPackMsu) : 0;
+        const deuteriumPacksNeeded = deuteriumPackMsu > 0 ? (totalCartMsu / deuteriumPackMsu) : 0;
+
+        // Packs needed to cover the TOTAL Empire Deficit MSU (all resources combined)
+        const metalPacksRemaining = metalPackMsu > 0 ? (totalDeficitMsu / metalPackMsu) : 0;
+        const crystalPacksRemaining = crystalPackMsu > 0 ? (totalDeficitMsu / crystalPackMsu) : 0;
+        const deuteriumPacksRemaining = deuteriumPackMsu > 0 ? (totalDeficitMsu / deuteriumPackMsu) : 0;
+
+        // Whole packs rounded up for DM cost (OGame only sells whole packs)
+        const metalWholePacksNeeded = Math.ceil(metalPacksNeeded);
+        const crystalWholePacksNeeded = Math.ceil(crystalPacksNeeded);
+        const deuteriumWholePacksNeeded = Math.ceil(deuteriumPacksNeeded);
+
+        const metalWholePacksRemaining = Math.ceil(metalPacksRemaining);
+        const crystalWholePacksRemaining = Math.ceil(crystalPacksRemaining);
+        const deuteriumWholePacksRemaining = Math.ceil(deuteriumPacksRemaining);
+
+        const metalTotalDm = metalWholePacksNeeded * METAL_PACK_DM;
+        const crystalTotalDm = crystalWholePacksNeeded * CRYSTAL_PACK_DM;
+        const deuteriumTotalDm = deuteriumWholePacksNeeded * DEUT_PACK_DM;
+
+        const metalDeficitDm = metalWholePacksRemaining * METAL_PACK_DM;
+        const crystalDeficitDm = crystalWholePacksRemaining * CRYSTAL_PACK_DM;
+        const deuteriumDeficitDm = deuteriumWholePacksRemaining * DEUT_PACK_DM;
+
+        // Best value = lowest DM cost per MSU (i.e. highest MSU per DM) among active packs
+        let bestValuePack: 'metal' | 'crystal' | 'deuterium' | null = null;
+        if (totalCartMsu > 0) {
+            const candidates: Array<{ id: 'metal' | 'crystal' | 'deuterium'; dm: number; msuPerDm: number }> = [];
+            if (metalPackMsu > 0) candidates.push({ id: 'metal', dm: metalTotalDm, msuPerDm: metalPackMsu / METAL_PACK_DM });
+            if (crystalPackMsu > 0) candidates.push({ id: 'crystal', dm: crystalTotalDm, msuPerDm: crystalPackMsu / CRYSTAL_PACK_DM });
+            if (deuteriumPackMsu > 0) candidates.push({ id: 'deuterium', dm: deuteriumTotalDm, msuPerDm: deuteriumPackMsu / DEUT_PACK_DM });
+            if (candidates.length > 0) {
+                candidates.sort((a, b) => (a.dm - b.dm) || (b.msuPerDm - a.msuPerDm));
+                bestValuePack = candidates[0].id;
+            }
+        }
 
         return {
             metalDeficit,
             crystalDeficit,
             deuteriumDeficit,
+            metalPackMsu,
+            crystalPackMsu,
+            deuteriumPackMsu,
+            totalCartMsu,
+            totalDeficitMsu,
             metalPacksNeeded,
             crystalPacksNeeded,
             deuteriumPacksNeeded,
             metalPacksRemaining,
             crystalPacksRemaining,
-            deuteriumPacksRemaining
+            deuteriumPacksRemaining,
+            metalWholePacksNeeded,
+            crystalWholePacksNeeded,
+            deuteriumWholePacksNeeded,
+            metalWholePacksRemaining,
+            crystalWholePacksRemaining,
+            deuteriumWholePacksRemaining,
+            metalTotalDm,
+            crystalTotalDm,
+            deuteriumTotalDm,
+            metalDeficitDm,
+            crystalDeficitDm,
+            deuteriumDeficitDm,
+            bestValuePack
         };
-    }, [dailyProduction, cartSummary.cost, currentEmpireResources]);
+    }, [dailyProduction, cartSummary.cost, cartSummary.msu, currentEmpireResources, mMultiplier, cMultiplier, dMultiplier]);
 
     // MSU is king: calculate remaining MSU and gather times based entirely on total MSU
     const remainingMSU = useMemo(() => {
@@ -3083,18 +3311,18 @@ const CostsPlanner: React.FC = () => {
                                         <div className="tooltip-metrics-list">
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.cartRequired')}</span>
-                                                <span className="metric-value" style={{ color: '#ff8d33' }}>{formatFullNumber(cartSummary.cost.metal)}</span>
+                                                <span className="metric-value" style={{ color: '#ff8d33' }}>{formatNumber(cartSummary.cost.metal)}</span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.empireAvailable')}</span>
-                                                <span className="metric-value">{formatFullNumber(currentEmpireResources.metal)}</span>
+                                                <span className="metric-value">{formatNumber(currentEmpireResources.metal)}</span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{packageMetrics.metalDeficit > 0 ? t('costsPlanner.remainingDeficit') : t('costsPlanner.surplusInStock')}</span>
                                                 <span className="metric-value" style={{ color: packageMetrics.metalDeficit > 0 ? '#ff8d33' : '#22c55e' }}>
                                                     {packageMetrics.metalDeficit > 0 
-                                                        ? formatFullNumber(packageMetrics.metalDeficit) 
-                                                        : `+${formatFullNumber(currentEmpireResources.metal - cartSummary.cost.metal)}`}
+                                                        ? formatNumber(packageMetrics.metalDeficit) 
+                                                        : `+${formatNumber(currentEmpireResources.metal - cartSummary.cost.metal)}`}
                                                 </span>
                                             </div>
                                             <div className="tooltip-metric-sub">
@@ -3122,18 +3350,18 @@ const CostsPlanner: React.FC = () => {
                                         <div className="tooltip-metrics-list">
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.cartRequired')}</span>
-                                                <span className="metric-value" style={{ color: '#33b2ff' }}>{formatFullNumber(cartSummary.cost.crystal)}</span>
+                                                <span className="metric-value" style={{ color: '#33b2ff' }}>{formatNumber(cartSummary.cost.crystal)}</span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.empireAvailable')}</span>
-                                                <span className="metric-value">{formatFullNumber(currentEmpireResources.crystal)}</span>
+                                                <span className="metric-value">{formatNumber(currentEmpireResources.crystal)}</span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{packageMetrics.crystalDeficit > 0 ? t('costsPlanner.remainingDeficit') : t('costsPlanner.surplusInStock')}</span>
                                                 <span className="metric-value" style={{ color: packageMetrics.crystalDeficit > 0 ? '#33b2ff' : '#22c55e' }}>
                                                     {packageMetrics.crystalDeficit > 0 
-                                                        ? formatFullNumber(packageMetrics.crystalDeficit) 
-                                                        : `+${formatFullNumber(currentEmpireResources.crystal - cartSummary.cost.crystal)}`}
+                                                        ? formatNumber(packageMetrics.crystalDeficit) 
+                                                        : `+${formatNumber(currentEmpireResources.crystal - cartSummary.cost.crystal)}`}
                                                 </span>
                                             </div>
                                             <div className="tooltip-metric-sub">
@@ -3161,18 +3389,18 @@ const CostsPlanner: React.FC = () => {
                                         <div className="tooltip-metrics-list">
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.cartRequired')}</span>
-                                                <span className="metric-value" style={{ color: '#33ff8d' }}>{formatFullNumber(cartSummary.cost.deuterium)}</span>
+                                                <span className="metric-value" style={{ color: '#33ff8d' }}>{formatNumber(cartSummary.cost.deuterium)}</span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.empireAvailable')}</span>
-                                                <span className="metric-value">{formatFullNumber(currentEmpireResources.deuterium)}</span>
+                                                <span className="metric-value">{formatNumber(currentEmpireResources.deuterium)}</span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{packageMetrics.deuteriumDeficit > 0 ? t('costsPlanner.remainingDeficit') : t('costsPlanner.surplusInStock')}</span>
                                                 <span className="metric-value" style={{ color: packageMetrics.deuteriumDeficit > 0 ? '#33ff8d' : '#22c55e' }}>
                                                     {packageMetrics.deuteriumDeficit > 0 
-                                                        ? formatFullNumber(packageMetrics.deuteriumDeficit) 
-                                                        : `+${formatFullNumber(currentEmpireResources.deuterium - cartSummary.cost.deuterium)}`}
+                                                        ? formatNumber(packageMetrics.deuteriumDeficit) 
+                                                        : `+${formatNumber(currentEmpireResources.deuterium - cartSummary.cost.deuterium)}`}
                                                 </span>
                                             </div>
                                             <div className="tooltip-metric-sub">
@@ -3204,17 +3432,17 @@ const CostsPlanner: React.FC = () => {
                                         </div>
                                         <div className="tooltip-metrics-list">
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.totalCost')}</span>
-                                                <span className="metric-value" style={{ color: 'var(--primary)' }}>{formatFullNumber(cartSummary.msu)} MSU</span>
+                                                <span className="metric-label">{t('costsPlanner.totalRequired')}</span>
+                                                <span className="metric-value" style={{ color: 'var(--primary)' }}>{formatNumber(cartSummary.msu)} <span className="metric-unit">MSU</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.empireAvailable')}</span>
-                                                <span className="metric-value">{formatFullNumber(currentEmpireResources.msu)} MSU</span>
+                                                <span className="metric-value">{formatNumber(currentEmpireResources.msu)} <span className="metric-unit">MSU</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{remainingMSU > 0 ? t('costsPlanner.deficitToBuy') : 'Status'}</span>
                                                 <span className="metric-value" style={{ color: remainingMSU > 0 ? '#38bdf8' : '#22c55e' }}>
-                                                    {remainingMSU > 0 ? `${formatFullNumber(remainingMSU)} MSU` : 'Goal Reached in MSU'}
+                                                    {remainingMSU > 0 ? <>{formatNumber(remainingMSU)} <span className="metric-unit">MSU</span></> : 'Goal Reached in MSU'}
                                                 </span>
                                             </div>
                                             <div className="tooltip-metric-sub">
@@ -3250,12 +3478,12 @@ const CostsPlanner: React.FC = () => {
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.empireDailyYield')}</span>
-                                                <span className="metric-value">{formatFullNumber(totalEmpireDailyYieldMSU)} MSU/d</span>
+                                                <span className="metric-value">{formatNumber(totalEmpireDailyYieldMSU)} <span className="metric-unit">MSU/d</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.remainingDeficit')}</span>
                                                 <span className="metric-value" style={{ color: remainingMSU <= 0 ? '#22c55e' : '#38bdf8' }}>
-                                                    {remainingMSU <= 0 ? t('costsPlanner.readyInStorageFlight') : `${formatFullNumber(remainingMSU)} MSU`}
+                                                    {remainingMSU <= 0 ? t('costsPlanner.readyInStorageFlight') : <>{formatNumber(remainingMSU)} <span className="metric-unit">MSU</span></>}
                                                 </span>
                                             </div>
                                             <div className="tooltip-metric-sub">
@@ -3287,12 +3515,12 @@ const CostsPlanner: React.FC = () => {
                                                 <span className="metric-value" style={{ color: '#43D159' }}>{gatherTimeText}</span>
                                             </div>
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.totalCost')}</span>
-                                                <span className="metric-value">{formatFullNumber(cartSummary.msu)} MSU</span>
+                                                <span className="metric-label">{t('costsPlanner.totalRequired')}</span>
+                                                <span className="metric-value">{formatNumber(cartSummary.msu)} <span className="metric-unit">MSU</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.empireDailyYield')}</span>
-                                                <span className="metric-value">{formatFullNumber(totalEmpireDailyYieldMSU)} MSU/d</span>
+                                                <span className="metric-value">{formatNumber(totalEmpireDailyYieldMSU)} <span className="metric-unit">MSU/d</span></span>
                                             </div>
                                             <div className="tooltip-metric-sub">
                                                 {t('costsPlanner.fromZeroSub')}
@@ -3303,15 +3531,27 @@ const CostsPlanner: React.FC = () => {
                             </div>
 
                             <div className="summary-packages-grid">
-                                <div className="summary-package-pod">
+                                <div className={`summary-package-pod${packageMetrics.bestValuePack === 'metal' ? ' is-best-value' : ''}`}>
+                                    {packageMetrics.bestValuePack === 'metal' && <span className="package-best-badge">Best Value</span>}
                                     <img src="icons/misc/metal_package_large.png" className="package-icon" alt="" />
                                     <div className="package-name">{t('costsPlanner.metalPackages')}</div>
                                     <div className="package-val">
-                                        {packageMetrics.metalPacksNeeded > 0 
-                                            ? `${packageMetrics.metalPacksNeeded.toFixed(2)} Packs`
-                                            : '0.00 Packs'}
+                                        {packageMetrics.metalPacksNeeded > 0 ? packageMetrics.metalPacksNeeded.toFixed(2) : '0.00'}
+                                        <span className="package-val-unit">Packs</span>
                                     </div>
-                                    <div className="package-yield">{t('costsPlanner.packageYield', { yield: formatNumber(dailyProduction.metal) })}</div>
+                                    <div className="package-meta-grid">
+                                        <div className="package-meta-cell">
+                                            <span className="package-meta-label">DM Cost</span>
+                                            <span className="package-dm">
+                                                <img src="icons/resources/dark-matter-icon-medium.jpg" className="package-dm-icon" alt="DM" />
+                                                <span>{formatNumber(packageMetrics.metalTotalDm)}</span>
+                                            </span>
+                                        </div>
+                                        <div className="package-meta-cell">
+                                            <span className="package-meta-label">1 Pack MSU</span>
+                                            <span className="package-yield">{formatNumber(packageMetrics.metalPackMsu)}</span>
+                                        </div>
+                                    </div>
 
                                     {/* Custom Nexus Glass Tooltip */}
                                     <div className="nexus-pod-tooltip tooltip-align-left">
@@ -3322,36 +3562,58 @@ const CostsPlanner: React.FC = () => {
                                         <div className="tooltip-metrics-list">
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.packYield1')}</span>
-                                                <span className="metric-value" style={{ color: '#ff8d33' }}>{formatFullNumber(dailyProduction.metal)}</span>
+                                                <span className="metric-value" style={{ color: '#ff8d33' }}>{formatNumber(packageMetrics.metalPackMsu)} <span className="metric-unit">MSU</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.totalRequired')}</span>
-                                                <span className="metric-value">{formatFullNumber(cartSummary.cost.metal)} ({packageMetrics.metalPacksNeeded.toFixed(2)} packs)</span>
+                                                <span className="metric-label">Total Cart MSU</span>
+                                                <span className="metric-value">{formatNumber(packageMetrics.totalCartMsu)} <span className="metric-pack-count">({packageMetrics.metalPacksNeeded.toFixed(2)} packs)</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.deficitToBuy')}</span>
-                                                <span className="metric-value" style={{ color: packageMetrics.metalDeficit > 0 ? '#ff8d33' : '#22c55e' }}>
-                                                    {packageMetrics.metalDeficit > 0 
-                                                        ? `${formatFullNumber(packageMetrics.metalDeficit)} (${packageMetrics.metalPacksRemaining.toFixed(2)} packs)` 
+                                                <span className="metric-label">Total DM Needed</span>
+                                                <span className="metric-value metric-value-dm"><img src="icons/resources/dark-matter-icon-medium.jpg" className="tooltip-dm-icon" alt="" />{formatNumber(packageMetrics.metalTotalDm)} <span className="metric-unit">DM</span> <span className="metric-pack-count">({packageMetrics.metalWholePacksNeeded}x)</span></span>
+                                            </div>
+                                            <div className="tooltip-metric-item">
+                                                <span className="metric-label">Total Deficit MSU</span>
+                                                <span className="metric-value" style={{ color: packageMetrics.totalDeficitMsu > 0 ? '#ff8d33' : '#22c55e' }}>
+                                                    {packageMetrics.totalDeficitMsu > 0 
+                                                        ? <>{formatNumber(packageMetrics.totalDeficitMsu)} <span className="metric-pack-count">({packageMetrics.metalPacksRemaining.toFixed(2)} packs)</span></>
                                                         : t('costsPlanner.coveredInStorage')}
                                                 </span>
                                             </div>
+                                            {packageMetrics.totalDeficitMsu > 0 && (
+                                                <div className="tooltip-metric-item">
+                                                    <span className="metric-label">Deficit DM to Buy</span>
+                                                    <span className="metric-value metric-value-dm"><img src="icons/resources/dark-matter-icon-medium.jpg" className="tooltip-dm-icon" alt="" />{formatNumber(packageMetrics.metalDeficitDm)} <span className="metric-unit">DM</span> <span className="metric-pack-count">({packageMetrics.metalWholePacksRemaining}x)</span></span>
+                                                </div>
+                                            )}
                                             <div className="tooltip-metric-sub">
-                                                {t('costsPlanner.packYieldSub')}
+                                                Converted at M{rates.metal}:C{rates.crystal}:D{rates.deuterium} • 60K DM/pack (whole packs)
                                             </div>
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="summary-package-pod">
+                                <div className={`summary-package-pod${packageMetrics.bestValuePack === 'crystal' ? ' is-best-value' : ''}`}>
+                                    {packageMetrics.bestValuePack === 'crystal' && <span className="package-best-badge">Best Value</span>}
                                     <img src="icons/misc/crystal_package_large.png" className="package-icon" alt="" />
                                     <div className="package-name">{t('costsPlanner.crystalPackages')}</div>
                                     <div className="package-val">
-                                        {packageMetrics.crystalPacksNeeded > 0 
-                                            ? `${packageMetrics.crystalPacksNeeded.toFixed(2)} Packs`
-                                            : '0.00 Packs'}
+                                        {packageMetrics.crystalPacksNeeded > 0 ? packageMetrics.crystalPacksNeeded.toFixed(2) : '0.00'}
+                                        <span className="package-val-unit">Packs</span>
                                     </div>
-                                    <div className="package-yield">{t('costsPlanner.packageYield', { yield: formatNumber(dailyProduction.crystal) })}</div>
+                                    <div className="package-meta-grid">
+                                        <div className="package-meta-cell">
+                                            <span className="package-meta-label">DM Cost</span>
+                                            <span className="package-dm">
+                                                <img src="icons/resources/dark-matter-icon-medium.jpg" className="package-dm-icon" alt="DM" />
+                                                <span>{formatNumber(packageMetrics.crystalTotalDm)}</span>
+                                            </span>
+                                        </div>
+                                        <div className="package-meta-cell">
+                                            <span className="package-meta-label">1 Pack MSU</span>
+                                            <span className="package-yield">{formatNumber(packageMetrics.crystalPackMsu)}</span>
+                                        </div>
+                                    </div>
 
                                     {/* Custom Nexus Glass Tooltip */}
                                     <div className="nexus-pod-tooltip tooltip-align-center">
@@ -3362,36 +3624,58 @@ const CostsPlanner: React.FC = () => {
                                         <div className="tooltip-metrics-list">
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.packYield1')}</span>
-                                                <span className="metric-value" style={{ color: '#33b2ff' }}>{formatFullNumber(dailyProduction.crystal)}</span>
+                                                <span className="metric-value" style={{ color: '#33b2ff' }}>{formatNumber(dailyProduction.crystal)} <span className="metric-pack-count">({formatNumber(packageMetrics.crystalPackMsu)} MSU)</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.totalRequired')}</span>
-                                                <span className="metric-value">{formatFullNumber(cartSummary.cost.crystal)} ({packageMetrics.crystalPacksNeeded.toFixed(2)} packs)</span>
+                                                <span className="metric-label">Total Cart MSU</span>
+                                                <span className="metric-value">{formatNumber(packageMetrics.totalCartMsu)} <span className="metric-pack-count">({packageMetrics.crystalPacksNeeded.toFixed(2)} packs)</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.deficitToBuy')}</span>
-                                                <span className="metric-value" style={{ color: packageMetrics.crystalDeficit > 0 ? '#33b2ff' : '#22c55e' }}>
-                                                    {packageMetrics.crystalDeficit > 0 
-                                                        ? `${formatFullNumber(packageMetrics.crystalDeficit)} (${packageMetrics.crystalPacksRemaining.toFixed(2)} packs)` 
+                                                <span className="metric-label">Total DM Needed</span>
+                                                <span className="metric-value metric-value-dm"><img src="icons/resources/dark-matter-icon-medium.jpg" className="tooltip-dm-icon" alt="" />{formatNumber(packageMetrics.crystalTotalDm)} <span className="metric-unit">DM</span> <span className="metric-pack-count">({packageMetrics.crystalWholePacksNeeded}x)</span></span>
+                                            </div>
+                                            <div className="tooltip-metric-item">
+                                                <span className="metric-label">Total Deficit MSU</span>
+                                                <span className="metric-value" style={{ color: packageMetrics.totalDeficitMsu > 0 ? '#33b2ff' : '#22c55e' }}>
+                                                    {packageMetrics.totalDeficitMsu > 0 
+                                                        ? <>{formatNumber(packageMetrics.totalDeficitMsu)} <span className="metric-pack-count">({packageMetrics.crystalPacksRemaining.toFixed(2)} packs)</span></>
                                                         : t('costsPlanner.coveredInStorage')}
                                                 </span>
                                             </div>
+                                            {packageMetrics.totalDeficitMsu > 0 && (
+                                                <div className="tooltip-metric-item">
+                                                    <span className="metric-label">Deficit DM to Buy</span>
+                                                    <span className="metric-value metric-value-dm"><img src="icons/resources/dark-matter-icon-medium.jpg" className="tooltip-dm-icon" alt="" />{formatNumber(packageMetrics.crystalDeficitDm)} <span className="metric-unit">DM</span> <span className="metric-pack-count">({packageMetrics.crystalWholePacksRemaining}x)</span></span>
+                                                </div>
+                                            )}
                                             <div className="tooltip-metric-sub">
-                                                {t('costsPlanner.packYieldSub')}
+                                                Converted at M{rates.metal}:C{rates.crystal}:D{rates.deuterium} • 120K DM/pack (whole packs)
                                             </div>
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="summary-package-pod">
+                                <div className={`summary-package-pod${packageMetrics.bestValuePack === 'deuterium' ? ' is-best-value' : ''}`}>
+                                    {packageMetrics.bestValuePack === 'deuterium' && <span className="package-best-badge">Best Value</span>}
                                     <img src="icons/misc/deuterium_package_large.png" className="package-icon" alt="" />
                                     <div className="package-name">{t('costsPlanner.deuteriumPackages')}</div>
                                     <div className="package-val">
-                                        {packageMetrics.deuteriumPacksNeeded > 0 
-                                            ? `${packageMetrics.deuteriumPacksNeeded.toFixed(2)} Packs`
-                                            : '0.00 Packs'}
+                                        {packageMetrics.deuteriumPacksNeeded > 0 ? packageMetrics.deuteriumPacksNeeded.toFixed(2) : '0.00'}
+                                        <span className="package-val-unit">Packs</span>
                                     </div>
-                                    <div className="package-yield">{t('costsPlanner.packageYield', { yield: formatNumber(dailyProduction.deuterium) })}</div>
+                                    <div className="package-meta-grid">
+                                        <div className="package-meta-cell">
+                                            <span className="package-meta-label">DM Cost</span>
+                                            <span className="package-dm">
+                                                <img src="icons/resources/dark-matter-icon-medium.jpg" className="package-dm-icon" alt="DM" />
+                                                <span>{formatNumber(packageMetrics.deuteriumTotalDm)}</span>
+                                            </span>
+                                        </div>
+                                        <div className="package-meta-cell">
+                                            <span className="package-meta-label">1 Pack MSU</span>
+                                            <span className="package-yield">{formatNumber(packageMetrics.deuteriumPackMsu)}</span>
+                                        </div>
+                                    </div>
 
                                     {/* Custom Nexus Glass Tooltip */}
                                     <div className="nexus-pod-tooltip tooltip-align-right">
@@ -3402,22 +3686,32 @@ const CostsPlanner: React.FC = () => {
                                         <div className="tooltip-metrics-list">
                                             <div className="tooltip-metric-item">
                                                 <span className="metric-label">{t('costsPlanner.packYield1')}</span>
-                                                <span className="metric-value" style={{ color: '#33ff8d' }}>{formatFullNumber(dailyProduction.deuterium)}</span>
+                                                <span className="metric-value" style={{ color: '#33ff8d' }}>{formatNumber(dailyProduction.deuterium)} <span className="metric-pack-count">({formatNumber(packageMetrics.deuteriumPackMsu)} MSU)</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.totalRequired')}</span>
-                                                <span className="metric-value">{formatFullNumber(cartSummary.cost.deuterium)} ({packageMetrics.deuteriumPacksNeeded.toFixed(2)} packs)</span>
+                                                <span className="metric-label">Total Cart MSU</span>
+                                                <span className="metric-value">{formatNumber(packageMetrics.totalCartMsu)} <span className="metric-pack-count">({packageMetrics.deuteriumPacksNeeded.toFixed(2)} packs)</span></span>
                                             </div>
                                             <div className="tooltip-metric-item">
-                                                <span className="metric-label">{t('costsPlanner.deficitToBuy')}</span>
-                                                <span className="metric-value" style={{ color: packageMetrics.deuteriumDeficit > 0 ? '#33ff8d' : '#22c55e' }}>
-                                                    {packageMetrics.deuteriumDeficit > 0 
-                                                        ? `${formatFullNumber(packageMetrics.deuteriumDeficit)} (${packageMetrics.deuteriumPacksRemaining.toFixed(2)} packs)` 
+                                                <span className="metric-label">Total DM Needed</span>
+                                                <span className="metric-value metric-value-dm"><img src="icons/resources/dark-matter-icon-medium.jpg" className="tooltip-dm-icon" alt="" />{formatNumber(packageMetrics.deuteriumTotalDm)} <span className="metric-unit">DM</span> <span className="metric-pack-count">({packageMetrics.deuteriumWholePacksNeeded}x)</span></span>
+                                            </div>
+                                            <div className="tooltip-metric-item">
+                                                <span className="metric-label">Total Deficit MSU</span>
+                                                <span className="metric-value" style={{ color: packageMetrics.totalDeficitMsu > 0 ? '#33ff8d' : '#22c55e' }}>
+                                                    {packageMetrics.totalDeficitMsu > 0 
+                                                        ? <>{formatNumber(packageMetrics.totalDeficitMsu)} <span className="metric-pack-count">({packageMetrics.deuteriumPacksRemaining.toFixed(2)} packs)</span></>
                                                         : t('costsPlanner.coveredInStorage')}
                                                 </span>
                                             </div>
+                                            {packageMetrics.totalDeficitMsu > 0 && (
+                                                <div className="tooltip-metric-item">
+                                                    <span className="metric-label">Deficit DM to Buy</span>
+                                                    <span className="metric-value metric-value-dm"><img src="icons/resources/dark-matter-icon-medium.jpg" className="tooltip-dm-icon" alt="" />{formatNumber(packageMetrics.deuteriumDeficitDm)} <span className="metric-unit">DM</span> <span className="metric-pack-count">({packageMetrics.deuteriumWholePacksRemaining}x)</span></span>
+                                                </div>
+                                            )}
                                             <div className="tooltip-metric-sub">
-                                                {t('costsPlanner.packYieldSub')}
+                                                Converted at M{rates.metal}:C{rates.crystal}:D{rates.deuterium} • 180K DM/pack (whole packs)
                                             </div>
                                         </div>
                                     </div>

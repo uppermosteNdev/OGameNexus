@@ -119,7 +119,7 @@ const SignatureMaker: React.FC<SignatureMakerProps> = ({ onBack }) => {
         return calculateEmpireProduction({ account: activeAccount, planets });
     }, [activeAccount, planets]);
 
-    // Daily Production Summarizer
+    // Daily Production Summarizer (prefer authoritative server production)
     const dailyProduction = useMemo(() => {
         let metal = 0;
         let crystal = 0;
@@ -127,7 +127,9 @@ const SignatureMaker: React.FC<SignatureMakerProps> = ({ onBack }) => {
         
         if (calcResults) {
             planets.forEach(p => {
-                const prod = calcResults.planets[p.id]?.total;
+                if (!p || p.type === 'moon') return;
+                const pRes = calcResults.planets[p.id];
+                const prod = pRes?.serverTotal ?? pRes?.total;
                 if (prod) {
                     metal += (prod.metal || 0) * 24;
                     crystal += (prod.crystal || 0) * 24;
@@ -136,7 +138,11 @@ const SignatureMaker: React.FC<SignatureMakerProps> = ({ onBack }) => {
             });
         }
         
-        return { metal, crystal, deuterium };
+        return {
+            metal: Math.floor(metal),
+            crystal: Math.floor(crystal),
+            deuterium: Math.floor(deuterium)
+        };
     }, [planets, calcResults]);
 
     // Lifeform species distribution

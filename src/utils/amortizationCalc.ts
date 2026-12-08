@@ -49,10 +49,12 @@ export interface AmortizationItem {
             minesCost: Cost;
             lifeformCost: Cost;
             colonyShipCost: Cost;
+            orionCost?: Cost;
         };
         avgMineLevels?: { metal: number; crystal: number; deuterium: number };
         expoIncomeDelta?: Cost;
         colonyProdDelta?: Cost;
+        orionIncomeDelta?: Cost;
     };
 }
 
@@ -240,6 +242,32 @@ export const AMORTIZATION_TABLE = [
 export function calculateLithiumProduction(level: number, economySpeed: number = 1): number {
     if (level <= 0) return 0;
     return Math.floor(15.36 * economySpeed * level * Math.pow(1.1, level));
+}
+
+export function getAnomalyBuildingLevel(planet: any, id: number): number {
+    if (!planet) return 0;
+    if (id === 45) {
+        if (typeof planet.iaScanner === 'number') return planet.iaScanner;
+        const fac = safeArray(planet.facilities).find((f: any) => f && Number(f.id) === 45);
+        if (fac && typeof fac.level === 'number') return fac.level;
+        const b = planet.buildings;
+        if (b) {
+            if (typeof b['45'] === 'number') return b['45'];
+            if (typeof b['45']?.level === 'number') return b['45'].level;
+        }
+        return 0;
+    }
+    const cc = safeArray(planet.controlCenterBuildings).find((b: any) => b && Number(b.id) === id);
+    if (cc && typeof cc.level === 'number') return cc.level;
+    const fac = safeArray(planet.facilities).find((f: any) => f && Number(f.id) === id);
+    if (fac && typeof fac.level === 'number') return fac.level;
+    const b = planet.buildings;
+    if (b) {
+        const key = String(id);
+        if (typeof b[key] === 'number') return b[key];
+        if (typeof b[key]?.level === 'number') return b[key].level;
+    }
+    return 0;
 }
 
 export function getAstrophysicsCost(level: number): Cost {
@@ -625,6 +653,7 @@ export interface ProductionResults {
             base: { metal: number; crystal: number; deuterium: number };
             mult: { metal: number; crystal: number; deuterium: number };
             total: { metal: number; crystal: number; deuterium: number };
+            serverTotal?: { metal: number; crystal: number; deuterium: number };
         }
     };
     globalBonuses: { metal: number; crystal: number; deuterium: number };
@@ -637,7 +666,7 @@ export function calculateEmpireProduction(state: EmpireState): ProductionResults
     const playerClass = account?.playerClass || 0; // 1 = Collector
 
     const collectorClassBoost = playerClass === 1 ? getCollectorClassBoost(state) : 0;
-    const effectiveCollectorFactor = playerClass === 1 ? (1.5 + collectorClassBoost) : 1.0;
+    const effectiveCollectorFactor = playerClass === 1 ? (1.5 + 0.5 * collectorClassBoost) : 1.0;
     const crawlerCapacityMult = (playerClass === 1 && account?.hasGeologist) ? 8.8 : 8.0;
 
     let globalEuroMetal = 0, globalEuroCrystal = 0, globalEuroDeut = 0;
@@ -695,9 +724,9 @@ export function calculateEmpireProduction(state: EmpireState): ProductionResults
         const fusionReactorSettingsFactor = (prodSettings.fusionReactor !== undefined ? prodSettings.fusionReactor : 100) / 100;
         const crawlersSettingsFactor = (prodSettings.crawlers !== undefined ? prodSettings.crawlers : (playerClass === 1 ? 150 : 100)) / 100;
 
-        const baseMetal = 30 * m * Math.pow(1.1, m) * universeSpeed * metalPosFactor * metalMineSettingsFactor;
-        const baseCrystal = 20 * c * Math.pow(1.1, c) * universeSpeed * crystalPosFactor * crystalMineSettingsFactor;
-        const baseDeut = 10 * d * Math.pow(1.1, d) * (1.44 - 0.004 * temp) * universeSpeed * deuteriumMineSettingsFactor;
+        const baseMetal = Math.floor(30 * m * Math.pow(1.1, m) * universeSpeed * metalPosFactor * metalMineSettingsFactor);
+        const baseCrystal = Math.floor(20 * c * Math.pow(1.1, c) * universeSpeed * crystalPosFactor * crystalMineSettingsFactor);
+        const baseDeut = Math.floor(10 * d * Math.pow(1.1, d) * (1.44 - 0.004 * temp) * universeSpeed * deuteriumMineSettingsFactor);
 
         results.empireBase.metal += baseMetal;
         results.empireBase.crystal += baseCrystal;
@@ -736,7 +765,7 @@ export function calculateEmpireProduction(state: EmpireState): ProductionResults
 
         const geologistBonus = account?.hasGeologist ? 0.1 : 0;
         const staffBonus = (account?.hasCommander && account?.hasAdmiral && account?.hasEngineer && account?.hasGeologist && account?.hasTechnocrat) ? 0.02 : 0;
-        const allyTraderBonus = (account?.allianceClass === 2 || account?.allianceClass === 1) ? 0.05 : 0;
+        const allyTraderBonus = account?.allianceClass === 2 ? 0.05 : 0;
 
         const bonusPerCrawler = 0.0002 * effectiveCollectorFactor * crawlersSettingsFactor;
         const mineCapacity = Math.floor((m + c + d) * crawlerCapacityMult);
@@ -756,20 +785,60 @@ export function calculateEmpireProduction(state: EmpireState): ProductionResults
         const multDeut = 1 + plasmaDeut + lfbDeut + globalEuroDeut + classDeut + boosterDeut + geologistBonus + staffBonus + allyTraderBonus + crawlerBonus;
 
         const fusionLevel = p.fusionReactor || 0;
-        const fusionConsumption = 10 * universeSpeed * fusionLevel * Math.pow(1.1, fusionLevel) * fusionReactorSettingsFactor;
+        const fusionConsumption = Math.floor(10 * universeSpeed * fusionLevel * Math.pow(1.1, fusionLevel) * fusionReactorSettingsFactor);
+
+        const flatMetal = p.baseProduction?.metal ?? Math.floor(30 * universeSpeed * metalPosFactor);
+        const flatCrystal = p.baseProduction?.crystal ?? Math.floor(15 * universeSpeed * crystalPosFactor);
+        const hasServerProd = p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0);
 
         results.planets[p.id] = {
             base: { metal: baseMetal, crystal: baseCrystal, deuterium: baseDeut },
             mult: { metal: multMetal, crystal: multCrystal, deuterium: multDeut },
             total: { 
-                metal: (baseMetal * multMetal) + (30 * universeSpeed), 
-                crystal: (baseCrystal * multCrystal) + (15 * universeSpeed), 
+                metal: (baseMetal * multMetal) + flatMetal, 
+                crystal: (baseCrystal * multCrystal) + flatCrystal, 
                 deuterium: (baseDeut * multDeut) - fusionConsumption
-            }
+            },
+            ...(hasServerProd ? {
+                serverTotal: {
+                    metal: Number(p.production.metal) || 0,
+                    crystal: Number(p.production.crystal) || 0,
+                    deuterium: Number(p.production.deuterium) || 0
+                }
+            } : {})
         };
     });
 
     return results;
+}
+
+export const DEFAULT_LITHIUM_MSU_FALLBACK = 15;
+export const DEFAULT_ANOMALY_SAMPLE_SIZE = 50;
+export const LITHIUM_VALUATION_STORAGE_KEY = 'nexus_anomaly_lithium_valuation';
+
+export type AnomalySampleSize = 25 | 50 | 100 | 'all';
+
+export interface LithiumAccountAutoCache {
+    weighted30dYield: number | null;
+    activeDaysCount: number;
+    sampleCount?: number;
+    spanDays?: number;
+    loggedLithiumPerHour?: number;
+    hourlyBaseline?: { metal: number; crystal: number; deuterium: number; ships: number };
+    rewardMix?: { metal: number; crystal: number; deuterium: number; ships: number };
+}
+
+export interface LithiumValuationSettings {
+    mode: 'auto' | 'custom';
+    customValue: number;
+    sampleSize?: AnomalySampleSize;
+    lastAuto30dAvg?: number | null;
+    lastAutoActiveDays?: number;
+    lastLoggedLithiumPerHour?: number;
+    lastHourlyBaseline?: { metal: number; crystal: number; deuterium: number; ships: number };
+    lastRewardMix?: { metal: number; crystal: number; deuterium: number; ships: number };
+    autoByAccount?: Record<string, LithiumAccountAutoCache>;
+    updatedAt?: number;
 }
 
 export interface AnomalyAverages {
@@ -779,6 +848,11 @@ export interface AnomalyAverages {
     ships: number; // in MSU/h
     msuPerLithium: number;
     rewardMix: { metal: number; crystal: number; deuterium: number; ships: number };
+    /**
+     * Calendar-averaged hourly Lithium spend across the last X anomalies (when spanning >= 7 days).
+     * Automatically captures Food/Resource -> Lithium conversions and cashback when higher than passive Scanners.
+     */
+    loggedLithiumPerHour?: number;
 }
 
 export function rankAmortizationItems(
@@ -955,6 +1029,41 @@ export function rankAmortizationItems(
             deuterium: totalLfDeut / count
         };
 
+        // Average Orion anomaly building levels & cumulative build-up cost (for Astrophysics New Colony)
+        let totalIas = 0;
+        const totalCC: Record<number, number> = { 4001: 0, 4003: 0, 4004: 0, 4006: 0 };
+        cleanPlanets.forEach((p: any) => {
+            totalIas += getAnomalyBuildingLevel(p, 45);
+            totalCC[4001] += getAnomalyBuildingLevel(p, 4001);
+            totalCC[4003] += getAnomalyBuildingLevel(p, 4003);
+            totalCC[4004] += getAnomalyBuildingLevel(p, 4004);
+            totalCC[4006] += getAnomalyBuildingLevel(p, 4006);
+        });
+        const avgIas = Math.round(totalIas / count);
+        const avgCC: Record<number, number> = {
+            4001: Math.round(totalCC[4001] / count),
+            4003: Math.round(totalCC[4003] / count),
+            4004: Math.round(totalCC[4004] / count),
+            4006: Math.round(totalCC[4006] / count)
+        };
+        const avgOrionCost: Cost = { metal: 0, crystal: 0, deuterium: 0 };
+        const addOrionBuildUpCost = (bId: number, targetLvl: number) => {
+            if (targetLvl <= 0) return;
+            const entry = AMORTIZATION_TABLE.find(e => e.id === bId);
+            if (!entry || !entry.costFormula) return;
+            for (let k = 1; k <= targetLvl; k++) {
+                const c = entry.costFormula(k);
+                avgOrionCost.metal += c.metal;
+                avgOrionCost.crystal += c.crystal;
+                avgOrionCost.deuterium += c.deuterium;
+            }
+        };
+        addOrionBuildUpCost(45, avgIas);
+        addOrionBuildUpCost(4001, avgCC[4001]);
+        addOrionBuildUpCost(4003, avgCC[4003]);
+        addOrionBuildUpCost(4004, avgCC[4004]);
+        addOrionBuildUpCost(4006, avgCC[4006]);
+
         return {
             avgM,
             avgC,
@@ -965,7 +1074,10 @@ export function rankAmortizationItems(
             minesCost,
             rawMinesCost,
             avgLfCost,
-            avgLfBonuses
+            avgLfBonuses,
+            avgIas,
+            avgCC,
+            avgOrionCost
         };
     };
 
@@ -973,14 +1085,94 @@ export function rankAmortizationItems(
     const initialResBonus = calculateTotalExpeditionBonus(state, 'expo_res');
     const initialSiBonus = calculateTotalExpeditionBonus(state, 'expo_si');
 
+    // Unified steady-state Orion model: back-solve unboosted base MSU/Lithium per channel
+    const sumEmpireCCLevels = (planetsList: any[]) => {
+        const totals = { 4003: 0, 4004: 0, 4006: 0, 4001: 0 };
+        planetsList.forEach(p => {
+            totals[4003] += getAnomalyBuildingLevel(p, 4003);
+            totals[4004] += getAnomalyBuildingLevel(p, 4004);
+            totals[4006] += getAnomalyBuildingLevel(p, 4006);
+            totals[4001] += getAnomalyBuildingLevel(p, 4001);
+        });
+        return totals;
+    };
+
+    const sumEmpireLithiumPerHour = (planetsList: any[], ecoSpeed: number) =>
+        planetsList.reduce((sum, p) => sum + calculateLithiumProduction(getAnomalyBuildingLevel(p, 45), ecoSpeed), 0);
+
+    const initialCCTotals = sumEmpireCCLevels(state.planets);
+    const initialMsuPerLithium = (anomalyAverages && anomalyAverages.msuPerLithium > 0)
+        ? anomalyAverages.msuPerLithium
+        : DEFAULT_LITHIUM_MSU_FALLBACK;
+
+    const rawMix = anomalyAverages?.rewardMix;
+    const rmM = Math.max(0, rawMix?.metal || 0);
+    const rmC = Math.max(0, rawMix?.crystal || 0);
+    const rmD = Math.max(0, rawMix?.deuterium || 0);
+    const rmS = Math.max(0, rawMix?.ships || 0);
+    const rmSum = rmM + rmC + rmD + rmS;
+    const orionShares = rmSum > 0
+        ? { metal: rmM / rmSum, crystal: rmC / rmSum, deuterium: rmD / rmSum, ships: rmS / rmSum }
+        : { metal: 0.45, crystal: 0.25, deuterium: 0.15, ships: 0.15 };
+
+    // True unboosted base MSU/Lithium per channel (normalizing out current empire CC multipliers)
+    const baseOrionYieldPerLithium = {
+        metal: (initialMsuPerLithium * orionShares.metal) / (1 + 0.002 * initialCCTotals[4003]),
+        crystal: (initialMsuPerLithium * orionShares.crystal) / (1 + 0.002 * initialCCTotals[4004]),
+        deuterium: (initialMsuPerLithium * orionShares.deuterium) / (1 + 0.002 * initialCCTotals[4006]),
+        ships: (initialMsuPerLithium * orionShares.ships) / (1 + 0.002 * initialCCTotals[4001])
+    };
+
+    const computeOrionYieldAtCC = (ccTotals: { 4003: number; 4004: number; 4006: number; 4001: number }) => {
+        const metal = baseOrionYieldPerLithium.metal * (1 + 0.002 * ccTotals[4003]);
+        const crystal = baseOrionYieldPerLithium.crystal * (1 + 0.002 * ccTotals[4004]);
+        const deuterium = baseOrionYieldPerLithium.deuterium * (1 + 0.002 * ccTotals[4006]);
+        const ships = baseOrionYieldPerLithium.ships * (1 + 0.002 * ccTotals[4001]);
+        return { metal, crystal, deuterium, ships, total: metal + crystal + deuterium + ships };
+    };
+
+    const msuChannelsToProdDelta = (mMsu: number, cMsu: number, dMsu: number, sMsu: number): Cost => {
+        const rM = rates?.metal || DEFAULT_RATES.metal;
+        const rC = rates?.crystal || DEFAULT_RATES.crystal;
+        const rD = rates?.deuterium || DEFAULT_RATES.deuterium;
+        const cMult = rM / rC;
+        const dMult = rM / rD;
+        return {
+            metal: mMsu + sMsu * 0.5,
+            crystal: (cMsu + sMsu * 0.33) / cMult,
+            deuterium: (dMsu + sMsu * 0.17) / dMult
+        };
+    };
+
+    const planetsHaveOrionEvidence = state.planets.some((p: any) =>
+        p?.iaScanner !== undefined ||
+        (Array.isArray(p?.controlCenterBuildings) && p.controlCenterBuildings.length > 0) ||
+        getAnomalyBuildingLevel(p, 45) > 0 ||
+        getAnomalyBuildingLevel(p, 4001) > 0 ||
+        getAnomalyBuildingLevel(p, 4003) > 0 ||
+        getAnomalyBuildingLevel(p, 4004) > 0 ||
+        getAnomalyBuildingLevel(p, 4006) > 0
+    );
+    const orionEnabledOnUniverse = planetsHaveOrionEvidence || state.account?.hasAnomalies !== false;
+
+    const initialEmpireLithiumPerHour = sumEmpireLithiumPerHour(state.planets, state.account?.universeSpeed || 1);
+    const loggedLiPerHour = (anomalyAverages?.loggedLithiumPerHour && anomalyAverages.loggedLithiumPerHour > 0)
+        ? anomalyAverages.loggedLithiumPerHour
+        : 0;
+    const baseEffectiveLithiumPerHour = Math.max(initialEmpireLithiumPerHour, loggedLiPerHour);
+
     for (let i = 0; i < limit; i++) {
         const prodData = calculateEmpireProduction(state);
         const collectorClassBoost = state.account?.playerClass === 1 ? getCollectorClassBoost(state) : 0;
         const candidates: AmortizationItem[] = [];
 
-        // Pre-calculate current expedition bonuses for simulated state
+        // Pre-calculate current expedition bonuses & Orion steady-state metrics for simulated state
         const currentResBonus = calculateTotalExpeditionBonus(state, 'expo_res');
         const currentSiBonus = calculateTotalExpeditionBonus(state, 'expo_si');
+        const currentCCTotals = sumEmpireCCLevels(state.planets);
+        const currentOrionYield = computeOrionYieldAtCC(currentCCTotals);
+        const currentScannerLithiumPerHour = sumEmpireLithiumPerHour(state.planets, state.account?.universeSpeed || 1);
+        const currentEmpireLithiumPerHour = baseEffectiveLithiumPerHour + Math.max(0, currentScannerLithiumPerHour - initialEmpireLithiumPerHour);
 
         state.planets.forEach(p => {
             const isSelected = !selectedPlanetIds || selectedPlanetIds.includes(p.id);
@@ -1009,11 +1201,9 @@ export function rankAmortizationItems(
                     currentLevel = getLifeformTechLevel(p, entry.id);
                     if (currentLevel === 0) return;
                 } else if (entry.type === AmortizationType.AnomalyBuildings) {
-                    if (state.account?.hasAnomalies === false) return;
-                    if (entry.id === 45) {
-                        currentLevel = p.iaScanner ?? p.facilities?.find((f: any) => f.id === 45)?.level ?? 0;
-                    } else if (entry.id && entry.id >= 4001 && entry.id <= 4007) {
-                        currentLevel = p.controlCenterBuildings?.find((b: any) => b.id === entry.id)?.level ?? 0;
+                    if (!orionEnabledOnUniverse) return;
+                    if (entry.id) {
+                        currentLevel = getAnomalyBuildingLevel(p, entry.id);
                     }
                 }
 
@@ -1087,39 +1277,32 @@ export function rankAmortizationItems(
                         const curLithium = calculateLithiumProduction(currentLevel, universeSpeed);
                         const nextLithium = calculateLithiumProduction(nextLevel, universeSpeed);
                         const deltaLithium = Math.max(0, nextLithium - curLithium);
-                        const msuRate = (anomalyAverages && anomalyAverages.msuPerLithium > 0) ? anomalyAverages.msuPerLithium : 1.0;
-                        const deltaMsu = deltaLithium * msuRate;
-                        const mix = anomalyAverages?.rewardMix || { metal: 0.5, crystal: 0.33, deuterium: 0.17, ships: 0 };
+                        const deltaMsu = deltaLithium * currentOrionYield.total;
 
-                        prodDelta = {
-                            metal: (deltaMsu * (mix.metal || 0.5)) / (rates.metal || 1),
-                            crystal: (deltaMsu * (mix.crystal || 0.33)) / (rates.crystal || 1),
-                            deuterium: (deltaMsu * (mix.deuterium || 0.17)) / (rates.deuterium || 1)
-                        };
+                        prodDelta = msuChannelsToProdDelta(
+                            deltaLithium * currentOrionYield.metal,
+                            deltaLithium * currentOrionYield.crystal,
+                            deltaLithium * currentOrionYield.deuterium,
+                            deltaLithium * currentOrionYield.ships
+                        );
                         prodIncrease = deltaMsu;
                     } else if (effect.type === 'anomaly_metal') {
-                        const baseMetal = anomalyAverages?.metal || 100000;
-                        const dM = baseMetal * (effect.value || 0.002);
-                        prodDelta = { metal: dM, crystal: 0, deuterium: 0 };
-                        prodIncrease = calculateMSU(prodDelta, rates);
+                        const dMsu = currentEmpireLithiumPerHour * baseOrionYieldPerLithium.metal * (effect.value || 0.002);
+                        prodDelta = { metal: dMsu, crystal: 0, deuterium: 0 };
+                        prodIncrease = dMsu;
                     } else if (effect.type === 'anomaly_crystal') {
-                        const baseCrystal = anomalyAverages?.crystal || 50000;
-                        const dC = baseCrystal * (effect.value || 0.002);
-                        prodDelta = { metal: 0, crystal: dC, deuterium: 0 };
-                        prodIncrease = calculateMSU(prodDelta, rates);
+                        const dMsu = currentEmpireLithiumPerHour * baseOrionYieldPerLithium.crystal * (effect.value || 0.002);
+                        const cMult = (rates?.metal || DEFAULT_RATES.metal) / (rates?.crystal || DEFAULT_RATES.crystal);
+                        prodDelta = { metal: 0, crystal: dMsu / cMult, deuterium: 0 };
+                        prodIncrease = dMsu;
                     } else if (effect.type === 'anomaly_deuterium') {
-                        const baseDeut = anomalyAverages?.deuterium || 20000;
-                        const dD = baseDeut * (effect.value || 0.002);
-                        prodDelta = { metal: 0, crystal: 0, deuterium: dD };
-                        prodIncrease = calculateMSU(prodDelta, rates);
+                        const dMsu = currentEmpireLithiumPerHour * baseOrionYieldPerLithium.deuterium * (effect.value || 0.002);
+                        const dMult = (rates?.metal || DEFAULT_RATES.metal) / (rates?.deuterium || DEFAULT_RATES.deuterium);
+                        prodDelta = { metal: 0, crystal: 0, deuterium: dMsu / dMult };
+                        prodIncrease = dMsu;
                     } else if (effect.type === 'anomaly_ships') {
-                        const baseShipMsu = anomalyAverages?.ships || 50000;
-                        const dShipMsu = baseShipMsu * (effect.value || 0.002);
-                        prodDelta = {
-                            metal: (dShipMsu * 0.5) / (rates.metal || 1),
-                            crystal: (dShipMsu * 0.33) / (rates.crystal || 1),
-                            deuterium: (dShipMsu * 0.17) / (rates.deuterium || 1)
-                        };
+                        const dShipMsu = currentEmpireLithiumPerHour * baseOrionYieldPerLithium.ships * (effect.value || 0.002);
+                        prodDelta = msuChannelsToProdDelta(0, 0, 0, dShipMsu);
                         prodIncrease = dShipMsu;
                     } else if (effect.type === 'tech_bonus') {
                         // ROI for Tech Boosters (Metropolis, Transformer, Chip Mass Production): 
@@ -1577,7 +1760,7 @@ export function rankAmortizationItems(
                                 const dLithium = Math.max(0, calculateLithiumProduction(nextLevel, universeSpeed) - calculateLithiumProduction(currentLevel, universeSpeed));
                                 breakdownStr = `\n                            - Interstellar Anomaly Scanner (Lvl ${nextLevel})
                             - Lithium Harvest Increase: +${dLithium.toLocaleString()} Lithium/h
-                            - Valuation: ${(anomalyAverages?.msuPerLithium || 1.0).toFixed(2)} MSU per Lithium`;
+                            - Valuation: ${(anomalyAverages?.msuPerLithium || DEFAULT_LITHIUM_MSU_FALLBACK).toFixed(2)} MSU per Lithium`;
                             } else {
                                 breakdownStr = `\n                            - Anomaly Mission Booster (+0.2% per level)
                             - Empire-wide Cumulative Bonus on lowest level planet`;
@@ -1665,10 +1848,15 @@ export function rankAmortizationItems(
             const colonyShipCost: Cost = { metal: 10000, crystal: 20000, deuterium: 10000 };
             const profile = getAveragePlanetProfile(state.planets, state.account);
 
+            const includeOrionInAstro = Boolean(filters[AmortizationType.AnomalyBuildings] && orionEnabledOnUniverse);
+            const orionCostForAstro: Cost = includeOrionInAstro
+                ? profile.avgOrionCost
+                : { metal: 0, crystal: 0, deuterium: 0 };
+
             const totalCost: Cost = {
-                metal: astroCost.metal + profile.minesCost.metal + profile.avgLfCost.metal + colonyShipCost.metal,
-                crystal: astroCost.crystal + profile.minesCost.crystal + profile.avgLfCost.crystal + colonyShipCost.crystal,
-                deuterium: astroCost.deuterium + profile.minesCost.deuterium + profile.avgLfCost.deuterium + colonyShipCost.deuterium
+                metal: astroCost.metal + profile.minesCost.metal + profile.avgLfCost.metal + colonyShipCost.metal + orionCostForAstro.metal,
+                crystal: astroCost.crystal + profile.minesCost.crystal + profile.avgLfCost.crystal + colonyShipCost.crystal + orionCostForAstro.crystal,
+                deuterium: astroCost.deuterium + profile.minesCost.deuterium + profile.avgLfCost.deuterium + colonyShipCost.deuterium + orionCostForAstro.deuterium
             };
 
             const universeSpeed = state.account?.universeSpeed || 1;
@@ -1752,10 +1940,30 @@ export function rankAmortizationItems(
                 expoDeltaDeut = deltaExpoSlots * (slotResD + slotSiD);
             }
 
+            // Orion New Colony Income (average IAS + empire-wide CC lift on existing & new Lithium)
+            let orionDelta: Cost = { metal: 0, crystal: 0, deuterium: 0 };
+            if (includeOrionInAstro) {
+                const newColonyLithium = calculateLithiumProduction(profile.avgIas, universeSpeed);
+                const postCCTotals = {
+                    4003: currentCCTotals[4003] + profile.avgCC[4003],
+                    4004: currentCCTotals[4004] + profile.avgCC[4004],
+                    4006: currentCCTotals[4006] + profile.avgCC[4006],
+                    4001: currentCCTotals[4001] + profile.avgCC[4001]
+                };
+                const postOrionYield = computeOrionYieldAtCC(postCCTotals);
+
+                // Exact algebraic delta: (Li + dLi) * Y' - Li * Y = Li * (Y' - Y) + dLi * Y'
+                const dM_msu = currentEmpireLithiumPerHour * (postOrionYield.metal - currentOrionYield.metal) + newColonyLithium * postOrionYield.metal;
+                const dC_msu = currentEmpireLithiumPerHour * (postOrionYield.crystal - currentOrionYield.crystal) + newColonyLithium * postOrionYield.crystal;
+                const dD_msu = currentEmpireLithiumPerHour * (postOrionYield.deuterium - currentOrionYield.deuterium) + newColonyLithium * postOrionYield.deuterium;
+                const dS_msu = currentEmpireLithiumPerHour * (postOrionYield.ships - currentOrionYield.ships) + newColonyLithium * postOrionYield.ships;
+                orionDelta = msuChannelsToProdDelta(dM_msu, dC_msu, dD_msu, dS_msu);
+            }
+
             const totalProdDelta: Cost = {
-                metal: colonyDeltaMetal + expoDeltaMetal,
-                crystal: colonyDeltaCrystal + expoDeltaCrystal,
-                deuterium: colonyDeltaDeut + expoDeltaDeut
+                metal: colonyDeltaMetal + expoDeltaMetal + orionDelta.metal,
+                crystal: colonyDeltaCrystal + expoDeltaCrystal + orionDelta.crystal,
+                deuterium: colonyDeltaDeut + expoDeltaDeut + orionDelta.deuterium
             };
 
             let effectiveIncrease = 0;
@@ -1800,11 +2008,17 @@ export function rankAmortizationItems(
                             astroCost,
                             minesCost: profile.minesCost,
                             lifeformCost: profile.avgLfCost,
-                            colonyShipCost
+                            colonyShipCost,
+                            ...(includeOrionInAstro && (orionCostForAstro.metal > 0 || orionCostForAstro.crystal > 0 || orionCostForAstro.deuterium > 0)
+                                ? { orionCost: orionCostForAstro }
+                                : {})
                         },
                         avgMineLevels: { metal: m, crystal: c, deuterium: d },
                         expoIncomeDelta: { metal: expoDeltaMetal, crystal: expoDeltaCrystal, deuterium: expoDeltaDeut },
-                        colonyProdDelta: { metal: colonyDeltaMetal, crystal: colonyDeltaCrystal, deuterium: colonyDeltaDeut }
+                        colonyProdDelta: { metal: colonyDeltaMetal, crystal: colonyDeltaCrystal, deuterium: colonyDeltaDeut },
+                        ...(includeOrionInAstro && (orionDelta.metal > 0 || orionDelta.crystal > 0 || orionDelta.deuterium > 0)
+                            ? { orionIncomeDelta: orionDelta }
+                            : {})
                     }
                 });
             }
@@ -1859,6 +2073,7 @@ export function rankAmortizationItems(
             else state.account.researches.push({ id: 124, level: targetLvl });
 
             const profile = getAveragePlanetProfile(state.planets, state.account);
+            const includeOrionOnNewColony = Boolean(filters[AmortizationType.AnomalyBuildings] && orionEnabledOnUniverse);
             const newColonyIdx = state.planets.length + 1;
             state.planets.push({
                 id: `sim_colony_${newColonyIdx}`,
@@ -1869,6 +2084,15 @@ export function rankAmortizationItems(
                 crystalMine: profile.avgC,
                 deuteriumMine: profile.avgD,
                 tempMax: profile.avgTemp,
+                iaScanner: includeOrionOnNewColony ? profile.avgIas : 0,
+                controlCenterBuildings: includeOrionOnNewColony
+                    ? [
+                        { id: 4001, name: 'Intergalactic Recovery Centre', level: profile.avgCC[4001] },
+                        { id: 4003, name: 'Metal Recycling Unit', level: profile.avgCC[4003] },
+                        { id: 4004, name: 'Crystal Finishing Station', level: profile.avgCC[4004] },
+                        { id: 4006, name: 'High-Pressure Deuterium Tanks', level: profile.avgCC[4006] }
+                    ]
+                    : [],
                 lifeformBonusOverride: {
                     metal: profile.avgLfBonuses.metal,
                     crystal: profile.avgLfBonuses.crystal,
@@ -1920,29 +2144,30 @@ export function rankAmortizationItems(
         } else if (best.type === AmortizationType.AnomalyBuildings) {
             const pIdx = state.planets.findIndex(pl => pl.id === best.planetId);
             if (pIdx !== -1) {
+                const newLvl = (best.currentLevel || 0) + 1;
                 if (best.id === 45) {
-                    state.planets[pIdx].iaScanner = (state.planets[pIdx].iaScanner || 0) + 1;
+                    state.planets[pIdx].iaScanner = newLvl;
                     if (!Array.isArray(state.planets[pIdx].facilities)) {
                         state.planets[pIdx].facilities = safeArray(state.planets[pIdx].facilities);
                     }
-                    const fIdx = state.planets[pIdx].facilities.findIndex((f: any) => f.id === 45);
+                    const fIdx = state.planets[pIdx].facilities.findIndex((f: any) => f && Number(f.id) === 45);
                     if (fIdx !== -1) {
-                        state.planets[pIdx].facilities[fIdx].level++;
+                        state.planets[pIdx].facilities[fIdx].level = newLvl;
                     } else {
-                        state.planets[pIdx].facilities.push({ id: 45, level: state.planets[pIdx].iaScanner });
+                        state.planets[pIdx].facilities.push({ id: 45, level: newLvl });
                     }
                 } else if (best.id && best.id >= 4001 && best.id <= 4007) {
                     if (!Array.isArray(state.planets[pIdx].controlCenterBuildings)) {
                         state.planets[pIdx].controlCenterBuildings = safeArray(state.planets[pIdx].controlCenterBuildings);
                     }
-                    const bIdx = state.planets[pIdx].controlCenterBuildings.findIndex((b: any) => b.id === best.id);
+                    const bIdx = state.planets[pIdx].controlCenterBuildings.findIndex((b: any) => b && Number(b.id) === best.id);
                     if (bIdx !== -1) {
-                        state.planets[pIdx].controlCenterBuildings[bIdx].level++;
+                        state.planets[pIdx].controlCenterBuildings[bIdx].level = newLvl;
                     } else {
                         state.planets[pIdx].controlCenterBuildings.push({
                             id: best.id,
                             name: best.name,
-                            level: (best.currentLevel || 0) + 1
+                            level: newLvl
                         });
                     }
                 }

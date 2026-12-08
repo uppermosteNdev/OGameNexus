@@ -836,12 +836,13 @@ export async function calculatePlayerLifeformShipBonuses(): Promise<PlayerLifefo
           .map((t: any) => t.gameKnowledgeId)
           .filter((id: any) => typeof id === 'number' && id >= 200 && id < 400);
 
+        // Only apply bonuses that explicitly target ships (200-399).
+        // Defense-only techs (e.g. Obsidian Shield Reinforcement, gkId 12216 -> 401-408)
+        // must never fall back to allKnownShipIds.
+        if (targetShipIds.length === 0) return;
+
         const applyToShips = (shipIds: number[], applyFn: (sid: number) => void) => {
-          if (shipIds.length > 0) {
-            shipIds.forEach(applyFn);
-          } else {
-            allKnownShipIds.forEach(applyFn);
-          }
+          shipIds.forEach(applyFn);
         };
 
         if (bId === 18) {

@@ -29,39 +29,39 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
 
     const changes = [
         {
-            icon: <Eye size={22} color="#f59e0b" />,
-            title: t('changelog.features.v132IncomingSpyStripTitle', "Incoming Espionage Alert Strip"),
-            desc: t('changelog.features.v132IncomingSpyStripDesc', "Redesigned incoming enemy espionage alerts in the Espionage inbox with planet/moon icons, counter-espionage threat dot, galaxy links, and a hover popover preserving the original message.")
+            icon: <Orbit size={22} color="#a855f7" />,
+            title: t('changelog.features.v133OrionYieldTitle', "Orion Scanner Yield, Optimal Cutoff & Sorting"),
+            desc: t('changelog.features.v133OrionYieldDesc', "See your Past Lithium Yield (Claim and Effective MSU/Lithium) and Optimal Cutoff right in the Scanner, with a redesigned settings modal, a one-line Playstyle Filter (All, PvP/PvE Combat & Delivery), and a cleaner sorting bar.")
+        },
+        {
+            icon: <Clock size={22} color="#38bdf8" />,
+            title: t('changelog.features.v133MissionsLithiumTitle', "Orion Missions: Live Lithium Costs & Ready Timer"),
+            desc: t('changelog.features.v133MissionsLithiumDesc', "Ongoing missions now show the total Lithium needed to claim everything, along with how soon your production will generate enough Lithium.")
         },
         {
             icon: <Ship size={22} color="#00f2ff" />,
-            title: t('changelog.features.v132OrionFleetTitle', "Orion Anomaly Fleet Dispatch"),
-            desc: t('changelog.features.v132OrionFleetDesc', "Send your simulated fleet directly on anomaly missions, with live available fleet counts displayed for your current planet or moon.")
+            title: t('changelog.features.v133WaveSimTitle', "Orion Combat Simulator Upgrades"),
+            desc: t('changelog.features.v133WaveSimDesc', "Toggle individual battle waves on or off with checkmarks to skip waves during simulation, plus a cleaner footer button order for faster fleet dispatch.")
         },
         {
-            icon: <Orbit size={22} color="#a855f7" />,
-            title: t('changelog.features.v132OrionUiTitle', "Project Orion UI & Bonus Fixes"),
-            desc: t('changelog.features.v132OrionUiDesc', "Refined Project Orion interface and functionality, plus fixed amortization calculation bonuses for Orion universes.")
+            icon: <LayoutGrid size={22} color="#10b981" />,
+            title: t('changelog.features.v133DashboardRedesignTitle', "Nexus Terminal & Dashboard Redesign + Anomalies"),
+            desc: t('changelog.features.v133DashboardRedesignDesc', "Fresh redesign of the Nexus Terminal and Overview Dashboard (At-A-Glance & Empire Power Core), now tracking Anomaly profits alongside Expeditions, with Terminal production bug fixes.")
         },
         {
             icon: <Calculator size={22} color="#fbbf24" />,
-            title: t('changelog.features.v132AmortizationTitle', "General T18 & Overseer Amortization"),
-            desc: t('changelog.features.v132AmortizationDesc', "Fixed General T18 amortization calculations and prevented Overseer from displaying Orion amortization on non-Orion universes.")
+            title: t('changelog.features.v133PlannerAmortTitle', "Costs Planner Overhaul & Manual Orion Amortization"),
+            desc: t('changelog.features.v133PlannerAmortDesc', "Major Costs Planner engine overhaul with improved cost handling, Empire Sync upgrades, and Orion fixes — plus a new manual MSU/Lithium option in Orion Amortization.")
         },
         {
-            icon: <TrendingUp size={22} color="#10b981" />,
-            title: t('changelog.features.v132TopFlopTitle', "Alliance Top/Flop Upgrades"),
-            desc: t('changelog.features.v132TopFlopDesc', "Refined Alliance Top/Flop customization, added safer masked Discord webhook management, and added multi-device preset Edit Key support.")
+            icon: <Globe size={22} color="#f59e0b" />,
+            title: t('changelog.features.v133OrionFixesTitle', "Orion Multi-Language & Ship Reward Accuracy"),
+            desc: t('changelog.features.v133OrionFixesDesc', "Fixed ship reward estimates that could double values for non-General classes, and resolved multi-language issues across Orion mission names and PvP/PvE/Combat/Delivery tags.")
         },
         {
             icon: <ShieldCheck size={22} color="#f43f5e" />,
-            title: t('changelog.features.v132CombatRadarTitle', "Combat Simulator & Raid Radar Fixes"),
-            desc: t('changelog.features.v132CombatRadarDesc', "Fixed the Warrior alliance class +1 combat tech bonus in NexuSim/CombatSim and resolved Raid Radar target spill-over.")
-        },
-        {
-            icon: <Database size={22} color="#38bdf8" />,
-            title: t('changelog.features.v132DataCenterTitle', "Nexus Data Center Polish"),
-            desc: t('changelog.features.v132DataCenterDesc', "Added player points and rank badges to Accounts Management cards and fixed live planet, expedition, combat, lifeform, and debris counters.")
+            title: t('changelog.features.v133OverseerScrapTitle', "Overseer & Scrap Tool Fixes"),
+            desc: t('changelog.features.v133OverseerScrapDesc', "Fixed Overseer showing galaxy debris alerts from other universes, and fixed ship numbers and visual polish in the Scrap Merchant tool.")
         }
     ];
 
@@ -165,7 +165,7 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
                                     letterSpacing: '1px',
                                     display: 'inline-block'
                                 }}>
-                                    {t('changelog.versionBadge', 'v1.3.2')}
+                                    {t('changelog.versionBadge', 'v1.3.3')}
                                 </span>
                             </div>
                             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', letterSpacing: '0.5px', marginTop: '2px' }}>

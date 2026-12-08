@@ -727,24 +727,22 @@ export const OverwatchEmpire: React.FC<OverwatchEmpireProps> = ({
                     }
                   });
 
-                  // Always calculate comprehensive production via amortization engine
-                  // (including full Lifeform tech tree setups, Crawlers, Plasma, Officers, and Boosters)
+                  // Fill in offline formula production ONLY for planets missing authoritative server production
                   try {
                     const calcResults = calculateEmpireProduction({ account: currentAccount, planets: localPlanets });
                     if (calcResults?.planets) {
-                      let calcM = 0;
-                      let calcC = 0;
-                      let calcD = 0;
-                      Object.values(calcResults.planets).forEach(pData => {
-                        if (pData?.total) {
-                          calcM += pData.total.metal || 0;
-                          calcC += pData.total.crystal || 0;
-                          calcD += pData.total.deuterium || 0;
+                      localPlanets.forEach(p => {
+                        if (!p || p.type === 'moon') return;
+                        const hasServerProd = Boolean(p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0));
+                        if (!hasServerProd) {
+                          const pData = calcResults.planets[p.id];
+                          if (pData?.total) {
+                            mH += pData.total.metal || 0;
+                            cH += pData.total.crystal || 0;
+                            dH += pData.total.deuterium || 0;
+                          }
                         }
                       });
-                      mH = Math.max(mH, calcM);
-                      cH = Math.max(cH, calcC);
-                      dH = Math.max(dH, calcD);
                     }
                   } catch (e) {
                     console.warn('Overwatch Empire: offline production fallback notice:', e);
