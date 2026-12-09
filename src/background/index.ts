@@ -2648,13 +2648,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "GET_PLAYER_CARGO_BONUSES") {
         (async () => {
             try {
-                let playerId = String(message.playerId || '').trim();
-                let account = playerId ? await db.accounts.get(playerId) : undefined;
-                if (!account && playerId && !isNaN(Number(playerId))) {
-                    account = await db.accounts.get(Number(playerId) as any);
-                }
-                if (!account) {
-                    account = await db.accounts.orderBy('lastSeen').reverse().first() || await db.accounts.toCollection().last();
+                const playerId = String(message.playerId || '').trim();
+                const activeUni = message.universe ? cleanUniverseId(String(message.universe)) : '';
+                let account: any = null;
+
+                if (playerId) {
+                    account = (await db.accounts.get(playerId)) || (await db.accounts.get(Number(playerId) as any)) || null;
+                    if (account && activeUni && account.universe && cleanUniverseId(String(account.universe)) !== activeUni) {
+                        account = null;
+                    }
+                    if (!account && activeUni) {
+                        const allAccs = await db.accounts.toArray();
+                        account = allAccs.find(
+                            (a) =>
+                                String(a.playerId).trim() === playerId &&
+                                (!a.universe || cleanUniverseId(String(a.universe)) === activeUni)
+                        ) || null;
+                    }
                 }
 
                 let hyperspaceTechLevel = 0;
@@ -2693,19 +2703,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 let scLfBonusPct = 0;
                 let lcLfBonusPct = 0;
 
-                const targetPlayerId = String(account?.playerId || playerId || '').trim();
-                let planets = targetPlayerId
-                    ? await db.planets.where('playerId').equals(targetPlayerId).toArray()
-                    : [];
-                if (planets.length === 0) {
-                    planets = await db.planets.toArray();
+                const targetPlayerId = playerId;
+                let planets: any[] = [];
+                if (targetPlayerId) {
+                    planets = await db.planets.where('playerId').equals(targetPlayerId).toArray();
+                    if (planets.length === 0 && !isNaN(Number(targetPlayerId))) {
+                        planets = await db.planets.where('playerId').equals(Number(targetPlayerId) as any).toArray();
+                    }
+                    if (planets.length === 0) {
+                        const allPlanets = await db.planets.toArray();
+                        planets = allPlanets.filter(p => String(p.playerId).trim() === targetPlayerId);
+                    }
                 }
+                if (activeUni) {
+                    planets = planets.filter(p => !p.universe || cleanUniverseId(String(p.universe)) === activeUni);
+                }
+                const cleanPlanets = planets.filter(p => p.type !== 'moon');
 
-                if (planets.length > 0) {
+                if (cleanPlanets.length > 0) {
                     try {
                         const lfOverview = calculateDynamicLifeformOverview({
                             empire: {
-                                planets,
+                                planets: cleanPlanets,
                                 lifeformExperience: account?.lifeformExperience || []
                             }
                         } as any);
@@ -2738,10 +2757,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     }
                 }
 
-                // In OGame, the class bonus on transporters is a multiplicative factor: (1 + HyperspaceTech + LFShipTech) * (1 + CollectorBonus)
-                const classMultiplier = isCollector ? (1 + collectorBonus) : 1.0;
-                const scCapacity = Math.floor(5000 * (1 + hsBonus + scLfBonusPct) * classMultiplier);
-                const lcCapacity = Math.floor(25000 * (1 + hsBonus + lcLfBonusPct) * classMultiplier);
+                // In OGame, Hyperspace Tech, Lifeform ship cargo, and Collector Expanded Cargo Bays are all ADDITIVE on base cargo:
+                // Base * (1 + HyperspaceTech + LFShipCargo + CollectorBonus)
+                const scCapacity = Math.floor(5000 * (1 + hsBonus + scLfBonusPct + collectorBonus));
+                const lcCapacity = Math.floor(25000 * (1 + hsBonus + lcLfBonusPct + collectorBonus));
 
                 const totalScBonusPct = Math.round(((scCapacity / 5000) - 1) * 100);
                 const totalLcBonusPct = Math.round(((lcCapacity / 25000) - 1) * 100);

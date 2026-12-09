@@ -29,39 +29,29 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
 
     const changes = [
         {
-            icon: <Orbit size={22} color="#a855f7" />,
-            title: t('changelog.features.v133OrionYieldTitle', "Orion Scanner Yield, Optimal Cutoff & Sorting"),
-            desc: t('changelog.features.v133OrionYieldDesc', "See your Past Lithium Yield (Claim and Effective MSU/Lithium) and Optimal Cutoff right in the Scanner, with a redesigned settings modal, a one-line Playstyle Filter (All, PvP/PvE Combat & Delivery), and a cleaner sorting bar.")
-        },
-        {
-            icon: <Clock size={22} color="#38bdf8" />,
-            title: t('changelog.features.v133MissionsLithiumTitle', "Orion Missions: Live Lithium Costs & Ready Timer"),
-            desc: t('changelog.features.v133MissionsLithiumDesc', "Ongoing missions now show the total Lithium needed to claim everything, along with how soon your production will generate enough Lithium.")
+            icon: <Zap size={22} color="#10b981" />,
+            title: t('changelog.features.v134AmortizationFreezeTitle', "Amortization Tab Freeze Fix"),
+            desc: t('changelog.features.v134AmortizationFreezeDesc', "Fixed an infinite recalculation loop that could freeze the Amortization page while anomaly history was loading on Firefox, Opera, and Brave.")
         },
         {
             icon: <Ship size={22} color="#00f2ff" />,
-            title: t('changelog.features.v133WaveSimTitle', "Orion Combat Simulator Upgrades"),
-            desc: t('changelog.features.v133WaveSimDesc', "Toggle individual battle waves on or off with checkmarks to skip waves during simulation, plus a cleaner footer button order for faster fleet dispatch.")
+            title: t('changelog.features.v134CargoAccuracyTitle', "Accurate Delivery & Raid Radar Cargo Capacity"),
+            desc: t('changelog.features.v134CargoAccuracyDesc', "Fixed Collector's +25% cargo bonus to stack additively (matching OGame), isolated cargo lookups by universe & player, and added a +1 LC / +5 SC safety buffer to Orion Delivery buttons.")
         },
         {
-            icon: <LayoutGrid size={22} color="#10b981" />,
-            title: t('changelog.features.v133DashboardRedesignTitle', "Nexus Terminal & Dashboard Redesign + Anomalies"),
-            desc: t('changelog.features.v133DashboardRedesignDesc', "Fresh redesign of the Nexus Terminal and Overview Dashboard (At-A-Glance & Empire Power Core), now tracking Anomaly profits alongside Expeditions, with Terminal production bug fixes.")
+            icon: <Database size={22} color="#38bdf8" />,
+            title: t('changelog.features.v134AnomalyBackupsTitle', "Orion Anomalies in Local JSON Backups"),
+            desc: t('changelog.features.v134AnomalyBackupsDesc', "Local JSON exports, restores, and universe merger transfers now include all Orion anomaly missions, scanned anomalies, and scan spend logs with automatic deduplication.")
         },
         {
-            icon: <Calculator size={22} color="#fbbf24" />,
-            title: t('changelog.features.v133PlannerAmortTitle', "Costs Planner Overhaul & Manual Orion Amortization"),
-            desc: t('changelog.features.v133PlannerAmortDesc', "Major Costs Planner engine overhaul with improved cost handling, Empire Sync upgrades, and Orion fixes — plus a new manual MSU/Lithium option in Orion Amortization.")
+            icon: <Orbit size={22} color="#a855f7" />,
+            title: t('changelog.features.v134ReaperUtilityTitle', "Orion Reaper Debris & Mixed Reward Accuracy"),
+            desc: t('changelog.features.v134ReaperUtilityDesc', "Fixed Reaper debris harvests not linking to Orion missions on non-English servers or with 1,000+ Reapers, and hid speculative ship MSU/type breakdowns on missions that also drop Artifacts or Lifeform XP.")
         },
         {
             icon: <Globe size={22} color="#f59e0b" />,
-            title: t('changelog.features.v133OrionFixesTitle', "Orion Multi-Language & Ship Reward Accuracy"),
-            desc: t('changelog.features.v133OrionFixesDesc', "Fixed ship reward estimates that could double values for non-General classes, and resolved multi-language issues across Orion mission names and PvP/PvE/Combat/Delivery tags.")
-        },
-        {
-            icon: <ShieldCheck size={22} color="#f43f5e" />,
-            title: t('changelog.features.v133OverseerScrapTitle', "Overseer & Scrap Tool Fixes"),
-            desc: t('changelog.features.v133OverseerScrapDesc', "Fixed Overseer showing galaxy debris alerts from other universes, and fixed ship numbers and visual polish in the Scrap Merchant tool.")
+            title: t('changelog.features.v134RankLangEncodingTitle', "Rank, UI Language & Umlaut/Accent Fixes"),
+            desc: t('changelog.features.v134RankLangEncodingDesc', "Fixed missing player ranks on 1,000+ player universes, prioritized the active game UI language over server domain, and repaired garbled umlauts and accents across all 10 affected languages.")
         }
     ];
 
@@ -165,7 +155,7 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
                                     letterSpacing: '1px',
                                     display: 'inline-block'
                                 }}>
-                                    {t('changelog.versionBadge', 'v1.3.3')}
+                                    {t('changelog.versionBadge', 'v1.3.4')}
                                 </span>
                             </div>
                             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', letterSpacing: '0.5px', marginTop: '2px' }}>

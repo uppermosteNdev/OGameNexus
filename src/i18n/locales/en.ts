@@ -294,7 +294,7 @@ export const en = {
     },
     changelog: {
         title: "System Updated",
-        versionBadge: "v1.3.3",
+        versionBadge: "v1.3.4",
         telemetryReport: "OGAME NEXUS COMMAND DECK TELEMETRY REPORT",
         dataPreservedNotice: "Your planetary setups, harvested telemetry, and tracking histories have been preserved securely during this update.",
         acknowledge: "Acknowledge",

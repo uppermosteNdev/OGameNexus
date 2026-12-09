@@ -1,5 +1,5 @@
 // ============================================================================
-// NEXUS OVERWATCH â€” TACTICAL COMMAND DECK (DESIGN-TASTE-FRONTEND V2)
+// NEXUS OVERWATCH — TACTICAL COMMAND DECK (DESIGN-TASTE-FRONTEND V2)
 // Design Read: Mission-critical tactical intelligence deck for OGame alliance leaders
 // Dials: VARIANCE: 7 | MOTION: 5 | DENSITY: 6
 // ============================================================================
@@ -208,7 +208,7 @@ const EASE_TRANSITION = {
 
 function formatTimeAgo(timestamp?: number | null, fallbackTimestamp?: number | null): string {
   const time = timestamp || fallbackTimestamp;
-  if (!time) return 'â€”';
+  if (!time) return '—';
   const ageSec = Math.max(0, Math.floor((Date.now() - time) / 1000));
   if (ageSec < 60) return 'Just now';
   if (ageSec < 3600) return `${Math.floor(ageSec / 60)}m ago`;
@@ -436,12 +436,12 @@ const IntelDetailsCell: React.FC<{ evt: any; onJumpCoords?: (g: number, s: numbe
         <div className="ow-intel-diff-grid">
           <div className="ow-intel-diff-box before">
             <div className="ow-intel-diff-label">BEFORE</div>
-            <div className="ow-intel-diff-val">{beforeText || 'â€”'}</div>
+            <div className="ow-intel-diff-val">{beforeText || '—'}</div>
           </div>
-          <div className="ow-intel-diff-arrow">âžœ</div>
+          <div className="ow-intel-diff-arrow">➜</div>
           <div className="ow-intel-diff-box after">
             <div className="ow-intel-diff-label">AFTER</div>
-            <div className="ow-intel-diff-val">{afterText || 'â€”'}</div>
+            <div className="ow-intel-diff-val">{afterText || '—'}</div>
           </div>
         </div>
 
@@ -589,8 +589,8 @@ const IntelPlayerCell: React.FC<{ evt: any }> = ({ evt }) => {
     const newColor = getPlayerStatusColor(newStatus);
 
     const titleText = isRename
-      ? `Player renamed: ${oldDisplay} âžœ ${newDisplay}`
-      : `${defaultName}: ${formatStatus(oldStatus)} âžœ ${formatStatus(newStatus)}`;
+      ? `Player renamed: ${oldDisplay} ➜ ${newDisplay}`
+      : `${defaultName}: ${formatStatus(oldStatus)} ➜ ${formatStatus(newStatus)}`;
 
     return (
       <div
@@ -598,7 +598,7 @@ const IntelPlayerCell: React.FC<{ evt: any }> = ({ evt }) => {
         title={titleText}
       >
         <strong style={{ color: oldColor, transition: 'color 0.2s ease' }}>{oldDisplay}</strong>
-        <span style={{ color: '#00f2ff', opacity: 0.8, fontSize: '11px' }}>âžœ</span>
+        <span style={{ color: '#00f2ff', opacity: 0.8, fontSize: '11px' }}>➜</span>
         <strong style={{ color: newColor, transition: 'color 0.2s ease' }}>{newDisplay}</strong>
       </div>
     );
@@ -661,7 +661,7 @@ const DiscordShareButton: React.FC<DiscordShareButtonProps> = ({ glyphCode, alli
 
   const handleCopy = () => {
     if (!glyphCode) return;
-    const text = `ðŸ›°ï¸ **Nexus Overwatch Active for [${allianceTag || 'Alliance'}]**\nConnect in OGame Nexus Dashboard > Overwatch:\nðŸ”‘ **Alliance Glyph:** \`${glyphCode}\``;
+    const text = `🛰️ **Nexus Overwatch Active for [${allianceTag || 'Alliance'}]**\nConnect in OGame Nexus Dashboard > Overwatch:\n🔑 **Alliance Glyph:** \`${glyphCode}\``;
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
@@ -677,7 +677,7 @@ const DiscordShareButton: React.FC<DiscordShareButtonProps> = ({ glyphCode, alli
       >
         <img src={discordIconUrl} alt="Discord" className="ow-discord-icon-img" />
         {copied ? (
-          <span className="ow-discord-copied-text">Copied âœ“</span>
+          <span className="ow-discord-copied-text">Copied ✓</span>
         ) : null}
       </button>
 
@@ -689,7 +689,7 @@ const DiscordShareButton: React.FC<DiscordShareButtonProps> = ({ glyphCode, alli
             <span>Discord Dispatch</span>
           </div>
           <span className={`ow-popover-badge ${copied ? 'copied' : ''}`}>
-            {copied ? 'Copied to Clipboard âœ“' : 'Click to Copy'}
+            {copied ? 'Copied to Clipboard ✓' : 'Click to Copy'}
           </span>
         </div>
 
@@ -714,9 +714,9 @@ const DiscordShareButton: React.FC<DiscordShareButtonProps> = ({ glyphCode, alli
 
         <div className={`ow-popover-footer ${copied ? 'copied' : ''}`}>
           {copied ? (
-            <span><strong>âœ“ Ready to paste into Discord!</strong></span>
+            <span><strong>✓ Ready to paste into Discord!</strong></span>
           ) : (
-            <span>âš¡ <strong>Click icon</strong> to copy dispatch snippet</span>
+            <span>⚡ <strong>Click icon</strong> to copy dispatch snippet</span>
           )}
         </div>
       </div>
@@ -861,10 +861,10 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
 
     const payload = [
       `Nexus Overwatch Access Request:`,
-      `â€¢ Pilot: ${pName}`,
-      `â€¢ Player ID: ${pId}`,
-      `â€¢ Universe: ${cleanUni}${uniName ? ` (${uniName})` : ''}`,
-      rawUni && rawUni !== cleanUni ? `â€¢ Domain: ${rawUni}` : '',
+      `• Pilot: ${pName}`,
+      `• Player ID: ${pId}`,
+      `• Universe: ${cleanUni}${uniName ? ` (${uniName})` : ''}`,
+      rawUni && rawUni !== cleanUni ? `• Domain: ${rawUni}` : '',
     ].filter(Boolean).join('\n');
 
     navigator.clipboard.writeText(payload);
@@ -2002,15 +2002,15 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
       if (data && data.success) {
         if (data.cached) {
           setResyncSuccessMsg(
-            `â„¹ Cache active: ${data.message || 'Gameforge universe.xml updates weekly on-demand.'}`
+            `ℹ Cache active: ${data.message || 'Gameforge universe.xml updates weekly on-demand.'}`
           );
         } else if (data.stats) {
           const eventsStr = data.stats.eventsCount !== undefined ? `, ${data.stats.eventsCount} delta events` : '';
           setResyncSuccessMsg(
-            `âœ“ ${isDebugOverwrite ? 'Overwritten' : 'Updated'} (${data.stats.planetsCount.toLocaleString()} planets, ${data.stats.moonsCount.toLocaleString()} moons${eventsStr})`
+            `✓ ${isDebugOverwrite ? 'Overwritten' : 'Updated'} (${data.stats.planetsCount.toLocaleString()} planets, ${data.stats.moonsCount.toLocaleString()} moons${eventsStr})`
           );
         } else {
-          setResyncSuccessMsg(`âœ“ Universe sync completed`);
+          setResyncSuccessMsg(`✓ Universe sync completed`);
         }
         // Refresh current system view
         fetchSystemData(selectedGalaxy, selectedSystem);
@@ -2729,7 +2729,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                   style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                   title="Click to copy Player ID"
                 >
-                  #{activeAccount?.playerId || 'â€”'}
+                  #{activeAccount?.playerId || '—'}
                   {copiedField === 'playerId' ? (
                     <Check size={12} style={{ color: '#10b981' }} />
                   ) : (
@@ -2912,9 +2912,9 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                     {/* Detected Pilot Summary */}
                     <div className="ow-access-modal-pilot-summary">
                       <span>PILOT: <strong>{activeAccount?.playerName || 'Commander'}</strong></span>
-                      <span>â€¢</span>
+                      <span>•</span>
                       <span>ID: <strong>#{activeAccount?.playerId || 'Unknown'}</strong></span>
-                      <span>â€¢</span>
+                      <span>•</span>
                       <span>UNIVERSE: <strong>{activeAccount?.universe ? cleanUniverseId(activeAccount.universe) : 'Unknown'}</strong></span>
                     </div>
 
@@ -3184,7 +3184,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
               <div className="ow-glyph-chip">
                 <span>{effectiveConfig.glyphCode}</span>
                 <button className="ow-btn-ghost" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={copyGlyph}>
-                  {copied ? 'Copied âœ“' : 'Copy'}
+                  {copied ? 'Copied ✓' : 'Copy'}
                 </button>
               </div>
 
@@ -3240,7 +3240,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         <span>Overwatch Setup</span>
                       </div>
                       <span style={{ fontSize: '10px', color: '#64748b' }}>
-                        {activePillar === 'setup' ? 'â–¼' : 'â–¸'}
+                        {activePillar === 'setup' ? '▼' : '▸'}
                       </span>
                     </div>
 
@@ -3295,7 +3295,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         <span>Universe Intel</span>
                       </div>
                       <span style={{ fontSize: '10px', color: '#64748b' }}>
-                        {activePillar === 'intel' ? 'â–¼' : 'â–¸'}
+                        {activePillar === 'intel' ? '▼' : '▸'}
                       </span>
                     </div>
 
@@ -3428,7 +3428,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         <span>Alliance Empire</span>
                       </div>
                       <span style={{ fontSize: '10px', color: '#64748b' }}>
-                        {activePillar === 'empire' ? 'â–¼' : 'â–¸'}
+                        {activePillar === 'empire' ? '▼' : '▸'}
                       </span>
                     </div>
 
@@ -3493,7 +3493,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         <span>Personal Vault</span>
                       </div>
                       <span style={{ fontSize: '10px', color: '#64748b' }}>
-                        {activePillar === 'vault' ? 'â–¼' : 'â–¸'}
+                        {activePillar === 'vault' ? '▼' : '▸'}
                       </span>
                     </div>
 
@@ -3535,7 +3535,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         <span className="ow-dock-tag pending">{pendingRequests.length}</span>
                       ) : (
                         <span style={{ fontSize: '10px', color: '#64748b' }}>
-                          {activePillar === 'command' ? 'â–¼' : 'â–¸'}
+                          {activePillar === 'command' ? '▼' : '▸'}
                         </span>
                       )}
                     </div>
@@ -3614,7 +3614,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         <span>Overwatch Setup</span>
                       </div>
                       <span style={{ fontSize: '10px', color: '#64748b' }}>
-                        {activePillar === 'setup' ? 'â–¼' : 'â–¸'}
+                        {activePillar === 'setup' ? '▼' : '▸'}
                       </span>
                     </div>
 
@@ -3670,7 +3670,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         <span>Personal Tools & Vault</span>
                       </div>
                       <span style={{ fontSize: '10px', color: '#64748b' }}>
-                        {activePillar === 'vault' ? 'â–¼' : 'â–¸'}
+                        {activePillar === 'vault' ? '▼' : '▸'}
                       </span>
                     </div>
 
@@ -3826,7 +3826,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
 
                   <div className="ow-cipher-box" style={{ background: 'rgba(251, 191, 36, 0.04)', borderColor: 'rgba(251, 191, 36, 0.25)', marginBottom: 20 }}>
                     <p style={{ margin: 0, fontSize: '13px', color: '#e2e8f0', lineHeight: 1.6 }}>
-                      ðŸ”’ <strong>Single Alliance Limit:</strong> Players cannot operate or create multiple Overwatch Alliances concurrently.
+                      🔒 <strong>Single Alliance Limit:</strong> Players cannot operate or create multiple Overwatch Alliances concurrently.
                     </p>
                     {effectiveConfig.glyphCode && (
                       <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -3841,7 +3841,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                           onClick={copyGlyph}
                         >
                           <Copy size={12} style={{ marginRight: 5 }} />
-                          <span>{copied ? 'Copied âœ“' : 'Copy Glyph'}</span>
+                          <span>{copied ? 'Copied ✓' : 'Copy Glyph'}</span>
                         </button>
                       </div>
                     )}
@@ -3880,7 +3880,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         setActivePillar('command');
                       }}
                     >
-                      View Features Guide âžœ
+                      View Features Guide ➜
                     </button>
                   </div>
                 </motion.section>
@@ -3940,7 +3940,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                           }}
                         >
                           <Copy size={13} style={{ marginRight: 6 }} />
-                          <span>{copied ? 'Copied âœ“' : 'Copy Glyph'}</span>
+                          <span>{copied ? 'Copied ✓' : 'Copy Glyph'}</span>
                         </button>
                         <DiscordShareButton
                           glyphCode={detectedAlliance.glyphCode}
@@ -3971,15 +3971,15 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                       className="ow-link-btn"
                       onClick={() => setPrimaryTab('join')}
                     >
-                      Go to Join Overwatch âžœ
+                      Go to Join Overwatch ➜
                     </button>
-                    <span className="ow-divider">â€¢</span>
+                    <span className="ow-divider">•</span>
                     <button
                       type="button"
                       className="ow-link-btn"
                       onClick={() => setPrimaryTab('features')}
                     >
-                      View Features Guide âžœ
+                      View Features Guide ➜
                     </button>
                   </div>
                 </motion.section>
@@ -4004,7 +4004,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                   {detectedAlliance?.exists && (
                     <div className="ow-cipher-box" style={{ background: 'rgba(0, 242, 255, 0.04)', borderColor: 'rgba(0, 242, 255, 0.2)', marginBottom: 20 }}>
                       <p style={{ margin: 0, fontSize: '13px', color: '#e2e8f0', lineHeight: 1.6 }}>
-                        â„¹ï¸ <strong>Alliance Overwatch Already Exists:</strong> <strong>{detectedAlliance.adminPlayerName || 'Admin'}</strong> has already created an Overwatch alliance for <strong>[{detectedAlliance.allianceTag}] {detectedAlliance.allianceName}</strong>. You can switch to the <strong>Join Overwatch</strong> tab to connect to it, or create a separate one below.
+                        ℹ️ <strong>Alliance Overwatch Already Exists:</strong> <strong>{detectedAlliance.adminPlayerName || 'Admin'}</strong> has already created an Overwatch alliance for <strong>[{detectedAlliance.allianceTag}] {detectedAlliance.allianceName}</strong>. You can switch to the <strong>Join Overwatch</strong> tab to connect to it, or create a separate one below.
                       </p>
                     </div>
                   )}
@@ -4108,15 +4108,15 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         setShowCustomJoin(false);
                       }}
                     >
-                      Go to Join Overwatch âžœ
+                      Go to Join Overwatch ➜
                     </button>
-                    <span className="ow-divider">â€¢</span>
+                    <span className="ow-divider">•</span>
                     <button
                       type="button"
                       className="ow-link-btn"
                       onClick={() => setPrimaryTab('features')}
                     >
-                      View Features Guide âžœ
+                      View Features Guide ➜
                     </button>
                   </div>
                 </motion.section>
@@ -4166,7 +4166,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
 
                   <div className="ow-cipher-box" style={{ background: 'rgba(0, 242, 255, 0.04)', borderColor: 'rgba(0, 242, 255, 0.2)', marginBottom: 20 }}>
                     <p style={{ margin: 0, fontSize: '13px', color: '#e2e8f0', lineHeight: 1.6 }}>
-                      â„¹ï¸ <strong>Want to join a different alliance?</strong> Disconnect from your current alliance first. Then enter an invite glyph to join.
+                      ℹ️ <strong>Want to join a different alliance?</strong> Disconnect from your current alliance first. Then enter an invite glyph to join.
                     </p>
                   </div>
 
@@ -4203,7 +4203,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         setActivePillar('command');
                       }}
                     >
-                      View Features Guide âžœ
+                      View Features Guide ➜
                     </button>
                   </div>
                 </motion.section>
@@ -4258,7 +4258,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
 
                     <div className="ow-cipher-box" style={{ background: 'rgba(251, 191, 36, 0.04)', borderColor: 'rgba(251, 191, 36, 0.2)', textAlign: 'center' }}>
                       <p style={{ margin: 0, fontSize: '13px', color: '#e2e8f0', lineHeight: 1.6 }}>
-                        ðŸ’¡ <strong>Admin Approval:</strong> An alliance admin will assign your role (<strong>Member</strong> or <strong>Visitor</strong>) and approve your request.
+                        💡 <strong>Admin Approval:</strong> An alliance admin will assign your role (<strong>Member</strong> or <strong>Visitor</strong>) and approve your request.
                       </p>
                     </div>
 
@@ -4390,9 +4390,9 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                             className="ow-link-btn"
                             onClick={() => setShowCustomJoin(false)}
                           >
-                            â—€ Back to [{activeAllyTag || 'Alliance'}] Join
+                            ◀ Back to [{activeAllyTag || 'Alliance'}] Join
                           </button>
-                          <span className="ow-divider">â€¢</span>
+                          <span className="ow-divider">•</span>
                         </>
                       )}
                       <button
@@ -4400,15 +4400,15 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         className="ow-link-btn"
                         onClick={() => setPrimaryTab('create')}
                       >
-                        Create Alliance Overwatch âžœ
+                        Create Alliance Overwatch ➜
                       </button>
-                      <span className="ow-divider">â€¢</span>
+                      <span className="ow-divider">•</span>
                       <button
                         type="button"
                         className="ow-link-btn"
                         onClick={() => setPrimaryTab('features')}
                       >
-                        View Features Guide âžœ
+                        View Features Guide ➜
                       </button>
                     </div>
                   </motion.section>
@@ -4470,7 +4470,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                           }}
                         >
                           <Copy size={13} style={{ marginRight: 6 }} />
-                          <span>{copied ? 'Copied âœ“' : 'Copy Glyph'}</span>
+                          <span>{copied ? 'Copied ✓' : 'Copy Glyph'}</span>
                         </button>
                         <DiscordShareButton
                           glyphCode={detectedAlliance.glyphCode}
@@ -4509,7 +4509,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         className="ow-link-btn"
                         onClick={() => setPrimaryTab('features')}
                       >
-                        View Features Guide âžœ
+                        View Features Guide ➜
                       </button>
                     </div>
                   </motion.section>
@@ -4627,23 +4627,23 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         className="ow-link-btn"
                         onClick={() => setShowCustomJoin(true)}
                       >
-                        Join with Custom Invite Glyph âžœ
+                        Join with Custom Invite Glyph ➜
                       </button>
-                      <span className="ow-divider">â€¢</span>
+                      <span className="ow-divider">•</span>
                       <button
                         type="button"
                         className="ow-link-btn"
                         onClick={() => setPrimaryTab('create')}
                       >
-                        Create Alliance Overwatch âžœ
+                        Create Alliance Overwatch ➜
                       </button>
-                      <span className="ow-divider">â€¢</span>
+                      <span className="ow-divider">•</span>
                       <button
                         type="button"
                         className="ow-link-btn"
                         onClick={() => setPrimaryTab('features')}
                       >
-                        View Features Guide âžœ
+                        View Features Guide ➜
                       </button>
                     </div>
                   </motion.section>
@@ -4721,7 +4721,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                         {resyncSuccessMsg && (
-                          <span style={{ fontSize: '12px', color: resyncSuccessMsg.startsWith('âœ“') ? '#4ade80' : '#38bdf8', fontWeight: 700, maxWidth: 280, whiteSpace: 'normal', lineHeight: 1.25 }}>
+                          <span style={{ fontSize: '12px', color: resyncSuccessMsg.startsWith('✓') ? '#4ade80' : '#38bdf8', fontWeight: 700, maxWidth: 280, whiteSpace: 'normal', lineHeight: 1.25 }}>
                             {resyncSuccessMsg}
                           </span>
                         )}
@@ -4747,7 +4747,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                             onClick={() => setSelectedGalaxy(Math.max(1, selectedGalaxy - 1))}
                             disabled={selectedGalaxy <= 1}
                           >
-                            â—€
+                            ◀
                           </button>
                           {Array.from({ length: universeStats?.galaxies || 5 }).map((_, idx) => {
                             const g = idx + 1;
@@ -4766,7 +4766,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                             onClick={() => setSelectedGalaxy(Math.min(universeStats?.galaxies || 5, selectedGalaxy + 1))}
                             disabled={selectedGalaxy >= (universeStats?.galaxies || 5)}
                           >
-                            â–¶
+                            ▶
                           </button>
                         </div>
                       </div>
@@ -4790,7 +4790,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                               onClick={() => setSelectedSystem((s) => Math.max(1, s - 1))}
                               disabled={selectedSystem <= 1}
                             >
-                              â—€
+                              ◀
                             </button>
                             <input
                               type="number"
@@ -4838,7 +4838,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                               onClick={() => setSelectedSystem((s) => Math.min(universeStats?.systems || 499, s + 1))}
                               disabled={selectedSystem >= (universeStats?.systems || 499)}
                             >
-                              â–¶
+                              ▶
                             </button>
                           </div>
                           <button
@@ -5047,17 +5047,17 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                                   {slot.has_moon === 1 ? (
                                     (slot.moon_destroyed === 1 || (slot.planet_name || '').toLowerCase().includes('destroy')) ? (
                                       <span className="ow-tag red" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                        <span>ðŸ’¥</span>
+                                        <span>💥</span>
                                         <span>{slot.moon_size ? `${slot.moon_size.toLocaleString()} km (Destroyed)` : 'Destroyed Moon'}</span>
                                       </span>
                                     ) : (
                                       <span className="ow-tag green" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                        <span>ðŸŒ™</span>
+                                        <span>🌙</span>
                                         <span>{slot.moon_size ? `${slot.moon_size.toLocaleString()} km` : 'Moon'}</span>
                                       </span>
                                     )
                                   ) : (
-                                    <span style={{ color: '#475569' }}>â€”</span>
+                                    <span style={{ color: '#475569' }}>—</span>
                                   )}
                                 </td>
                                 <td>
@@ -5090,7 +5090,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                                       Abandoned (Pending Wipe)
                                     </span>
                                   ) : (
-                                    <span style={{ color: '#475569' }}>â€”</span>
+                                    <span style={{ color: '#475569' }}>—</span>
                                   )}
                                 </td>
                                 <td className="ow-activity-cell" style={{ textAlign: 'center' }}>
@@ -5105,7 +5105,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                                       <span>Activity</span>
                                     </button>
                                   ) : (
-                                    <span style={{ color: '#475569' }}>â€”</span>
+                                    <span style={{ color: '#475569' }}>—</span>
                                   )}
                                 </td>
                                 <td>
@@ -5114,7 +5114,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                                       [{slot.alliance_tag}]
                                     </span>
                                   ) : (
-                                    <span style={{ color: '#475569' }}>â€”</span>
+                                    <span style={{ color: '#475569' }}>—</span>
                                   )}
                                 </td>
                                 <td>
@@ -5123,7 +5123,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                                       M: {slot.debris_metal.toLocaleString()} | C: {slot.debris_crystal.toLocaleString()}
                                     </span>
                                   ) : (
-                                    <span style={{ color: '#475569' }}>â€”</span>
+                                    <span style={{ color: '#475569' }}>—</span>
                                   )}
                                 </td>
                                 <td>
@@ -5182,7 +5182,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                             title="Live stream paused while browsing historical logs. Click to jump to live feed."
                           >
                             <span className="ow-status-dot paused"></span>
-                            <span>Live Paused (P{eventsPage}) â€¢ Jump to Live</span>
+                            <span>Live Paused (P{eventsPage}) • Jump to Live</span>
                             {eventsUnseenCount > 0 && (
                               <span className="ow-unseen-badge">+{eventsUnseenCount}</span>
                             )}
@@ -5387,12 +5387,12 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                                 <>
                                   Showing <strong>{filteredEvents.length}</strong> event{filteredEvents.length === 1 ? '' : 's'} matching <strong>"{playerFilter.trim()}"</strong>
                                   <span style={{ color: '#64748b', marginLeft: 8 }}>
-                                    ({eventsTotal.toLocaleString()} total in feed â€¢ Page {eventsPage})
+                                    ({eventsTotal.toLocaleString()} total in feed • Page {eventsPage})
                                   </span>
                                 </>
                               ) : (
                                 <>
-                                  Showing <strong>{eventsTotal === 0 ? 0 : ((eventsPage - 1) * eventsPageSize) + 1}â€“{Math.min(eventsPage * eventsPageSize, eventsTotal)}</strong> of <strong>{eventsTotal.toLocaleString()}</strong> events
+                                  Showing <strong>{eventsTotal === 0 ? 0 : ((eventsPage - 1) * eventsPageSize) + 1}–{Math.min(eventsPage * eventsPageSize, eventsTotal)}</strong> of <strong>{eventsTotal.toLocaleString()}</strong> events
                                 </>
                               )}
                             </span>
@@ -5456,7 +5456,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                     ) : (
                       <div style={{ padding: '36px 20px', textAlign: 'center', background: '#040712', borderRadius: '12px', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
                         <div style={{ color: '#00f2ff', fontSize: '14px', fontWeight: 700, marginBottom: 6 }}>
-                          ðŸ›°ï¸ {playerFilter.trim().length >= 3 ? `No Events Found for Player "${playerFilter.trim()}"` : 'No Events Found for Selected Filters'}
+                          🛰️ {playerFilter.trim().length >= 3 ? `No Events Found for Player "${playerFilter.trim()}"` : 'No Events Found for Selected Filters'}
                         </div>
                         <p style={{ color: '#94a3b8', fontSize: '12.5px', margin: 0, maxWidth: 540, marginInline: 'auto', lineHeight: 1.5 }}>
                           {playerFilter.trim().length >= 3
@@ -5610,7 +5610,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                             <div key={req.requestId} className="ow-request-card">
                               <div className="ow-request-header">
                                 <div>
-                                  <span className="ow-request-name">ðŸ‘¤ {req.playerName}</span>
+                                  <span className="ow-request-name">👤 {req.playerName}</span>
                                   <span className="ow-request-tag">[{req.allianceTag || 'NO-TAG'}]</span>
                                 </div>
                                 <span
@@ -5708,7 +5708,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                         ) : permissionsSaveSuccess ? (
                           <>
                             <CheckCircle2 size={13} style={{ color: '#4ade80', marginRight: 6 }} />
-                            <span>Saved âœ“</span>
+                            <span>Saved ✓</span>
                           </>
                         ) : (
                           <>
@@ -5742,7 +5742,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                               <p>Access real-time sector updates, colonized slots, and debris fields</p>
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <span className="ow-perm-lock-icon" title="Admin always has full access">âœ“ (Locked)</span>
+                              <span className="ow-perm-lock-icon" title="Admin always has full access">✓ (Locked)</span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <input
@@ -5768,7 +5768,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                               <p>Share solar systems you browse in OGame with the alliance</p>
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <span className="ow-perm-lock-icon">âœ“ (Locked)</span>
+                              <span className="ow-perm-lock-icon">✓ (Locked)</span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <input
@@ -5796,7 +5796,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                           <p>Access spy reports probed by squadmates, enemy fleet counts, and defense levels</p>
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <span className="ow-perm-lock-icon">âœ“ (Locked)</span>
+                          <span className="ow-perm-lock-icon">✓ (Locked)</span>
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <input
@@ -5822,7 +5822,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                           <p>Allow extension to sync scanned spy probes directly into the vault</p>
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <span className="ow-perm-lock-icon">âœ“ (Locked)</span>
+                          <span className="ow-perm-lock-icon">✓ (Locked)</span>
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <input
@@ -5849,7 +5849,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                               <p>View player online/offline activity patterns and estimated sleep schedules</p>
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <span className="ow-perm-lock-icon">âœ“ (Locked)</span>
+                              <span className="ow-perm-lock-icon">✓ (Locked)</span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <input
@@ -5875,7 +5875,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                               <p>Lock attack targets with timers to avoid fleet collisions</p>
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <span className="ow-perm-lock-icon">âœ“ (Locked)</span>
+                              <span className="ow-perm-lock-icon">✓ (Locked)</span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <input
@@ -5901,7 +5901,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                               <p>Permission to share alliance invite glyphs with other players</p>
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <span className="ow-perm-lock-icon">âœ“ (Locked)</span>
+                              <span className="ow-perm-lock-icon">✓ (Locked)</span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <input
@@ -6000,7 +6000,7 @@ const Overwatch: React.FC<OverwatchProps> = ({ onSelect }) => {
                                 </td>
                                 <td>
                                   {isAdmin ? (
-                                    <span style={{ color: '#64748b', fontSize: '12px' }}>â€”</span>
+                                    <span style={{ color: '#64748b', fontSize: '12px' }}>—</span>
                                   ) : (
                                     <button
                                       type="button"

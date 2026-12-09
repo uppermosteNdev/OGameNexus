@@ -730,7 +730,8 @@ export async function getPlayerCargoCapabilities(): Promise<PlayerCargoCapabilit
     return cachedCargoCaps;
   }
 
-  const metaPlayerId = document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content') || '';
+  const metaPlayerId = document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content')?.trim() || '';
+  const metaUniverse = cleanUniverseId(document.querySelector('meta[name="ogame-universe"]')?.getAttribute('content')?.trim() || '');
 
   // 1. Primary: Central background database query (calculates Hyperspace Tech + Collector + Lifeforms)
   if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime.sendMessage) {
@@ -738,7 +739,8 @@ export async function getPlayerCargoCapabilities(): Promise<PlayerCargoCapabilit
       const resp = await new Promise<any>((resolve) => {
         chrome.runtime.sendMessage({
           type: 'GET_PLAYER_CARGO_BONUSES',
-          playerId: metaPlayerId
+          playerId: metaPlayerId,
+          universe: metaUniverse
         }, (res) => resolve(res));
       });
 
@@ -3976,12 +3978,12 @@ export async function initOrionMissionEnhancer(): Promise<void> {
     if (!mission) return;
     parsedEntries.push({ el, mission });
 
-    // Calculate exact required ships to satisfy 100% of peak wave cargo demand
+    // Calculate required ships to satisfy 100% of peak wave cargo demand (+1 LC / +5 SC safety buffer)
     const neededLC = mission.maxWaveCargo > 0
-      ? Math.ceil(mission.maxWaveCargo / lcPlayerCap)
+      ? Math.ceil(mission.maxWaveCargo / lcPlayerCap) + 1
       : 0;
     const neededSC = mission.maxWaveCargo > 0
-      ? Math.ceil(mission.maxWaveCargo / scPlayerCap)
+      ? Math.ceil(mission.maxWaveCargo / scPlayerCap) + 5
       : 0;
 
     // Fingerprint mission state to avoid redundant re-renders and DOM churn
@@ -5083,6 +5085,27 @@ export function deduceFleetFromBudget(
 }
 
 export function buildFleetFindsTooltipHtml(c: ScannedAnomalyData, deduction: OrionFleetDeduction | null): string {
+  const extras = parseScannedExtras(c.element);
+  const hasMixedUtility = !!(extras.hasArtifacts || extras.hasExperience);
+  const rawShipAmount = extras.shipAmount;
+
+  if (hasMixedUtility) {
+    const shipCountText = formatRewardInterval(rawShipAmount, 'ships');
+    return `
+      <div class="nexus-extra-tooltip cyan nexus-fleet-finds-card">
+        <div class="nexus-extra-grid">
+          <div class="nexus-extra-cell">
+            <span class="nexus-extra-label">Ship Count</span>
+            <span class="nexus-extra-val">${escapeHtml(shipCountText)}</span>
+          </div>
+        </div>
+        <div class="nexus-fleet-disclaimer" style="margin-top: 8px;">
+          Ship MSU value and ship-type breakdown are hidden when Artifacts or Lifeform XP share the mission reward pool.
+        </div>
+      </div>
+    `;
+  }
+
   const canonicalName = resolveCanonicalOrionMissionName(c.name, { isDelivery: c.category === 'delivery' });
   const isDelivery = c.category === 'delivery' ||
     (canonicalName ? !!ORION_MISSION_MULTIPLIERS[canonicalName]?.isDelivery : false) ||
@@ -5090,11 +5113,10 @@ export function buildFleetFindsTooltipHtml(c: ScannedAnomalyData, deduction: Ori
     c.name.toLowerCase().includes('deliveries');
   const activeDeduction = (deduction && deduction.ships && deduction.ships.length > 0)
     ? deduction
-    : deduceFleetFromBudget(c.shipBudgetMsu || c.rewards?.shipsMsu || 0, parseScannedExtras(c.element).shipAmount, isDelivery, c.waves || 1);
+    : deduceFleetFromBudget(c.shipBudgetMsu || c.rewards?.shipsMsu || 0, rawShipAmount, isDelivery, c.waves || 1);
 
   const shipVal = activeDeduction?.shipBudgetMsu || c.shipBudgetMsu || c.rewards?.shipsMsu || 0;
   const shipValText = shipVal > 0 ? `+${formatHuman(shipVal)} MSU` : 'Unknown';
-  const rawShipAmount = parseScannedExtras(c.element).shipAmount;
   const shipCountText = activeDeduction
     ? (activeDeduction.minShips === activeDeduction.maxShips
         ? `${activeDeduction.maxShips.toLocaleString()} ships`
@@ -5301,10 +5323,12 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
     canonicalName === 'Lifeform Encounter' ||
     name.toLowerCase().includes('lifeform');
 
-  if (hasLifeformRewards && !hasShips) {
+  if (hasLifeformRewards) {
     rollStatus = 'utility';
     rollTierLabel = 'Utility';
-    rollAuditSummary = 'Lifeform Tech & Species Progression (Artifacts / XP)';
+    rollAuditSummary = hasShips
+      ? 'Lifeform Progression (Artifacts / XP + Ships — ship MSU excluded)'
+      : 'Lifeform Tech & Species Progression (Artifacts / XP)';
     shipBudgetMsu = 0;
   } else if (isDeliveryMission) {
     rollStatus = 'guaranteed';

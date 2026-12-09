@@ -15,8 +15,12 @@ if (IS_EXTENSION_DISABLED) {
 
 function initLanguageAutoDetection(): void {
   try {
+    const rawMetaLang = document.querySelector('meta[name="ogame-language"]')?.getAttribute('content')?.trim().toLowerCase() || '';
+    const metaLangNorm = rawMetaLang === 'us' || rawMetaLang === 'gb' ? 'en' : (rawMetaLang === 'mx' || rawMetaLang === 'ar' ? 'es' : rawMetaLang);
+    const supportedLangs = ['en', 'de', 'fr', 'ro', 'pl', 'nl', 'es', 'it', 'ru', 'tr', 'br', 'pt'];
+    const fromMetaLang = supportedLangs.includes(metaLangNorm) ? (metaLangNorm as any) : null;
     const metaUniverse = document.querySelector('meta[name="ogame-universe"]')?.getAttribute('content');
-    const detected = detectLanguageFromServerLink(metaUniverse) || detectLanguageFromServerLink(window.location.href);
+    const detected = fromMetaLang || detectLanguageFromServerLink(metaUniverse) || detectLanguageFromServerLink(window.location.href);
     if (!detected || typeof chrome === 'undefined' || !chrome.storage?.local) {
       return;
     }
@@ -496,11 +500,14 @@ function scrapeOverviewData() {
         score = parseInt(cleanDigits, 10);
       }
     }
-    // Rank & total players inside parentheses, e.g. (Place 5 of 320), (Platz 5 von 320), (Lugar 5 de 320)
-    const parenMatch = scoreText.match(/\((?:[^\d]*(\d+)[^\d]+(\d+)[^\d]*)\)/);
-    if (parenMatch) {
-      rank = parseInt(parenMatch[1], 10);
-      totalPlayers = parseInt(parenMatch[2], 10);
+    // Rank & total players inside parentheses — supports thousands separators (,, ., space, NBSP) and any language
+    const parenSection = scoreText.match(/\(([^)]+)\)/);
+    if (parenSection) {
+      const nums = parenSection[1].match(/\d+(?:[.,\s\u00A0]\d+)*/g);
+      if (nums && nums.length >= 2) {
+        rank = parseInt(nums[0].replace(/[^\d]/g, ''), 10);
+        totalPlayers = parseInt(nums[1].replace(/[^\d]/g, ''), 10);
+      }
     }
   }
 

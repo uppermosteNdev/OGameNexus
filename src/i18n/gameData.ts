@@ -356,8 +356,16 @@ export function getCurrentLanguage(preferredOrUrl?: string | null): SupportedLan
             }
         }
 
-        // 2. Detect default language from OGame link or server letters
+        // 2. Detect default language: check active game UI meta[name="ogame-language"] first, then server domain
         if (typeof window !== 'undefined') {
+            if (typeof document !== 'undefined') {
+                const rawMetaLang = document.querySelector('meta[name="ogame-language"]')?.getAttribute('content')?.trim().toLowerCase() || '';
+                const metaLang = rawMetaLang === 'us' || rawMetaLang === 'gb' ? 'en' : (rawMetaLang === 'mx' || rawMetaLang === 'ar' ? 'es' : rawMetaLang);
+                if (metaLang && ['en', 'de', 'fr', 'ro', 'pl', 'nl', 'es', 'it', 'ru', 'tr', 'br', 'pt'].includes(metaLang)) {
+                    return metaLang as SupportedLanguage;
+                }
+            }
+
             const fromLocation = detectLanguageFromServerLink(window.location.href);
             if (fromLocation) return fromLocation;
 
@@ -365,11 +373,6 @@ export function getCurrentLanguage(preferredOrUrl?: string | null): SupportedLan
                 const metaUni = document.querySelector('meta[name="ogame-universe"]')?.getAttribute('content');
                 const fromMeta = detectLanguageFromServerLink(metaUni);
                 if (fromMeta) return fromMeta;
-
-                const metaLang = document.querySelector('meta[name="ogame-language"]')?.getAttribute('content')?.toLowerCase();
-                if (metaLang && ['en', 'de', 'fr', 'ro', 'pl', 'nl', 'es', 'it', 'ru', 'tr', 'br', 'pt'].includes(metaLang)) {
-                    return metaLang as SupportedLanguage;
-                }
             }
 
             try {

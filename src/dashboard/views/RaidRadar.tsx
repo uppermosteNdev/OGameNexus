@@ -256,11 +256,13 @@ const RaidRadar: React.FC = () => {
         const cargoHyperspaceTechMultiplier = activeAccount?.cargoHyperspaceTechMultiplier || 5;
         const isCollector = activeAccount?.playerClass === 1;
 
+        const collectorCargoBonus = isCollector ? 0.25 : 0;
+
         const lfSmallCargoBonus = lifeformCargoBonuses[202] || 0;
-        const smallCargoCapacity = 5000 * (1 + (hypLevel * cargoHyperspaceTechMultiplier) / 100 + (lfSmallCargoBonus / 100)) * (isCollector ? 1.25 : 1);
+        const smallCargoCapacity = Math.floor(5000 * (1 + (hypLevel * cargoHyperspaceTechMultiplier) / 100 + (lfSmallCargoBonus / 100) + collectorCargoBonus));
 
         const lfLargeCargoBonus = lifeformCargoBonuses[203] || 0;
-        const largeCargoCapacity = 25000 * (1 + (hypLevel * cargoHyperspaceTechMultiplier) / 100 + (lfLargeCargoBonus / 100)) * (isCollector ? 1.25 : 1);
+        const largeCargoCapacity = Math.floor(25000 * (1 + (hypLevel * cargoHyperspaceTechMultiplier) / 100 + (lfLargeCargoBonus / 100) + collectorCargoBonus));
         
         const spiedPlanetsWithCap = spiedPlanets;
         

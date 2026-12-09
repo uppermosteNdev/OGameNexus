@@ -1,5 +1,22 @@
 import { flyToNexusButton } from './effects';
 import { isSharedMessage } from './expeditions';
+import { OFFICIAL_GAME_ENTITIES } from '../i18n/gameData';
+
+// Build a language-agnostic Reaper name regex from OFFICIAL_GAME_ENTITIES[218]
+// Matches EN ("Your Reaper (4995 ships)"), DE ("Deine Reaper (4995 Schiffe)"),
+// PL ("Twoje statki typu Rozpruwacz (4995 szt.)"), FR ("Faucheur"), ES ("Segador"), RU ("Жнец"), etc.,
+// and allows thousands separators (,, ., space, NBSP) in the ship count.
+const REAPER_NAMES = Array.from(
+    new Set(
+        Object.values(OFFICIAL_GAME_ENTITIES[218] || {})
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .map((v) => v.trim())
+    )
+);
+const REAPER_HARVEST_REGEX = new RegExp(
+    `(?:${REAPER_NAMES.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s*\\(\\s*([\\d.,\\s\\u00A0]+)`,
+    'i'
+);
 
 export function formatExactNumber(num: number): string {
     return new Intl.NumberFormat().format(num);
@@ -49,9 +66,11 @@ export function scrapeDebrisHarvestMessages() {
             }
 
             const contentText = parentMsg?.querySelector('.msgContent')?.textContent || parentMsg?.textContent || '';
-            const reaperMatch = contentText.match(/Your\s+Reaper\s*\((\d+)\s*ships?\)/i);
+            const reaperMatch = contentText.match(REAPER_HARVEST_REGEX);
             const isReaperHarvest = !!reaperMatch;
-            const reaperCount = reaperMatch ? parseInt(reaperMatch[1], 10) : 0;
+            const parsedFromText = reaperMatch ? parseInt(reaperMatch[1].replace(/[^\d]/g, ''), 10) : 0;
+            const parsedFromRaw = recyclerAmount ? parseInt(recyclerAmount, 10) : 0;
+            const reaperCount = isReaperHarvest ? (parsedFromRaw > 0 ? parsedFromRaw : parsedFromText) : 0;
 
             results.push({
                 messageId,

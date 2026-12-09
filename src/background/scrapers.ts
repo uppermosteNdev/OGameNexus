@@ -224,17 +224,20 @@ export function parseOverview(html: string): ScrapedOverview {
                 data.score = parseInt(digits, 10);
             }
         }
-        const parenMatch = textInside.match(/\((?:[^\d]*(\d+)[^\d]+(\d+)[^\d]*)\)/);
-        if (parenMatch) {
-            data.rank = parseInt(parenMatch[1], 10);
-            data.totalPlayers = parseInt(parenMatch[2], 10);
+        const parenSection = textInside.match(/\(([^)]+)\)/);
+        if (parenSection) {
+            const nums = parenSection[1].match(/\d+(?:[.,\s\u00A0]\d+)*/g);
+            if (nums && nums.length >= 2) {
+                data.rank = parseInt(nums[0].replace(/[^\d]/g, ''), 10);
+                data.totalPlayers = parseInt(nums[1].replace(/[^\d]/g, ''), 10);
+            }
         }
     }
 
-    // 5. Honour: <span id="honorContentField">135,551</span>
-    const honorMatch = html.match(/id=["']honorContentField["'][^>]*>([\d,.]+)<\/span>/i);
+    // 5. Honour: <span id="honorContentField">135,551</span> or <span id="honorContentField">-131,222</span>
+    const honorMatch = html.match(/id=["']honorContentField["'][^>]*>(-?[\d.,\s\u00A0]+)<\/span>/i);
     if (honorMatch) {
-        data.honorPoints = parseInt(honorMatch[1].replace(/[,.]/g, ''));
+        data.honorPoints = parseInt(honorMatch[1].replace(/[.,\s\u00A0]/g, ''), 10);
     }
 
     // 6. Lifeform Species: <div class="lifeform-item-icon small lifeform3"></div>

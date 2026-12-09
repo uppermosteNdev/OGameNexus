@@ -50,6 +50,18 @@ const formatRemainingTime = (ms: number) => {
     return `${s}s`;
 };
 
+type NormalizedAnomalySampleItem = {
+    tsMs: number;
+    metal: number;
+    crystal: number;
+    deuterium: number;
+    shipMsu: number;
+    grossMsu: number;
+    lithium: number;
+};
+
+const EMPTY_ANOMALY_RECORDS: NormalizedAnomalySampleItem[] = [];
+
 const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account }) => {
     const onlyPlanets = useMemo(() => (planets || []).filter(p => p && p.type !== 'moon'), [planets]);
     const [selectedPlanets, setSelectedPlanets] = useState<string[]>([]);
@@ -304,16 +316,6 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
         };
     }, [planets, account, settings]);
 
-    type NormalizedAnomalySampleItem = {
-        tsMs: number;
-        metal: number;
-        crystal: number;
-        deuterium: number;
-        shipMsu: number;
-        grossMsu: number;
-        lithium: number;
-    };
-
     const qualifyingAnomalyRecords = useLiveQuery(async (): Promise<NormalizedAnomalySampleItem[]> => {
         const effectiveAcc = liveAccount || account;
         if (!effectiveAcc?.playerId) return [];
@@ -437,7 +439,7 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
         // Sort newest-first so slicing [0..X) always selects the most recent X qualifying anomalies
         records.sort((a, b) => b.tsMs - a.tsMs);
         return records;
-    }, [account?.playerId, account?.universe, liveAccount?.playerId, liveAccount?.universe, onlyPlanets, settings]) ?? [];
+    }, [account?.playerId, account?.universe, liveAccount?.playerId, liveAccount?.universe, onlyPlanets, settings]) ?? EMPTY_ANOMALY_RECORDS;
 
     // Detect if server/universe supports Orion / Anomaly update
     useEffect(() => {
@@ -618,6 +620,8 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
         };
     }, [anomalyHistory, effectiveMsuPerLithium]);
 
+    const lastSyncedAutoSigRef = useRef<string>('');
+
     // Persist fresh Last-X auto-calculated metadata to chrome.storage.local (keyed by universe+playerId)
     // for Overseer / Terminal sync without touching user's chosen mode, sampleSize, or customValue.
     useEffect(() => {
@@ -626,6 +630,9 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
         const accUni = effectiveAcc?.universe ? cleanUniverseId(effectiveAcc.universe) : '';
         const accPid = effectiveAcc?.playerId ? String(effectiveAcc.playerId).trim() : '';
         const accKey = accUni && accPid ? `${accUni}_${accPid}` : (accPid || accUni || 'default');
+        const sig = `${accKey}|${anomalyHistory.missionCount}|${(anomalyHistory.weightedYield || 0).toFixed(4)}|${anomalyHistory.spanDays}|${anomalyHistory.loggedLithiumPerHour.toFixed(2)}`;
+        if (lastSyncedAutoSigRef.current === sig) return;
+        lastSyncedAutoSigRef.current = sig;
 
         const syncAutoMeta = async () => {
             try {
@@ -741,28 +748,47 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
     };
 
     useEffect(() => {
-        const calculate = async () => {
-            setLoading(true);
-            const effectiveFilters = anomaliesSupported
-                ? filters
-                : { ...filters, [AmortizationType.AnomalyBuildings]: false };
+        let cancelled = false;
+        setLoading(true);
 
-            const effectiveAccount = liveAccount || account;
-            const items = await rankAmortizationItems(
-                onlyPlanets,
-                effectiveAccount,
-                effectiveFilters,
-                settings || DEFAULT_RATES,
-                limit,
-                expoAverages,
-                selectedPlanets,
-                resourceTarget,
-                anomalyAverages
-            );
-            setResults(items);
-            setLoading(false);
+        // Coalesce bursty mount-time DB/storage updates and yield to the browser event loop
+        // so synchronous rankAmortizationItems never starves IndexedDB or freezes the tab.
+        const timerId = window.setTimeout(() => {
+            if (cancelled) return;
+            try {
+                const effectiveFilters = anomaliesSupported
+                    ? filters
+                    : { ...filters, [AmortizationType.AnomalyBuildings]: false };
+
+                const effectiveAccount = liveAccount || account;
+                const items = rankAmortizationItems(
+                    onlyPlanets,
+                    effectiveAccount,
+                    effectiveFilters,
+                    settings || DEFAULT_RATES,
+                    limit,
+                    expoAverages,
+                    selectedPlanets,
+                    resourceTarget,
+                    anomalyAverages
+                );
+                if (!cancelled) {
+                    setResults(items);
+                    setLoading(false);
+                }
+            } catch (err) {
+                console.error('[OGame Nexus] Amortization ranking failed:', err);
+                if (!cancelled) {
+                    setResults([]);
+                    setLoading(false);
+                }
+            }
+        }, 40);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timerId);
         };
-        calculate();
     }, [selectedPlanets, filters, limit, onlyPlanets, account, liveAccount, settings, expoAverages, resourceTarget, anomalyAverages, anomaliesSupported]);
 
     // Update existing todos with new calculated values

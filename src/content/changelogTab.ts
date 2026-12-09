@@ -17,6 +17,16 @@ export interface ChangelogVersion {
 export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]> = {
   en: [
     {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Orion Anomalies in Local Backups: Local JSON exports, restores, and universe merger transfers now include all Orion anomaly missions, scanned anomalies, and scan spend logs with automatic deduplication.' },
+        { type: 'Bugfix', text: 'Amortization Tab Freeze Fix: Fixed an infinite recalculation loop that could freeze the Amortization page while anomaly history was loading.' },
+        { type: 'Bugfix', text: 'Delivery & Raid Radar Cargo Capacity: Fixed Collector\'s +25% cargo bonus to stack additively (matching OGame), scoped cargo lookups by universe & player, and added a +1 LC / +5 SC safety buffer to Orion Delivery buttons.' },
+        { type: 'Bugfix', text: 'Orion Reaper Debris & Mixed Reward Accuracy: Fixed Reaper debris harvests not linking to Orion missions on non-English servers or with 1,000+ Reapers, and hid speculative ship MSU/type breakdowns on missions that also drop Artifacts or Lifeform XP.' },
+        { type: 'Bugfix', text: 'Rank, UI Language & Accent Fixes: Fixed missing player ranks on 1,000+ player universes, prioritized the active game UI language over server domain, and repaired garbled umlauts and accents across 10 languages.' }
+      ]
+    },
+    {
       version: 'v1.3.3',
       items: [
         { type: 'Feature', text: 'Orion Scanner Yield & Optimal Cutoff: Track your Past Lithium Yield (Claim & Effective MSU/Lithium) and Optimal Cutoff right in the Scanner, with a redesigned settings modal and a one-line Playstyle Filter (All, PvP/PvE Combat & Delivery).' },
@@ -154,6 +164,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   ro: [
     {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Anomalii Orion în Backup-urile Locale: Exporturile, restaurările și transferurile JSON locale includ acum misiunile Orion, anomaliile scanate și jurnalele de scanare cu deduplicare automată.' },
+        { type: 'Bugfix', text: 'Corecție Blocare Pagină Amortizare: Rezolvat o buclă infinită de recalculare care putea îngheța pagina de Amortizare în timp ce se încărca istoricul anomaliilor.' },
+        { type: 'Bugfix', text: 'Capacitate Cargo Delivery & Raid Radar: Corectat bonusul +25% al Colectorului pentru a se aduna aditiv (ca în OGame), izolat calculele cargo pe univers și jucător, și adăugat o marjă de siguranță +1 LC / +5 SC la butoanele Delivery Orion.' },
+        { type: 'Bugfix', text: 'Rămășițe Reaper & Recompense Mixte Orion: Rezolvat asocierea recoltărilor Reaper pe servere non-engleze sau cu 1.000+ Reaperi și ascuns estimările speculative de nave pe misiunile care oferă și Artefacte sau XP Forme de Viață.' },
+        { type: 'Bugfix', text: 'Corecții Rang, Limbă UI & Diacritice: Rezolvat rangul lipsă pe universuri cu peste 1.000 de jucători, prioritizat limba interfeței jocului față de domeniul serverului și reparat diacriticele în 10 limbi.' }
+      ]
+    },
+    {
       version: 'v1.3.3',
       items: [
         { type: 'Feature', text: 'Randament Litiu & Prag Optim în Scanner Orion: Urmărește randamentul trecut de Litiu (Claim & Efectiv MSU/Litiu) și pragul optim direct în Scanner, cu un modal de setări redesenat și filtru Playstyle pe o singură linie (All, PvP/PvE Combat & Delivery).' },
@@ -276,6 +296,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   de: [
     {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Orion-Anomalien in lokalen Backups: Lokale JSON-Exporte, Wiederherstellungen und Fusions-Transfers enthalten jetzt alle Orion-Missionen, gescannten Anomalien und Scan-Logs mit automatischer Deduplizierung.' },
+        { type: 'Bugfix', text: 'Amortisations-Freeze behoben: Eine Endlosschleife beim Laden der Anomalie-Historie wurde behoben, die die Amortisationsseite einfrieren konnte.' },
+        { type: 'Bugfix', text: 'Ladekapazität bei Delivery & Raid Radar: Der +25%-Ladebonus des Kollektors wird nun korrekt additiv berechnet, Abfragen sind nach Universum & Spieler isoliert, und Orion-Delivery-Buttons enthalten +1 GT / +5 KT Sicherheitspuffer.' },
+        { type: 'Bugfix', text: 'Orion Reaper-TF & Gemischte Belohnungen: Reaper-Abbau auf nicht-englischen Servern oder mit 1.000+ Reapern wird nun korrekt verknüpft; spekulative Schiffs-MSU-Aufschlüsselungen werden bei Missionen mit Artefakten oder LF-XP ausgeblendet.' },
+        { type: 'Bugfix', text: 'Rang, UI-Sprache & Umlaute: Fehlende Ränge auf Universen mit 1.000+ Spielern behoben, Spiel-UI-Sprache vor Serverdomain priorisiert und defekte Umlaute/Akzente in 10 Sprachen repariert.' }
+      ]
+    },
+    {
       version: 'v1.3.3',
       items: [
         { type: 'Feature', text: 'Orion-Scanner Ertrag & Optimaler Grenzwert: Verfolge deinen bisherigen Lithium-Ertrag (Claim & Effektiv MSU/Lithium) und den optimalen Grenzwert direkt im Scanner – mit neuem Einstellungs-Modal und einzeiligem Playstyle-Filter (All, PvP/PvE Combat & Delivery).' },
@@ -389,6 +419,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   fr: [
+    {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Anomalies Orion dans les Sauvegardes Locales : Les exports, restaurations et transferts JSON locaux incluent désormais les missions Orion, anomalies scannées et journaux de scan avec déduplication automatique.' },
+        { type: 'Bugfix', text: 'Correctif Gel de l\'onglet Amortissement : Correction d\'une boucle de recalcul infinie pouvant figer la page d\'Amortissement pendant le chargement de l\'historique d\'anomalies.' },
+        { type: 'Bugfix', text: 'Capacité Cargo Livraison & Raid Radar : Le bonus de fret +25% du Collecteur est désormais additif (comme en jeu), les calculs sont isolés par univers et joueur, et une marge de +1 GT / +5 PT est ajoutée aux boutons de livraison Orion.' },
+        { type: 'Bugfix', text: 'Débris Faucheur & Récompenses Mixtes Orion : Correction de la détection des récoltes de Faucheurs en non-anglais ou avec 1 000+ vaisseaux, et masquage des estimations de vaisseaux sur les missions donnant aussi des Artefacts ou de l\'XP Formes de Vie.' },
+        { type: 'Bugfix', text: 'Rang, Langue UI & Accents : Correction des rangs manquants sur les univers de 1 000+ joueurs, priorité donnée à la langue de l\'interface du jeu et réparation des accents corrompus dans 10 langues.' }
+      ]
+    },
     {
       version: 'v1.3.3',
       items: [
@@ -504,6 +544,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ]
 ,
   pl: [
+    {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Anomalie Orion w Lokalnych Kopiach: Lokalne eksporty, przywracanie i transfery JSON zawierają teraz misje Orion, skany anomalii i logi wydatków Litu z automatyczną deduplikacją.' },
+        { type: 'Bugfix', text: 'Naprawa Zawieszania Amortyzacji: Usunięto nieskończoną pętlę przeliczania, która mogła zamrażać kartę Amortyzacji podczas wczytywania historii anomalii.' },
+        { type: 'Bugfix', text: 'Pojemność Ładowni Dostaw i Raid Radar: Bonus +25% Zbieracza liczy się teraz addytywnie (jak w OGame), obliczenia są odizolowane per uniwersum i gracz, a przyciski Dostaw Orion mają bufor +1 DT / +5 MT.' },
+        { type: 'Bugfix', text: 'Zbiory Rozpruwaczy i Nagrody Mieszane Orion: Naprawiono przypisywanie zbiorów Rozpruwaczy poza językiem angielskim i przy 1000+ statków oraz ukryto szacunkowy podział statków w misjach z Artefaktami lub XP Form Życia.' },
+        { type: 'Bugfix', text: 'Ranking, Język UI i Polskie Znaki: Naprawiono brakującą pozycję w rankingu na uniwersach z 1000+ graczy, nadano priorytet językowi interfejsu gry oraz naprawiono zepsute znaki diakrytyczne w 10 językach.' }
+      ]
+    },
     {
       version: 'v1.3.3',
       items: [
@@ -648,6 +698,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   nl: [
     {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Orion Anomalieën in Lokale Back-ups: Lokale JSON-exports, herstelacties en fusie-overdrachten bevatten nu alle Orion-missies, gescande anomalieën en scanlogs met automatische deduplicatie.' },
+        { type: 'Bugfix', text: 'Amortisatie-freeze Opgelost: Een oneindige herberekeningslus opgelost die het tabblad Amortisatie kon bevriezen tijdens het laden van anomaliegeschiedenis.' },
+        { type: 'Bugfix', text: 'Laadruimte Levering & Raid Radar: De +25% vrachtbonus van Verzamelaar telt nu additief (zoals in OGame), berekeningen zijn gescheiden per universum & speler, en Orion-leveringsknoppen hebben een +1 GV / +5 KV veiligheidsmarge.' },
+        { type: 'Bugfix', text: 'Orion Ruimer-puin & Gemengde Beloningen: Ruimer-puinvelden worden nu ook in niet-Engelse talen en bij 1.000+ schepen gekoppeld; speculatieve schip-MSU-verdelingen worden verborgen bij missies met Artefacten of Levensvorm-XP.' },
+        { type: 'Bugfix', text: 'Rang, UI-taal & Accenten: Ontbrekende rangen op universums met 1.000+ spelers hersteld, UI-taal krijgt voorrang boven serverdomein en beschadigde accenten in 10 talen gerepareerd.' }
+      ]
+    },
+    {
       version: 'v1.3.3',
       items: [
         { type: 'Feature', text: 'Orion Scanner Opbrengst & Optimale Grens: Bekijk je eerdere Lithium-opbrengst (Claim & Effectief MSU/Lithium) en optimale grens direct in de Scanner, met een vernieuwd instellingenvenster en een compacte Playstyle-filter (All, PvP/PvE Combat & Delivery).' },
@@ -790,6 +850,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   es: [
+    {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Anomalías Orion en Copias Locales: Las exportaciones, restauraciones y transferencias JSON locales ahora incluyen misiones Orion, anomalías escaneadas y registros de escaneo con deduplicación automática.' },
+        { type: 'Bugfix', text: 'Solución al Bloqueo en Amortización: Corregido un bucle infinito de recálculo que podía congelar la pestaña de Amortización al cargar el historial de anomalías.' },
+        { type: 'Bugfix', text: 'Capacidad de Carga en Entregas y Raid Radar: Corregido el bono +25% del Recolector para que sea aditivo (como en OGame), aislados los cálculos por universo y jugador, y añadido un margen de +1 NCG / +5 NCP en botones de Entrega Orion.' },
+        { type: 'Bugfix', text: 'Escombros de Segadores y Recompensas Mixtas Orion: Corregida la vinculación de cosechas de Segadores en otros idiomas o con 1.000+ naves, y ocultado el desglose especulativo de naves cuando hay Artefactos o XP de Formas de Vida.' },
+        { type: 'Bugfix', text: 'Rango, Idioma UI y Acentos: Corregido el rango faltante en universos con más de 1.000 jugadores, priorizado el idioma de la interfaz del juego y reparados los acentos corruptos en 10 idiomas.' }
+      ]
+    },
     {
       version: 'v1.3.3',
       items: [
@@ -934,6 +1004,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   it: [
     {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Anomalie Orion nei Backup Locali: Esportazioni, ripristini e trasferimenti JSON locali ora includono missioni Orion, anomalie scansionate e log di scansione con deduplicazione automatica.' },
+        { type: 'Bugfix', text: 'Fix Blocco Scheda Ammortamento: Risolto un ciclo infinito di ricalcolo che poteva bloccare la pagina Ammortamento durante il caricamento dello storico anomalie.' },
+        { type: 'Bugfix', text: 'Capacità Cargo Consegne e Raid Radar: Corretto il bonus +25% del Collezionista in modalità additiva (come in OGame), isolati i calcoli per universo e giocatore, e aggiunto un margine di +1 CG / +5 CP ai pulsanti di Consegna Orion.' },
+        { type: 'Bugfix', text: 'Detriti Reaper e Ricompense Miste Orion: Risolto il collegamento dei detriti Reaper in lingue non inglesi o con 1.000+ navi e nascoste le stime speculative delle navi sulle missioni con Artefatti o XP Forme di Vita.' },
+        { type: 'Bugfix', text: 'Posizione, Lingua UI e Accenti: Risolta la posizione mancante sugli universi con 1.000+ giocatori, data priorità alla lingua UI del gioco e riparati gli accenti danneggiati in 10 lingue.' }
+      ]
+    },
+    {
       version: 'v1.3.3',
       items: [
         { type: 'Feature', text: 'Rendimento Litio e Soglia Ottimale nello Scanner Orion: Monitora il rendimento passato (Claim ed Effettivo MSU/Litio) e la soglia ottimale nello Scanner, con una finestra impostazioni ridisegnata e filtro Playstyle su una riga (All, PvP/PvE Combat & Delivery).' },
@@ -1076,6 +1156,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   ru: [
+    {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Аномалии Orion в локальных бэкапах: Локальный экспорт, восстановление и перенос JSON теперь включают миссии Orion, просканированные аномалии и логи сканирований с автоматической дедупликацией.' },
+        { type: 'Bugfix', text: 'Исправление зависания Окупаемости: Устранён бесконечный цикл пересчёта, который мог замораживать вкладку Окупаемости во время загрузки истории аномалий.' },
+        { type: 'Bugfix', text: 'Вместимость в Доставках и Raid Radar: Бонус +25% Коллекционера теперь складывается аддитивно (как в OGame), расчёты изолированы по вселенной и игроку, а к кнопкам Доставки Orion добавлен запас +1 БТ / +5 МТ.' },
+        { type: 'Bugfix', text: 'Обломки Жнецов и смешанные награды Orion: Исправлена привязка сборов Жнецов на неанглийских серверах и при 1000+ кораблях; скрыта примерная оценка кораблей в миссиях с Артефактами или опытом форм жизни.' },
+        { type: 'Bugfix', text: 'Рейтинг, язык интерфейса и кодировка: Исправлено отсутствие ранга на вселенных с 1000+ игроками, язык интерфейса игры теперь важнее домена сервера, и исправлены повреждённые символы в 10 языках.' }
+      ]
+    },
     {
       version: 'v1.3.3',
       items: [
@@ -1220,6 +1310,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   tr: [
     {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Yerel Yedeklerde Orion Anomalileri: Yerel JSON dışa aktarma, geri yükleme ve birleşim transferleri artık tüm Orion görevlerini, taranan anomalileri ve tarama kayıtlarını otomatik tekilleştirme ile içeriyor.' },
+        { type: 'Bugfix', text: 'Amortisman Donma Düzeltmesi: Anomali geçmişi yüklenirken Amortisman sekmesini dondurabilen sonsuz yeniden hesaplama döngüsü giderildi.' },
+        { type: 'Bugfix', text: 'Teslimat ve Raid Radar Kargo Kapasitesi: Koleksiyoncu +%25 kargo bonusu artık OGame ile uyumlu şekilde toplamsal hesaplanıyor, evren & oyuncu bazında izole edildi ve Orion Teslimat butonlarına +1 BN / +5 KN güvenlik payı eklendi.' },
+        { type: 'Bugfix', text: 'Orion Azrail Enkazı ve Karma Ödül Doğruluğu: İngilizce dışındaki sunucularda veya 1.000+ Azrail ile enkaz eşleşmesi düzeltildi; Eser veya Yaşam Formu XP içeren görevlerde tahmini gemi MSU dökümü gizlendi.' },
+        { type: 'Bugfix', text: 'Sıralama, Arayüz Dili ve Karakter Düzeltmeleri: 1.000+ oyunculu evrenlerde görünmeyen sıralamalar düzeltildi, oyun arayüz dili sunucu alan adından öncelikli hale getirildi ve 10 dilde bozuk karakterler onarıldı.' }
+      ]
+    },
+    {
       version: 'v1.3.3',
       items: [
         { type: 'Feature', text: 'Orion Tarayıcı Lityum Verimi ve Optimum Eşik: Geçmiş Lityum veriminizi (Claim ve Efektif MSU/Lityum) ve optimum eşiği yenilenen ayar penceresi ve tek satırlık Oyun Tarzı filtresiyle (All, PvP/PvE Combat & Delivery) doğrudan Tarayıcıda takip edin.' },
@@ -1363,6 +1463,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   br: [
     {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Anomalias Orion nos Backups Locais: Exportações, restaurações e transferências JSON locais agora incluem missões Orion, anomalias escaneadas e registros de escaneamento com deduplicação automática.' },
+        { type: 'Bugfix', text: 'Correção de Travamento na Amortização: Corrigido um loop infinito de recálculo que podia travar a aba Amortização enquanto o histórico de anomalias carregava.' },
+        { type: 'Bugfix', text: 'Capacidade de Carga em Entregas e Raid Radar: O bônus de +25% do Coletor agora soma de forma aditiva (como no OGame), os cálculos foram isolados por universo e jogador, e foi adicionada margem de +1 CG / +5 CP nos botões de Entrega Orion.' },
+        { type: 'Bugfix', text: 'Destroços de Ceifeiras e Recompensas Mistas Orion: Corrigida a vinculação de coletas de Ceifeiras fora do inglês ou com 1.000+ naves, e ocultada a estimativa especulativa de naves em missões com Artefatos ou XP de Formas de Vida.' },
+        { type: 'Bugfix', text: 'Rank, Idioma da UI e Acentos: Corrigido o rank ausente em universos com 1.000+ jogadores, priorizado o idioma da interface do jogo sobre o domínio e corrigidos acentos corrompidos em 10 idiomas.' }
+      ]
+    },
+    {
       version: 'v1.3.3',
       items: [
         { type: 'Feature', text: 'Rendimento de Lítio e Corte Ideal no Scanner Orion: Acompanhe seu rendimento passado (Claim e Efetivo MSU/Lítio) e o corte ideal no Scanner, com novo modal de configurações e filtro de estilo em uma linha (All, PvP/PvE Combat & Delivery).' },
@@ -1505,6 +1615,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   pt: [
+    {
+      version: 'v1.3.4',
+      items: [
+        { type: 'Feature', text: 'Anomalias Orion nas Cópias Locais: Exportações, restauros e transferências JSON locais incluem agora missões Orion, anomalias analisadas e registos de análise com deduplicação automática.' },
+        { type: 'Bugfix', text: 'Correção de Bloqueio na Amortização: Corrigido um ciclo infinito de recálculo que podia bloquear o separador Amortização durante o carregamento do histórico de anomalias.' },
+        { type: 'Bugfix', text: 'Capacidade de Carga em Entregas e Raid Radar: O bónus de +25% do Colecionador passa a ser aditivo (como no OGame), os cálculos foram isolados por universo e jogador, e foi adicionada margem de +1 CG / +5 CP nos botões de Entrega Orion.' },
+        { type: 'Bugfix', text: 'Destroços de Ceifeiras e Recompensas Mistas Orion: Corrigida a ligação de recolhas de Ceifeiras fora do inglês ou com 1.000+ naves, e ocultada a estimativa especulativa de naves em missões com Artefactos ou XP de Formas de Vida.' },
+        { type: 'Bugfix', text: 'Classificação, Idioma da UI e Acentos: Corrigida a classificação em falta em universos com 1.000+ jogadores, dada prioridade ao idioma da interface do jogo e reparados acentos corrompidos em 10 idiomas.' }
+      ]
+    },
     {
       version: 'v1.3.3',
       items: [
