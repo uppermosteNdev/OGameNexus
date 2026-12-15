@@ -62,9 +62,10 @@ if (!IS_EXTENSION_DISABLED) {
   initLanguageAutoDetection();
 }
 import { trackLifeformDiscoveries, trackRawLifeformDiscoveries } from './lifeforms';
-import { scrapeEmpireData, parseOgameTime, parseExternalDataExportJson } from './empire';
+import { scrapeEmpireData, parseEmpirePageHtml, parseOgameTime, extractItemRestTime, parseExternalDataExportJson } from './empire';
 import { calculateEmpireProduction, AMORTIZATION_TABLE, getPlanetTechMultiplier, getAmortizationEntry, findMatchingQueueItem, getCollectorClassBoost } from '../utils/amortizationCalc';
 import { cleanUniverseId } from '../utils/universe';
+import { hasServerProduction, parseLocalizedInteger } from '../utils/production';
 import { findItemByRef, findItemByStyle, findItemByName, getLegacyTypeAndBonus, getProductionBoosters, sanitizeItemTitle } from '../utils/items';
 import itemsMapping from '../db/items_mapping.json';
 import { trackDebrisHarvests } from './harvests';
@@ -297,6 +298,14 @@ function scrapeAllianceClass(): number | undefined {
   return undefined;
 }
 
+// The sidebar tooltip of each planet holds its temperature range ("-7°C à 33°C")
+function scrapeSidebarTemperature(node: Element): { tempMin?: number; tempMax?: number } {
+  const link = node.querySelector("a.planetlink") || node.querySelector("a");
+  const tooltip = link?.getAttribute("data-tooltip-title") || link?.getAttribute("title") || "";
+  const match = tooltip.match(/(-?\d+)\s*°\s*C?[^\d-]+(-?\d+)\s*°/);
+  return match ? { tempMin: parseInt(match[1], 10), tempMax: parseInt(match[2], 10) } : {};
+}
+
 function scrapePlanetList() {
   const planets: any[] = [];
   const planetNodes = document.querySelectorAll(
@@ -342,6 +351,7 @@ function scrapePlanetList() {
       coords: planetCoordsRaw,
       type: "planet",
       imgUrl: planetImg,
+      ...scrapeSidebarTemperature(node),
       lastUpdated: Date.now()
     });
 
@@ -593,10 +603,9 @@ function scrapeOverviewData() {
         .replace(/&quot;/g, '"')
         .replace(/&#43;/g, '+');
 
-      const restTimeMatch = decodedHtml.match(/class="restTime"[^>]*>Time remaining:\s*([^<]+)/i) ||
-        decodedHtml.match(/Time remaining:\s*([^<]+)/i);
-      if (restTimeMatch) {
-        timeRemaining = restTimeMatch[1].trim();
+      const restTime = extractItemRestTime(decodedHtml);
+      if (restTime) {
+        timeRemaining = restTime;
         const secondsRemaining = parseOgameTime(timeRemaining);
         if (secondsRemaining > 0) {
           expiryTimestamp = Date.now() + (secondsRemaining * 1000);
@@ -732,89 +741,45 @@ function parseResourceSettings(doc: Document | HTMLElement) {
   return settings;
 }
 
+// Finds the hourly total on the resource settings page, whatever the game language
+function findHourlyProductionRow(): Element | null {
+  const byClass = document.querySelector('tr.summaryHourly, tr.summary.hourly') ||
+    document.querySelector('tr.summary td[data-resourceidx]')?.closest('tr');
+  if (byClass) return byClass;
+
+  const labels = ['total hourly production', 'total production per hour', 'total per hour', 'total par heure',
+    'production horaire totale', 'producción horaria total', 'stündliche produktion insgesamt'];
+  const byLabel = Array.from(document.querySelectorAll('tr')).find(r => {
+    const txt = r.textContent?.toLowerCase() || '';
+    return labels.some(label => txt.includes(label)) && r.querySelectorAll(':scope > td').length >= 4;
+  });
+  if (byLabel) return byLabel;
+
+  // The hourly total is the first summary row, before the daily and weekly ones
+  return Array.from(document.querySelectorAll('.listOfResourceSettingsPerPlanet tr.summary'))
+    .find(r => r.querySelectorAll(':scope > td').length >= 4) || null;
+}
+
 function scrapeProductionData() {
   const url = window.location.href.toLowerCase();
   if (!url.includes("resourcesettings")) return null;
 
-  // Hourly production row is usually after the table. 
-  // Based on OGame structure, we can target the data-resourceidx cells in the summaryHourly row
+  const language = getMetaContent("ogame-language") || "";
+  const hourlyRow = findHourlyProductionRow();
+
   const getSummaryVal = (idx: number) => {
-    // Try both naming conventions for the summary row
-    let el = document.querySelector(`tr.summaryHourly td[data-resourceidx="${idx}"]`) ||
-      document.querySelector(`tr.summary.hourly td[data-resourceidx="${idx}"]`) ||
-      document.querySelector(`tr.summary td[data-resourceidx="${idx}"]`);
-
-    // Fallback 1: Search for the row by text content
-    if (!el) {
-      const allRows = Array.from(document.querySelectorAll('tr'));
-      const hourlyRow = allRows.find(r => {
-        const txt = r.textContent?.toLowerCase() || '';
-        return (txt.includes('total hourly production') ||
-          txt.includes('total production per hour') ||
-          txt.includes('producción horaria total') || // Spanish
-          txt.includes('stündliche produktion insgesamt')); // German
-      });
-      if (hourlyRow) {
-        const tds = hourlyRow.querySelectorAll('td');
-        // Metal is usually index 1, Crystal 2, Deuterium 3 (skipping the label td at 0)
-        if (tds.length > idx + 1) {
-          el = tds[idx + 1];
-        }
-      }
-    }
-
+    // Without data-resourceidx, cells are: label, metal, crystal, deuterium
+    const el = hourlyRow?.querySelector(`td[data-resourceidx="${idx}"]`) || hourlyRow?.querySelectorAll('td')[idx + 1];
     if (!el) return null;
 
-    // Try to get value from tooltip first (most precise)
-    // IMPORTANT: The data-tooltip-title is often on a child <span> (e.g. class="tooltipCustom"), not the td itself
-    const tooltipNode = el.querySelector('[data-tooltip-title]') || el;
+    // The tooltip holds the most precise value, often on a child <span> rather than the td itself
+    const tooltipNode = el.querySelector('[data-tooltip-title], [title]') || el;
     const tooltip = tooltipNode.getAttribute("data-tooltip-title") || tooltipNode.getAttribute("title");
+    const tooltipVal = tooltip ? parseLocalizedInteger(tooltip, language) : null;
+    if (tooltipVal !== null) return tooltipVal;
 
-    if (tooltip) {
-      // Clean HTML tags if any (unlikely in title but possible)
-      // Example value: "1,653,186.355" or "1.653.186,355"
-      const rawVal = tooltip.replace(/<[^>]*>/g, '').trim();
-
-      // Determine separator types to handle formatting
-      const hasComma = rawVal.includes(',');
-      const hasDot = rawVal.includes('.');
-
-      let cleanVal = rawVal;
-
-      // If mixed separators (e.g. 1,234.56 or 1.234,56), truncate at the LAST visual separator which is likely decimal
-      if (hasComma && hasDot) {
-        const lastComma = rawVal.lastIndexOf(',');
-        const lastDot = rawVal.lastIndexOf('.');
-
-        if (lastDot > lastComma) {
-          // English format: 1,234.56 -> Truncate at dot
-          cleanVal = rawVal.substring(0, lastDot);
-        } else {
-          // Euro format: 1.234,56 -> Truncate at comma
-          cleanVal = rawVal.substring(0, lastComma);
-        }
-      } else if (hasDot && !hasComma) {
-        // Ambiguous: 1.234 (1234) or 1.234 (decimal)?
-        // Safer bet: If the string ends with .xxx (3 digits), it's likely a decimal part in English.
-        if (/\.\d{3}$/.test(rawVal)) {
-          cleanVal = rawVal.substring(0, rawVal.lastIndexOf('.'));
-        } else if (/\.\d{1,2}$/.test(rawVal)) {
-          // .x or .xx -> likely decimal
-          cleanVal = rawVal.substring(0, rawVal.lastIndexOf('.'));
-        }
-      } else if (hasComma && !hasDot) {
-        // Ambiguous comma.
-        if (/,\d{3}$/.test(rawVal)) {
-          cleanVal = rawVal.substring(0, rawVal.lastIndexOf(','));
-        } else if (/,\d{1,2}$/.test(rawVal)) {
-          cleanVal = rawVal.substring(0, rawVal.lastIndexOf(','));
-        }
-      }
-
-      // Remove all non-digits from the integer part
-      const val = parseInt(cleanVal.replace(/\D/g, ''));
-      if (!isNaN(val)) return val;
-    }
+    const plainText = el.textContent?.trim() || '';
+    if (/^[-\u2212]?[\d.,\s]+$/.test(plainText)) return parseLocalizedInteger(plainText, language);
 
     // Fallback: Parse the text content directly (e.g. "1Mn", "45k")
     const textVal = el.textContent?.trim() || '';
@@ -894,6 +859,22 @@ function scrapeProductionData() {
   };
 }
 
+// Production of the displayed planet, available on every game page
+function readResourceBarProduction() {
+  // Synchronous round trip with pageContext.ts, which can read the game's variables
+  window.dispatchEvent(new CustomEvent('ogame-nexus-request-production'));
+  const raw = document.documentElement.getAttribute('data-nexus-production');
+  if (!raw) return null;
+  try {
+    const { metal, crystal, deuterium } = JSON.parse(raw);
+    // A full storage reports 0: that is not the capacity of the mines, keep the previous value
+    if (!(metal > 0) || !(crystal > 0) || !Number.isFinite(deuterium) || deuterium === 0) return null;
+    return { metal, crystal, deuterium, lastUpdated: Date.now() };
+  } catch {
+    return null;
+  }
+}
+
 function scrapeSuppliesData() {
   const url = window.location.href;
   if (!url.includes("page=ingame") || !url.includes("component=supplies")) return null;
@@ -903,11 +884,12 @@ function scrapeSuppliesData() {
 
   buildingNodes.forEach(node => {
     const techId = parseInt(node.getAttribute("data-technology") || "0");
-    const levelNode = node.querySelector(".level");
+    // Solar satellites and crawlers are units: they expose an .amount instead of a .level
+    const levelNode = node.querySelector(".level") || node.querySelector(".amount");
     if (techId > 0 && levelNode) {
       let level = parseInt(levelNode.getAttribute("data-value") || "0");
       // Only subtract 1 if a construction countdown/timer is genuinely active on this node
-      const isUpgrading = node.classList.contains("active") && !!node.querySelector('.countdown, time, [data-end], .timer');
+      const isUpgrading = levelNode.classList.contains("level") && node.classList.contains("active") && !!node.querySelector('.countdown, time, [data-end], .timer');
       if (isUpgrading && level > 0) {
         level--;
       }
@@ -1419,7 +1401,7 @@ function scrapeAndSync() {
     supplies: scrapeSuppliesData(),
     facilities: scrapeFacilitiesData() || undefined,
     controlCenterBuildings: scrapeControlCenterBuildings() || undefined,
-    production: scrapeProductionData(),
+    production: scrapeProductionData() || readResourceBarProduction(),
     empire: empire
   };
 
@@ -2373,7 +2355,7 @@ async function renderTabContent(
         const multC = 1 + lfbCrystal + globalEuroCrystal + plasmaCrystal + crawlerBonus + boosterCrystal + geologistBonus + staffBonus + classCrystal + allyTraderBonus;
         const multD = 1 + lfbDeut + globalEuroDeut + plasmaDeut + crawlerBonus + boosterDeut + geologistBonus + staffBonus + classDeut + allyTraderBonus;
 
-        const hasServerProd = Boolean(p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0));
+        const hasServerProd = hasServerProduction(p);
 
         let baseM = baseMetalHourly * 24;
         let baseC = baseCrystalHourly * 24;
@@ -2910,9 +2892,7 @@ const throttledObserverLogic = throttle(() => {
 
   if (isObservablePage) {
     const hasTechList = !!document.querySelector("#technologies li.technology");
-    const hasProdTable = !!document.querySelector("tr.summaryHourly") ||
-      !!document.querySelector("tr.summary.hourly") ||
-      !!Array.from(document.querySelectorAll('tr')).find(r => r.textContent?.toLowerCase().includes('total hourly production'));
+    const hasProdTable = currentUrl.toLowerCase().includes("resourcesettings") && !!findHourlyProductionRow();
     const hasEmpire = !!document.querySelector("#empire .planet");
 
     // Only scrape if we have visible content and either the URL changed or we haven't scraped this page's content yet
@@ -2927,10 +2907,8 @@ const throttledObserverLogic = throttle(() => {
         (window as any)._ogNexusScrapeTimeout = setTimeout(() => {
           // Double check we still have content before scraping
           if (document.querySelector("#technologies li.technology") ||
-            document.querySelector("tr.summaryHourly") ||
-            document.querySelector("tr.summary.hourly") ||
             document.querySelector("#empire") ||
-            Array.from(document.querySelectorAll('tr')).some(r => r.textContent?.toLowerCase().includes('total hourly production'))) {
+            findHourlyProductionRow()) {
             scrapeAndSync();
           }
         }, 300);
@@ -3395,7 +3373,7 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
     headers: { 'X-Requested-With': 'XMLHttpRequest' },
     cache: 'no-store'
   }).catch((err) => {
-    console.debug('[OGame Nexus Sync] accountInfo fetch skipped/error:', err?.message || err);
+    console.warn('[OGame Nexus Sync] accountInfo fetch skipped/error:', err?.message || err);
     return null;
   });
 
@@ -3434,6 +3412,10 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
       if (trimmed && !trimmed.startsWith('<') && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
         const accJson = JSON.parse(trimmed);
         const parsedExt = parseExternalDataExportJson(accJson);
+        // An answer without planets is not a snapshot: trusting it would overwrite known levels with zeros
+        if (parsedExt.planets.length === 0) {
+          throw new Error(`no planets in the answer (keys: ${Object.keys(accJson).join(', ')})`);
+        }
 
         // Detect if universe supports Orion / Anomaly update (Tech 45 or 4001..4007)
         const rawPlanets = Object.values(accJson.planets || {});
@@ -3510,7 +3492,35 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
       }
     }
   } catch (err) {
-    // Quiet fallback if accountInfo is unavailable
+    console.debug('[OGame Nexus Sync] accountInfo could not be read:', err);
+  }
+  if (!syncedViaAccountInfo) {
+    const accRes = await accPromise;
+    console.debug(`[OGame Nexus Sync] accountInfo unavailable (${accRes ? `HTTP ${accRes.status}, ${accRes.type}` : 'request refused or failed'}), trying the empire page.`);
+
+    // Fallback: the empire page of the Commander, requested at most once per sync
+    let failure = 'it requires an active Commander';
+    if (scrapeOfficers().hasCommander) {
+      try {
+        const empireRes = await doFetch('/game/index.php?page=standalone&component=empire', { cache: 'no-store' });
+        const empireData = empireRes.ok ? parseEmpirePageHtml(await empireRes.text(), false) : null;
+        if (empireData) {
+          // Moons are not on this page: keep them from the sidebar, otherwise they would be seen as destroyed
+          const moons = scrapePlanetList().filter(p => p.type === 'moon');
+          planetsData = empireData;
+          moonsData = { planets: moons, research: {} };
+          if (empireData.planets.some(p => (p.iaScanner || 0) > 0)) hasAnomaliesDetected = true;
+          failure = '';
+        } else {
+          failure = `HTTP ${empireRes.status}, no planets found in the page`;
+        }
+      } catch (err: any) {
+        failure = err?.message || String(err);
+      }
+    }
+    if (failure) {
+      console.warn(`[OGame Nexus Sync] Empire page unavailable (${failure}): data only updates from the pages you visit.`);
+    }
   }
 
   // 2. Await Lifeform Bonuses (Experience & species data — fetched once on login bootstrap; maintained passively via discovery messages & component=lfbonuses DOM)
@@ -3652,8 +3662,7 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
       coords: sp.coords,
       type: sp.type || 'planet',
       imgUrl: sp.imgUrl,
-      ships: {},
-      defenses: {},
+      ...(sp.tempMax !== undefined ? { tempMin: sp.tempMin, tempMax: sp.tempMax } : {}),
       lastUpdated: Date.now()
     }));
   }
@@ -3679,8 +3688,7 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
       coords: sp.coords,
       type: sp.type || 'planet',
       imgUrl: sp.imgUrl,
-      ships: {},
-      defenses: {},
+      ...(sp.tempMax !== undefined ? { tempMin: sp.tempMin, tempMax: sp.tempMax } : {}),
       lastUpdated: Date.now()
     }));
   }
@@ -3719,6 +3727,8 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
         const hasAuthBuildings = syncedViaAccountInfo || planetsData.planets.length > 0;
         const pickLvl = (serverVal: number | undefined, existingVal: number | undefined) => {
           if (hasAuthBuildings && serverVal !== undefined) return Math.max(0, Number(serverVal) || 0);
+          // Unknown must stay unknown: a 0 here would raise false storage and crawler alerts
+          if (existingVal === undefined && serverVal === undefined) return undefined;
           return Math.max(existingVal || 0, serverVal || 0);
         };
 
@@ -3735,7 +3745,8 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
 
         // Storage capacity calculation
         const isTraderAlliance = allianceClassFromApi === 2;
-        const calcCap = (lvl: number) => {
+        const calcCap = (lvl: number | undefined) => {
+          if (lvl === undefined) return undefined;
           const l = Math.max(0, lvl || 0);
           const base = 5000 * Math.floor(2.5 * Math.exp((20 / 33) * l));
           return isTraderAlliance && l > 0 ? Math.floor(base * 1.10) : base;
@@ -4014,6 +4025,9 @@ async function checkLoginBootstrapSync() {
     if (!decision.shouldRun) {
       return;
     }
+
+    // Too late for this page load: leave the flag unset so the next page load can run the sync
+    if (!isPageLoadValid()) return;
 
     const now = Date.now();
     // Atomically mark bootstrapped BEFORE launching network calls to prevent multi-tab race bursts

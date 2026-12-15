@@ -1,6 +1,7 @@
 
 const DEBUG_AMORTIZATION = false;
 import { getProductionBoosters } from './items';
+import { hasServerProduction } from './production';
 import { LIFEFORM_TECH_DATA, getLfTech } from '../db/lifeformTechData';
 
 export function getAmortizationEntry(t: any) {
@@ -703,7 +704,7 @@ export function calculateEmpireProduction(state: EmpireState): ProductionResults
         const m = p.metalMine || 0;
         const c = p.crystalMine || 0;
         const d = p.deuteriumMine || 0;
-        const temp = p.tempMax || 20;
+        const temp = p.tempMax ?? 20;
 
         let slot = 0;
         try { slot = parseInt(p.coords.split(':')[2]); } catch (e) { }
@@ -789,7 +790,7 @@ export function calculateEmpireProduction(state: EmpireState): ProductionResults
 
         const flatMetal = p.baseProduction?.metal ?? Math.floor(30 * universeSpeed * metalPosFactor);
         const flatCrystal = p.baseProduction?.crystal ?? Math.floor(15 * universeSpeed * crystalPosFactor);
-        const hasServerProd = p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0);
+        const hasServerProd = hasServerProduction(p);
 
         results.planets[p.id] = {
             base: { metal: baseMetal, crystal: baseCrystal, deuterium: baseDeut },
@@ -1232,7 +1233,7 @@ export function rankAmortizationItems(
                 const universeSpeed = state.account?.universeSpeed || 1;
 
                 if (entry.type === AmortizationType.Mines) {
-                    const temp = p.tempMax || 20;
+                    const temp = p.tempMax ?? 20;
                     let slot = 0;
                     try { slot = parseInt(p.coords.split(':')[2]); } catch (e) { }
                     let metalPosFactor = 1;
@@ -1503,7 +1504,7 @@ export function rankAmortizationItems(
                             prodIncrease = 0;
                         }
                     } else if (effect.type === 'mine_cost_reduction') {
-                        const temp = p.tempMax || 20;
+                        const temp = p.tempMax ?? 20;
                         let slot = 0;
                         try { slot = parseInt(p.coords.split(':')[2]); } catch (e) { }
                         let metalPosFactor = 1;

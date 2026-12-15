@@ -651,7 +651,7 @@ function evaluateStorageOverflow(planets: Planet[], account: Account, settings: 
     if (storedCap !== undefined && storedCap > 0) {
       return storedCap;
     }
-    return 100000;
+    return 0; // Unknown capacity: no alert
   };
 
   // Find optimal target planet with lowest fullness for suggestions
@@ -1780,7 +1780,9 @@ function evaluateCrawlerDeficit(planets: Planet[], account: Account, settings: A
     const mineCapacity = Math.floor(totalMineLevels * crawlerFactor);
     const capCrawlers = bonusPerCrawler > 0 ? Math.ceil(0.50 / bonusPerCrawler) : mineCapacity;
     const maxCrawlers = Math.min(mineCapacity, capCrawlers);
-    const currentCrawlers = Number(p.ships?.[217] ?? (p.ships as any)?.[`217`] ?? p.crawlers ?? 0);
+    const knownCrawlers = p.ships?.[217] ?? p.crawlers;
+    if (knownCrawlers === undefined) return; // Never read yet: not a shortage
+    const currentCrawlers = Number(knownCrawlers);
 
     if (currentCrawlers < maxCrawlers) {
       const missing = maxCrawlers - currentCrawlers;

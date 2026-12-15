@@ -199,6 +199,7 @@ export interface Planet {
         crystal: number;
         deuterium: number;
         lastUpdated: number;
+        estimated?: boolean;
     };
     baseProduction?: {
         metal: number;
@@ -931,6 +932,28 @@ export class OGNexusDB extends Dexie {
         // Version 44 adds orionScans table for exact Scan Lithium cost tracking & Effective MSU/Li
         this.version(44).stores({
             orionScans: '++id, universe, playerId, timestamp, [universe+playerId], scanLevel'
+        });
+
+        // Version 45: formula estimates used to be stored as if they were game values, which froze production.
+        // They can't be told apart afterwards, so flag everything as estimated; the next sync restores game values.
+        this.version(45).stores({}).upgrade(async (tx) => {
+            await tx.table('planets').toCollection().modify((p: any) => {
+                if (p.production) p.production.estimated = true;
+            });
+        });
+
+        // Version 46: failed syncs stored unknown levels as 0, raising false storage and crawler alerts.
+        // Planets with baseProduction did get a real server snapshot, so their zeros are genuine.
+        this.version(46).stores({}).upgrade(async (tx) => {
+            const fields = ['metalMine', 'crystalMine', 'deuteriumMine', 'solarPlant', 'fusionReactor', 'solarSatellites', 'crawlers'];
+            const storages = [['metalStorage', 'metalCapacity'], ['crystalStorage', 'crystalCapacity'], ['deuteriumStorage', 'deuteriumCapacity']];
+            await tx.table('planets').toCollection().modify((p: any) => {
+                if (p.baseProduction) return;
+                fields.forEach(field => { if (p[field] === 0) delete p[field]; });
+                storages.forEach(([level, capacity]) => {
+                    if (p[level] === 0) { delete p[level]; delete p[capacity]; }
+                });
+            });
         });
 
         // Seed data for new database installations

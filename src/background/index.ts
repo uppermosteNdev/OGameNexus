@@ -4,6 +4,7 @@ import { parsePlayerDataXml, parseServerDataXml } from "./scrapers";
 import { LIFEFORM_BUILDING_DATA, SHIP_DATA } from "../db/staticData";
 import { LIFEFORM_TECH_DATA, getLfTech, isLifeformBuilding } from "../db/lifeformTechData";
 import { AMORTIZATION_TABLE, calculateEmpireProduction, calculateMSU, DEFAULT_RATES, Cost, getPlanetTechMultiplier } from "../utils/amortizationCalc";
+import { hasServerProduction, resolvePlanetProduction } from "../utils/production";
 import { calculateDynamicLifeformOverview } from "../db/lfBonusOverviewEngine";
 import { sanitizeActiveItem } from "../utils/items";
 import { getOverwatchApiUrl, fetchOverwatch, getStoredOverwatchConfig } from "../utils/overwatchApi";
@@ -426,7 +427,7 @@ export async function autoSyncEmpireToOverwatch(playerId: string, force = false)
                 crystalMineSum += cm;
                 deutMineSum += dm;
 
-                if (p.production) {
+                if (hasServerProduction(p)) {
                     totalMetalHourly += Number(p.production.metal || 0);
                     totalCrystalHourly += Number(p.production.crystal || 0);
                     totalDeutHourly += Number(p.production.deuterium || 0);
@@ -438,7 +439,7 @@ export async function autoSyncEmpireToOverwatch(playerId: string, force = false)
                 const calcResults = calculateEmpireProduction({ account, planets });
                 if (calcResults && calcResults.planets) {
                     planetEntities.forEach(p => {
-                        const hasServerProd = Boolean(p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0));
+                        const hasServerProd = hasServerProduction(p);
                         if (!hasServerProd) {
                             const prod = calcResults.planets[p.id]?.total;
                             if (prod) {
@@ -446,7 +447,8 @@ export async function autoSyncEmpireToOverwatch(playerId: string, force = false)
                                     metal: prod.metal || 0,
                                     crystal: prod.crystal || 0,
                                     deuterium: prod.deuterium || 0,
-                                    lastUpdated: Date.now()
+                                    lastUpdated: Date.now(),
+                                    estimated: true
                                 };
                                 totalMetalHourly += prod.metal || 0;
                                 totalCrystalHourly += prod.crystal || 0;
@@ -1107,9 +1109,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             //   clear cleanly to 0 instead of sticking forever and double-counting with flying fleets.
                             // - On partial DOM scrapes, keep non-destructive guard so Overview/Supplies never wipe ships.
                             const hasIncomingShips = empirePlanet?.ships !== undefined && typeof empirePlanet.ships === 'object';
-                            const resolvedShips = hasIncomingShips && (isAuthServer || Object.keys(empirePlanet.ships).length > 0)
+                            let resolvedShips = hasIncomingShips && (isAuthServer || Object.keys(empirePlanet.ships).length > 0)
                                 ? empirePlanet.ships
                                 : existing?.ships;
+                            // The supplies page is more recent than the stored fleet for crawlers
+                            if (isMainPlanet && supplies?.crawlers !== undefined && resolvedShips?.[217] !== undefined) {
+                                resolvedShips = { ...resolvedShips, 217: supplies.crawlers };
+                            }
 
                             const hasIncomingDefenses = empirePlanet?.defenses !== undefined && typeof empirePlanet.defenses === 'object';
                             const resolvedDefenses = hasIncomingDefenses && (isAuthServer || Object.keys(empirePlanet.defenses).length > 0)
@@ -1122,7 +1128,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                     ? empirePlanet.crawlers
                                     : (isAuthServer && hasIncomingShips
                                         ? (resolvedShips?.[217] ?? (resolvedShips as any)?.['217'] ?? 0)
-                                        : (empirePlanet?.ships?.[217] ?? (empirePlanet?.ships as any)?.['217'] ?? existing?.ships?.[217] ?? (existing?.ships as any)?.['217'] ?? existing?.crawlers ?? 0)));
+                                        : (empirePlanet?.ships?.[217] ?? (empirePlanet?.ships as any)?.['217'] ?? existing?.ships?.[217] ?? (existing?.ships as any)?.['217'] ?? existing?.crawlers)));
+
+                            const scrapedProduction = isMainPlanet ? production : undefined;
+                            const resolvedProductionSettings = scrapedProduction?.productionSettings || empirePlanet?.productionSettings || existing?.productionSettings;
+                            const resolvedProduction = resolvePlanetProduction({
+                                scraped: scrapedProduction,
+                                incoming: empirePlanet?.production || p?.production,
+                                existing: existing?.production,
+                                isAuthoritative: isAuthServer,
+                                inputsChanged: Boolean(existing) && (
+                                    resolvedMetalMine !== (existing?.metalMine || 0) ||
+                                    resolvedCrystalMine !== (existing?.crystalMine || 0) ||
+                                    resolvedDeutMine !== (existing?.deuteriumMine || 0) ||
+                                    JSON.stringify(resolvedProductionSettings) !== JSON.stringify(existing?.productionSettings)
+                                )
+                            });
 
                             const updateData: any = cleanObject({
                                 ...p,
@@ -1136,8 +1157,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                     ? empirePlanet.resources
                                     : (p?.resources ? { ...(existing?.resources || {}), ...p.resources } : existing?.resources),
                                 baseProduction: empirePlanet?.baseProduction || p?.baseProduction || existing?.baseProduction,
-                                production: empirePlanet?.production || p?.production || existing?.production,
-                                productionSettings: (isMainPlanet && production?.productionSettings) ? production.productionSettings : (empirePlanet?.productionSettings || existing?.productionSettings),
+                                production: resolvedProduction,
+                                productionSettings: resolvedProductionSettings,
                                 ...(isMainPlanet ? {
                                     ...(overview?.planetData || {}),
                                     ...supplies,
@@ -1158,16 +1179,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                     lifeformSetup: mergeLifeformSetup(existing?.lifeformSetup || [], lifeformSetup || empirePlanet?.lifeformSetup || [], !lifeformSetup && !!empirePlanet?.lifeformSetup),
 
                                     // Merge Buildings: Keep all, update levels for those found on the page
-                                    lifeformBuildings: mergeLifeformBuildings(existing?.lifeformBuildings || [], lifeformBuildings || empirePlanet?.lifeformBuildings || [], resolvedLifeformId),
-
-                                    ...(!isAuthServer && !empirePlanet?.production && production && (production.metal > 0 || production.crystal > 0 || production.deuterium > 0) ? {
-                                        production: {
-                                            metal: production.metal,
-                                            crystal: production.crystal,
-                                            deuterium: production.deuterium,
-                                            lastUpdated: production.lastUpdated
-                                        }
-                                    } : {})
+                                    lifeformBuildings: mergeLifeformBuildings(existing?.lifeformBuildings || [], lifeformBuildings || empirePlanet?.lifeformBuildings || [], resolvedLifeformId)
                                 } : {
                                     // Even if not the active planet, if we have empire data for it, merge it
                                     name: resolvedName,
@@ -1292,7 +1304,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             // Fill in offline formula production ONLY for planets missing authoritative server production
                             // (never overwrite exact floating-point accountInfo production with floored offline estimates)
                             const missingServerProdPlanets = updatedPlanets.filter(
-                                pl => pl.type !== 'moon' && (!pl.production || (Number(pl.production.metal) <= 0 && Number(pl.production.crystal) <= 0 && Number(pl.production.deuterium) <= 0))
+                                pl => pl.type !== 'moon' && !hasServerProduction(pl)
                             );
                             if (missingServerProdPlanets.length > 0) {
                                 const productionResults = calculateEmpireProduction({
@@ -1302,13 +1314,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                                 for (const pl of missingServerProdPlanets) {
                                     const prod = productionResults.planets[pl.id]?.total;
-                                    if (prod) {
+                                    const isUnchanged = pl.production?.estimated &&
+                                        pl.production.metal === prod?.metal &&
+                                        pl.production.crystal === prod?.crystal &&
+                                        pl.production.deuterium === prod?.deuterium;
+                                    if (prod && !isUnchanged) {
                                         await db.planets.update(pl.id, {
                                             production: {
                                                 metal: prod.metal,
                                                 crystal: prod.crystal,
                                                 deuterium: prod.deuterium,
-                                                lastUpdated: Date.now()
+                                                lastUpdated: Date.now(),
+                                                estimated: true
                                             }
                                         });
                                     }
