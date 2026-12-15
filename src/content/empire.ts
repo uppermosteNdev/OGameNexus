@@ -48,6 +48,15 @@ function getEmpireResourceAmount(el: Element | null): number | undefined {
 }
 
 export function scrapeEmpireData(): { planets: Partial<Planet>[], research: Record<number, number> } | null {
+    // The empire page ships its full data as JSON: exact levels and production, whatever the language
+    if (window.location.href.includes('component=empire')) {
+        const fromPage = parseEmpirePageHtml(
+            document.documentElement.innerHTML,
+            window.location.href.includes('planetType=1')
+        );
+        if (fromPage) return fromPage;
+    }
+
     // Try multiple possible containers
     const empire = document.querySelector('#empire') ||
         document.querySelector('#empireView') ||
@@ -284,10 +293,9 @@ export function scrapeEmpireData(): { planets: Partial<Planet>[], research: Reco
                 .replace(/&quot;/g, '"')
                 .replace(/&#43;/g, '+');
             
-            const restTimeMatch = decodedHtml.match(/class="restTime"[^>]*>Time remaining:\s*([^<]+)/i) || 
-                                  decodedHtml.match(/Time remaining:\s*([^<]+)/i);
-            if (restTimeMatch) {
-                timeRemaining = restTimeMatch[1].trim();
+            const restTime = extractItemRestTime(decodedHtml);
+            if (restTime) {
+                timeRemaining = restTime;
                 const secondsRemaining = parseOgameTime(timeRemaining);
                 if (secondsRemaining > 0) {
                     expiryTimestamp = Date.now() + (secondsRemaining * 1000);
@@ -327,24 +335,26 @@ export function scrapeEmpireData(): { planets: Partial<Planet>[], research: Reco
     return { planets, research };
 }
 
-export function parseOgameTime(timeStr: string): number {
-    const regex = /(?:(\d+)w)?\s*(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i;
-    const matches = timeStr.match(regex);
-    if (!matches) return 0;
-    
-    const weeks = parseInt(matches[1] || '0', 10);
-    const days = parseInt(matches[2] || '0', 10);
-    const hours = parseInt(matches[3] || '0', 10);
-    const minutes = parseInt(matches[4] || '0', 10);
-    const seconds = parseInt(matches[5] || '0', 10);
-    
-    return (weeks * 7 * 24 * 3600) + 
-           (days * 24 * 3600) + 
-           (hours * 3600) + 
-           (minutes * 60) + 
-           seconds;
+/** Remaining time text of an active item, whatever the language of its label. */
+export function extractItemRestTime(html: string): string | null {
+    const match = html.match(/class=["'][^"']*restTime[^"']*["'][^>]*>([\s\S]*?)(?:<br|<\/(?:span|div|p)>|$)/i) ||
+        html.match(/(?:Time remaining|Temps restant|Durée restante)\s*:\s*((?:<[^>]+>\s*)*[^<]+)/i);
+    if (!match) return null;
+    const text = match[1].replace(/<[^>]*>/g, ' ').replace(/^[^:]*:/, '').trim();
+    return /\d/.test(text) ? text : null;
 }
 
+const TIME_UNIT_SECONDS: Record<string, number> = {
+    w: 604800, sem: 604800, d: 86400, j: 86400, h: 3600, m: 60, min: 60, s: 1
+};
+
+export function parseOgameTime(timeStr: string): number {
+    let total = 0;
+    for (const [, amount, unit] of timeStr.toLowerCase().matchAll(/(\d+)\s*([a-z]+)/g)) {
+        total += parseInt(amount, 10) * (TIME_UNIT_SECONDS[unit] || 0);
+    }
+    return total;
+}
 
 function mapTechToPlanet(planet: Partial<Planet>, techId: number, level: number) {
     switch (techId) {
@@ -762,6 +772,51 @@ export function parseExternalDataExportJson(data: any): {
     };
 }
 
+/** Returns the JSON object that starts at the first "{" after `from`, or null. */
+function extractJsonObject(text: string, from: number): any {
+    const start = text.indexOf('{', from);
+    if (start === -1) return null;
+    let depth = 0;
+    let inString = false;
+    for (let i = start; i < text.length; i++) {
+        const char = text[i];
+        if (inString) {
+            if (char === '\\') i++;
+            else if (char === '"') inString = false;
+        } else if (char === '"') inString = true;
+        else if (char === '{') depth++;
+        else if (char === '}' && --depth === 0) {
+            try {
+                return JSON.parse(text.slice(start, i + 1));
+            } catch {
+                return null;
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Reads the empire page (page=standalone&component=empire), which passes its data to createImperiumHtml().
+ * Same source as OGame Infinity.
+ */
+export function parseEmpirePageHtml(
+    html: string,
+    isMoonView: boolean
+): { planets: Partial<Planet>[], research: Record<number, number> } | null {
+    const marker = 'createImperiumHtml';
+    for (let at = html.indexOf(marker); at !== -1; at = html.indexOf(marker, at + marker.length)) {
+        const data = extractJsonObject(html, at);
+        if (!Array.isArray(data?.planets) || data.planets.length === 0 || !data.groups) continue;
+
+        const result = parseAjaxEmpireJson(data, isMoonView);
+        // The page lists every researched lifeform tech, not only the selected ones: keep the known setup
+        result.planets.forEach(planet => { delete planet.lifeformSetup; });
+        return result;
+    }
+    return null;
+}
+
 export function parseAjaxEmpireJson(
     ajaxData: any,
     isMoonView: boolean
@@ -807,7 +862,7 @@ export function parseAjaxEmpireJson(
             type: isMoonView ? 'moon' : 'planet',
             name: p.name,
             coords: p.coordinates ? p.coordinates.replace(/[\[\]]/g, '') : undefined,
-            diameter: p.diameter ? parseInt(p.diameter.replace(/\D/g, '')) : undefined,
+            diameter: p.diameter ? parseInt(String(p.diameter).replace(/\D/g, '')) : undefined,
             fieldsUsed: p.fieldUsed ? parseInt(p.fieldUsed) : undefined,
             fieldsTotal: p.fieldMax ? parseInt(p.fieldMax) : undefined,
             ships: {},
@@ -849,11 +904,15 @@ export function parseAjaxEmpireJson(
 
         // Parse temperature (e.g., "-7°C to 33°C")
         if (p.temperature) {
-            const temps = p.temperature.match(/(-?\d+)/g);
+            const temps = String(p.temperature).match(/(-?\d+)/g);
             if (temps && temps.length >= 2) {
                 planet.tempMin = parseInt(temps[0]);
                 planet.tempMax = parseInt(temps[1]);
             }
+        }
+        if (planet.tempMax === undefined && !isMoonView && p.db_par2 !== undefined && !isNaN(Number(p.db_par2))) {
+            planet.tempMin = Number(p.db_par2);
+            planet.tempMax = planet.tempMin + 40;
         }
 
         // Map supply levels (Mine levels, storages)
@@ -1010,10 +1069,9 @@ export function parseAjaxEmpireJson(
                     .replace(/&quot;/g, '"')
                     .replace(/&#43;/g, '+');
                 
-                const restTimeMatch = decodedHtml.match(/class="restTime"[^>]*>Time remaining:\s*([^<]+)/i) || 
-                                      decodedHtml.match(/Time remaining:\s*([^<]+)/i);
-                if (restTimeMatch) {
-                    timeRemaining = restTimeMatch[1].trim();
+                const restTime = extractItemRestTime(decodedHtml);
+                if (restTime) {
+                    timeRemaining = restTime;
                     const secondsRemaining = parseOgameTime(timeRemaining);
                     if (secondsRemaining > 0) {
                         expiryTimestamp = Date.now() + (secondsRemaining * 1000);

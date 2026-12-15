@@ -295,6 +295,23 @@ function publishGameLocaleBridge() {
     } catch {}
 }
 
+// Hourly production of the displayed planet, read from the game's own resource bar (0 requests)
+window.addEventListener('ogame-nexus-request-production', () => {
+    try {
+        document.documentElement.removeAttribute('data-nexus-production');
+        // @ts-ignore - global of the game page
+        const resources = typeof resourcesBar !== 'undefined' ? resourcesBar?.resources : null;
+        if (!resources) return;
+        const hourly = (name: string) =>
+            (Number(resources[name]?.baseProduction || 0) + Number(resources[name]?.production || 0)) * 3600;
+        document.documentElement.setAttribute('data-nexus-production', JSON.stringify({
+            metal: hourly('metal'),
+            crystal: hourly('crystal'),
+            deuterium: hourly('deuterium')
+        }));
+    } catch {}
+});
+
 publishGameLocaleBridge();
 window.addEventListener('ogame-nexus-request-game-loca', () => {
     publishGameLocaleBridge();

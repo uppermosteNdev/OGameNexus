@@ -30,6 +30,13 @@ const NEXUS_GUARD_DECLARATION: OGameRequestGuard.Declaration = {
       reason: 'Daily import/export item status once per server day on login bootstrap or manual sync'
     },
 
+    {
+      page: 'standalone',
+      component: 'empire',
+      action: null,
+      reason: 'Empire view (Commander), only when accountInfo returns no planets, on login bootstrap or manual sync'
+    },
+
     // 2. Inventory (fetched once on login bootstrap or manual sync; maintained passively via Shop AJAX & DOM)
     {
       page: 'ingame',
@@ -161,11 +168,14 @@ export async function getGuard(): Promise<OGameRequestGuard.Guard> {
  * The guard strictly enforces now() - loadedAt <= 3000ms. We use 2200ms for a robust margin
  * so in-flight async operations do not breach the 3.0s deadline.
  */
+// The guard counts its 3 s window from its own start, not from the navigation start
+const scriptLoadedAt = typeof performance !== 'undefined' ? performance.now() : 0;
+
 export function isPageLoadValid(): boolean {
   if (typeof performance === 'undefined' || typeof performance.now !== 'function') {
     return false;
   }
-  return performance.now() < 2200;
+  return performance.now() - scriptLoadedAt < 2200;
 }
 
 /**

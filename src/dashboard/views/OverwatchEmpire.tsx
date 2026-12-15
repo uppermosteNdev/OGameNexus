@@ -47,6 +47,7 @@ import { db } from '../../db';
 import { calculateEmpireProduction } from '../../utils/amortizationCalc';
 import { calculateAccountResearchScore } from '../../utils/researchTimeCalc';
 import { cleanUniverseId } from '../../utils/universe';
+import { hasServerProduction } from '../../utils/production';
 import { fetchPlayerHighscores } from '../../utils/ogameHighscores';
 import { getPlayerClassName, SupportedLanguage, getCurrentLanguage } from '../../i18n/gameData';
 import { useTranslation } from '../../i18n';
@@ -720,7 +721,7 @@ export const OverwatchEmpire: React.FC<OverwatchEmpireProps> = ({
                     cmSum += cm;
                     dmSum += dm;
                     localMines += (mm + cm + dm);
-                    if (p.production) {
+                    if (hasServerProduction(p)) {
                       mH += (p.production.metal || 0);
                       cH += (p.production.crystal || 0);
                       dH += (p.production.deuterium || 0);
@@ -733,7 +734,7 @@ export const OverwatchEmpire: React.FC<OverwatchEmpireProps> = ({
                     if (calcResults?.planets) {
                       localPlanets.forEach(p => {
                         if (!p || p.type === 'moon') return;
-                        const hasServerProd = Boolean(p.production && (Number(p.production.metal) > 0 || Number(p.production.crystal) > 0 || Number(p.production.deuterium) > 0));
+                        const hasServerProd = hasServerProduction(p);
                         if (!hasServerProd) {
                           const pData = calcResults.planets[p.id];
                           if (pData?.total) {
