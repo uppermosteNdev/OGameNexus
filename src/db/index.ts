@@ -140,6 +140,8 @@ export interface InventoryItem {
 }
 
 export interface ImportExportInfo {
+    playerId?: string;
+    universe?: string;
     name?: string;
     rarity?: string;
     itemText?: string;
@@ -302,6 +304,7 @@ export interface DebrisHarvest {
 export interface CombatReport {
     messageId: string; // Unique ID from data-msg-id
     playerId: string; // Link to account
+    universe?: string; // Universe ID (e.g. "s283-en") for multi-universe scoping
     timestamp: number; // Unix timestamp from data-raw-timestamp
     coords: string; // From data-raw-coords
     winner: string; // "attacker", "defender", "none"
@@ -325,7 +328,7 @@ export interface CombatReport {
     moonChance?: number;
     isAcs: boolean;
     isExpedition: boolean;
-    expeditionAttackType?: "pirates" | "aliens" | null;
+    expeditionAttackType?: number | "pirates" | "aliens" | null;
     isAnomaly?: boolean;
     anomalyId?: number;
     anomalyName?: string;
@@ -388,6 +391,7 @@ export interface AnomalyMission {
 
     waves: AnomalyWaveReceipt[];
     totalClaimedLithium: number;
+    cashbackLithium?: number;
     totalClaimedMsu: number;
 
     debrisHarvests?: AnomalyDebrisReceipt[];
@@ -933,6 +937,16 @@ export class OGNexusDB extends Dexie {
             orionScans: '++id, universe, playerId, timestamp, [universe+playerId], scanLevel'
         });
 
+        // Version 45 adds universe and [universe+playerId] indexes to combatReports (zero-copy, keeps messageId PK)
+        this.version(45).stores({
+            combatReports: 'messageId, playerId, universe, [universe+playerId], timestamp, coords, winner, anomalyId'
+        });
+
+        // Allow open tabs/workers to yield cleanly when an extension update bumps the schema
+        this.on('versionchange', () => {
+            this.close();
+        });
+
         // Seed data for new database installations
         this.on('populate', () => {
             this.seedKnowledge();
@@ -1250,7 +1264,7 @@ export async function deleteTacticalNoteFromDB(noteKey: string): Promise<void> {
     await db.tacticalNotes.delete(noteKey);
 }
 
-export async function saveScannedAnomalyToDB(record: ScannedAnomalyRecord): Promise<void> {
+export async function saveScannedAnomalyToDB(record: ScannedAnomalyRecord): Promise<boolean> {
     try {
         const cleanUni = cleanUniverseId(record.universe);
         const cleanedRecord: ScannedAnomalyRecord = {
@@ -1263,12 +1277,36 @@ export async function saveScannedAnomalyToDB(record: ScannedAnomalyRecord): Prom
             .first();
 
         if (existing && existing.id) {
+            const sameCore =
+                existing.name === cleanedRecord.name &&
+                existing.level === cleanedRecord.level &&
+                existing.stars === cleanedRecord.stars &&
+                existing.category === cleanedRecord.category &&
+                existing.environment === cleanedRecord.environment &&
+                existing.targetCoords === cleanedRecord.targetCoords &&
+                existing.waves === cleanedRecord.waves &&
+                existing.lithiumCost === cleanedRecord.lithiumCost &&
+                existing.metal === cleanedRecord.metal &&
+                existing.crystal === cleanedRecord.crystal &&
+                existing.deuterium === cleanedRecord.deuterium &&
+                existing.totalPossibleMsu === cleanedRecord.totalPossibleMsu &&
+                (existing.shipsMsu || 0) === (cleanedRecord.shipsMsu || 0) &&
+                (existing.originCoords || '') === (cleanedRecord.originCoords || '') &&
+                (existing.playerId || '') === (cleanedRecord.playerId || '') &&
+                (existing.items?.length || 0) === (cleanedRecord.items?.length || 0);
+
+            if (sameCore && Math.abs((existing.scannedAt || 0) - (cleanedRecord.scannedAt || 0)) < 300_000) {
+                return false;
+            }
             await db.scannedAnomalies.update(existing.id, cleanedRecord);
+            return true;
         } else {
             await db.scannedAnomalies.add(cleanedRecord);
+            return true;
         }
     } catch (err) {
         console.error('OGame Nexus: Error saving scanned anomaly to DB', err);
+        return false;
     }
 }
 

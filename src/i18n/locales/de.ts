@@ -276,7 +276,7 @@ export const de: LocaleTranslations = {
     },
     changelog: {
         title: "System Aktualisiert",
-        versionBadge: "v1.3.4",
+        versionBadge: "v1.3.5",
         telemetryReport: "OGAME NEXUS KOMMANDODECK TELEMETRIE-BERICHT",
         dataPreservedNotice: "Deine Planeteneinstellungen, erfassten Telemetriedaten und Überwachungsverläufe wurden bei diesem Update sicher beibehalten.",
         acknowledge: "Bestätigen",

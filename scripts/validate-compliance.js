@@ -435,7 +435,7 @@ if (forbiddenPerms.length === 0 && forbiddenHosts.length === 0) {
 const wranglerPath = path.join(rootDir, 'nexus-sync-worker', 'wrangler.jsonc');
 if (fs.existsSync(wranglerPath)) {
   const wranglerRaw = fs.readFileSync(wranglerPath, 'utf8');
-  const hasCommittedSecret = /"(SERVER_PEPPER|EXTENSION_SECRET|MASTER_ADMIN_SECRET)"\s*:/.test(wranglerRaw);
+  const hasCommittedSecret = /"(SERVER_PEPPER|LEGACY_SERVER_PEPPER|EXTENSION_SECRET|MASTER_ADMIN_SECRET|GOOGLE_CLIENT_SECRET|AUTH_TOKEN_PEPPER)"\s*:/.test(wranglerRaw);
   if (hasCommittedSecret) {
     fail('Worker Secrets Leak', 'Secrets must be managed via `wrangler secret put`, not committed in wrangler.jsonc', 'nexus-sync-worker/wrangler.jsonc', 1);
   } else {

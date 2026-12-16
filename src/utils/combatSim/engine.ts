@@ -780,9 +780,9 @@ export class NexuSimEngine {
             }
         } else {
             // Standard ship drive mappings
-            if (base.speed >= 10000 && (unitId === 206 || unitId === 207 || unitId === 213 || unitId === 215 || unitId === 218 || unitId === 219)) {
+            if (unitId === 207 || unitId === 213 || unitId === 214 || unitId === 215 || unitId === 218 || unitId === 219) {
                 driveBonus = 0.30 * hyperspace;
-            } else if (unitId === 205 || unitId === 208) {
+            } else if (unitId === 205 || unitId === 206 || unitId === 208) {
                 driveBonus = 0.20 * impulse;
             } else {
                 driveBonus = 0.10 * combustion;

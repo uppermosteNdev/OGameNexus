@@ -275,7 +275,7 @@ export const es: LocaleTranslations = {
     },
     "changelog": {
         "title": "Sistema actualizado",
-        "versionBadge": "v1.3.4",
+        "versionBadge": "v1.3.5",
         "telemetryReport": "INFORME DE TELEMETRÍA DEL PUENTE DE MANDO DE OGAME NEXUS",
         "dataPreservedNotice": "Tus configuraciones planetarias, telemetría cosechada e historiales se han conservado de forma segura durante esta actualización.",
         "acknowledge": "Entendido",

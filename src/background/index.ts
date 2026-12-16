@@ -10,10 +10,66 @@ import { getOverwatchApiUrl, fetchOverwatch, getStoredOverwatchConfig } from "..
 import { cleanUniverseId, isSameUniverse } from "../utils/universe";
 import { calculateAccountResearchScore } from "../utils/researchTimeCalc";
 import { fetchPlayerHighscores } from "../utils/ogameHighscores";
-import { recalculateAnomalyMissionLosses, recalculateAllAnomalyMissionLosses } from "../utils/anomalyCombat";
+import { recalculateAnomalyMissionLosses, recalculateAllAnomalyMissionLosses, evaluatePlayerCombatOutcome } from "../utils/anomalyCombat";
 import { IS_EXTENSION_DISABLED } from "../config/killSwitch";
+import { ALLY_OVERWATCH_ENABLED } from "../config/overwatchTestingConfig";
 import { fetchPublicApi, fetchExternal } from "../utils/networkGuard";
 import { FLYABLE_SHIP_IDS } from "../utils/shipNameResolver";
+import { isGenericOrionMissionName, resolveCanonicalOrionMissionName } from "../i18n/orionMissions";
+import {
+    markCloudSyncDirty,
+    triggerAutoCloudSyncEntryCheck,
+    runManualCloudSyncAll,
+    getDirtyQueueStats,
+    flushDirtySyncQueue,
+    resumePendingCloudSyncOnStartup,
+} from "./cloudSyncScheduler";
+
+async function lookupScannedMissionName(
+    universe: string | null | undefined,
+    anomalyId: string
+): Promise<string | null> {
+    try {
+        const cleanUni = cleanUniverseId(universe || '');
+        if (cleanUni) {
+            const byPair = await db.scannedAnomalies
+                .where('[universe+anomalyId]')
+                .equals([cleanUni, anomalyId])
+                .first();
+            if (byPair?.name && !isGenericOrionMissionName(byPair.name)) {
+                return byPair.name;
+            }
+        }
+        const byId = await db.scannedAnomalies.where('anomalyId').equals(anomalyId).first();
+        if (byId?.name && !isGenericOrionMissionName(byId.name) && (!cleanUni || isSameUniverse(byId.universe, cleanUni))) {
+            return byId.name;
+        }
+    } catch {
+        // Non-critical name enrichment fallback
+    }
+    return null;
+}
+
+async function resolveSyncUniverse(
+    sender: chrome.runtime.MessageSender | undefined,
+    playerId?: string | null,
+    explicitUniverse?: string | null
+): Promise<string> {
+    if (explicitUniverse && explicitUniverse !== 'unknown') return cleanUniverseId(explicitUniverse);
+    if (sender?.tab?.url) {
+        try {
+            const host = new URL(sender.tab.url).hostname;
+            if (host.includes('ogame.gameforge.com')) return cleanUniverseId(host);
+        } catch {}
+    }
+    if (playerId) {
+        try {
+            const acc = await db.accounts.get(String(playerId));
+            if (acc?.universe) return cleanUniverseId(acc.universe);
+        } catch {}
+    }
+    return '';
+}
 
 // Auto-heal / normalize any legacy or uncleaned debris harvests on extension launch
 async function normalizeDebrisHarvestsOnStartup() {
@@ -66,6 +122,43 @@ async function normalizeDebrisHarvestsOnStartup() {
 }
 if (!IS_EXTENSION_DISABLED) {
     normalizeDebrisHarvestsOnStartup();
+}
+
+// Lazily tag untagged legacy combat reports with their account's universe when unambiguous
+async function normalizeCombatReportsOnStartup() {
+    try {
+        const accounts = await db.accounts.toArray();
+        if (accounts.length === 0) return;
+
+        // Only backfill rows whose playerId unambiguously maps to a single universe
+        const pidToUnis = new Map<string, Set<string>>();
+        for (const acc of accounts) {
+            const pid = String(acc.playerId || '').trim();
+            const uni = cleanUniverseId(acc.universe || '');
+            if (!pid || !uni) continue;
+            if (!pidToUnis.has(pid)) pidToUnis.set(pid, new Set());
+            pidToUnis.get(pid)!.add(uni);
+        }
+
+        const updates: any[] = [];
+        const untagged = await db.combatReports.filter((c) => !c.universe).limit(2000).toArray();
+        for (const c of untagged) {
+            const pid = String(c.playerId || '').trim();
+            const uniSet = pidToUnis.get(pid);
+            if (uniSet && uniSet.size === 1) {
+                const resolvedUni = Array.from(uniSet)[0];
+                updates.push({ ...c, universe: resolvedUni });
+            }
+        }
+        if (updates.length > 0) {
+            await db.combatReports.bulkPut(updates);
+        }
+    } catch (e) {
+        console.warn('OGame Nexus: Note during combat report normalization', e);
+    }
+}
+if (!IS_EXTENSION_DISABLED) {
+    normalizeCombatReportsOnStartup();
 }
 
 // Auto-heal / normalize any legacy or uncleaned spied planets on extension launch
@@ -326,6 +419,9 @@ async function computeFastHash(str: string): Promise<string> {
 }
 
 export async function autoSyncEmpireToOverwatch(playerId: string, force = false) {
+    if (!ALLY_OVERWATCH_ENABLED) {
+        return { success: false, disabled: true, reason: 'overwatch_disabled' };
+    }
     try {
         const account = await db.accounts.get(playerId) || (typeof playerId === 'string' ? await db.accounts.get(Number(playerId)) : await db.accounts.get(String(playerId)));
         if (!account) return { success: false, reason: 'no_account' };
@@ -715,6 +811,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "OVERWATCH_SYNC_GALAXY" || message.action === "OVERWATCH_SYNC_GALAXY") {
+        if (!ALLY_OVERWATCH_ENABLED) {
+            sendResponse({ success: false, disabled: true, reason: "overwatch_disabled" });
+            return;
+        }
         (async () => {
             try {
                 const config = await getStoredOverwatchConfig(message.data?.universeId, message.data?.ownPlayerId);
@@ -743,6 +843,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "OVERWATCH_FORCE_SYNC_EMPIRE" || message.action === "OVERWATCH_FORCE_SYNC_EMPIRE") {
+        if (!ALLY_OVERWATCH_ENABLED) {
+            sendResponse({ success: false, disabled: true, reason: "overwatch_disabled" });
+            return;
+        }
         (async () => {
             try {
                 const playerId = message.playerId || message.data?.playerId;
@@ -760,6 +864,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "OVERWATCH_AUTO_SYNC_EMPIRE" || message.action === "OVERWATCH_AUTO_SYNC_EMPIRE") {
+        if (!ALLY_OVERWATCH_ENABLED) {
+            sendResponse({ success: false, disabled: true, reason: "overwatch_disabled" });
+            return;
+        }
         (async () => {
             try {
                 const playerId = message.playerId || message.data?.playerId;
@@ -853,7 +961,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "SYNC_SESSION") {
-        const { account, planets, overview, supplies, facilities, controlCenterBuildings, production, activePlanetId, lifeformId, researches, lifeformSetup, lifeformExperience, lifeformBuildings, empire } = message.data;
+        const { account, planets, overview, supplies, shipyardShips, facilities, controlCenterBuildings, production, activePlanetId, lifeformId, researches, lifeformSetup, lifeformExperience, lifeformBuildings, empire } = message.data;
         const syncData = async () => {
             try {
                 if (account) {
@@ -1083,7 +1191,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             const resolvedDeutMine = resolveBuildingLevel(authSrc?.deuteriumMine, existing?.deuteriumMine, mainSupplies?.deuteriumMine, p?.deuteriumMine, (p as any)?.mines?.deuterium);
                             const resolvedSolarPlant = resolveBuildingLevel(authSrc?.solarPlant, existing?.solarPlant, mainSupplies?.solarPlant, p?.solarPlant);
                             const resolvedFusionReactor = resolveBuildingLevel(authSrc?.fusionReactor, existing?.fusionReactor, mainSupplies?.fusionReactor, p?.fusionReactor);
-                            const resolvedSolarSatellites = resolveBuildingLevel(authSrc?.solarSatellites, existing?.solarSatellites, mainSupplies?.solarSatellites, p?.solarSatellites);
+                            const resolvedSolarSatellites = (isMainPlanet && shipyardShips?.[212] !== undefined)
+                                ? Math.max(0, Number(shipyardShips[212]) || 0)
+                                : resolveBuildingLevel(authSrc?.solarSatellites, existing?.solarSatellites, mainSupplies?.solarSatellites, p?.solarSatellites);
 
                             const resolvedMetalStorage = resolveBuildingLevel(authSrc?.metalStorage, existing?.metalStorage, mainSupplies?.metalStorage, p?.metalStorage, (p as any)?.storage?.metal);
                             const resolvedCrystalStorage = resolveBuildingLevel(authSrc?.crystalStorage, existing?.crystalStorage, mainSupplies?.crystalStorage, p?.crystalStorage, (p as any)?.storage?.crystal);
@@ -1107,22 +1217,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             //   clear cleanly to 0 instead of sticking forever and double-counting with flying fleets.
                             // - On partial DOM scrapes, keep non-destructive guard so Overview/Supplies never wipe ships.
                             const hasIncomingShips = empirePlanet?.ships !== undefined && typeof empirePlanet.ships === 'object';
-                            const resolvedShips = hasIncomingShips && (isAuthServer || Object.keys(empirePlanet.ships).length > 0)
+                            let resolvedShips = hasIncomingShips && (isAuthServer || Object.keys(empirePlanet.ships).length > 0)
                                 ? empirePlanet.ships
                                 : existing?.ships;
+                            if (isMainPlanet && shipyardShips && typeof shipyardShips === 'object') {
+                                resolvedShips = {
+                                    ...(resolvedShips || {}),
+                                    ...shipyardShips,
+                                };
+                            }
 
                             const hasIncomingDefenses = empirePlanet?.defenses !== undefined && typeof empirePlanet.defenses === 'object';
                             const resolvedDefenses = hasIncomingDefenses && (isAuthServer || Object.keys(empirePlanet.defenses).length > 0)
                                 ? empirePlanet.defenses
                                 : existing?.defenses;
 
-                            const resolvedCrawlers = (isMainPlanet && supplies?.crawlers !== undefined)
-                                ? supplies.crawlers
-                                : (empirePlanet?.crawlers !== undefined
-                                    ? empirePlanet.crawlers
-                                    : (isAuthServer && hasIncomingShips
-                                        ? (resolvedShips?.[217] ?? (resolvedShips as any)?.['217'] ?? 0)
-                                        : (empirePlanet?.ships?.[217] ?? (empirePlanet?.ships as any)?.['217'] ?? existing?.ships?.[217] ?? (existing?.ships as any)?.['217'] ?? existing?.crawlers ?? 0)));
+                            const resolvedCrawlers = (isMainPlanet && shipyardShips?.[217] !== undefined)
+                                ? Math.max(0, Number(shipyardShips[217]) || 0)
+                                : ((isMainPlanet && supplies?.crawlers !== undefined)
+                                    ? supplies.crawlers
+                                    : (empirePlanet?.crawlers !== undefined
+                                        ? empirePlanet.crawlers
+                                        : (isAuthServer && hasIncomingShips
+                                            ? (resolvedShips?.[217] ?? (resolvedShips as any)?.['217'] ?? 0)
+                                            : (empirePlanet?.ships?.[217] ?? (empirePlanet?.ships as any)?.['217'] ?? existing?.ships?.[217] ?? (existing?.ships as any)?.['217'] ?? existing?.crawlers ?? 0))));
 
                             const updateData: any = cleanObject({
                                 ...p,
@@ -1362,9 +1480,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     await broadcastEmpireDataUpdated(String(account.playerId));
 
                     // Auto-sync empire to Overwatch Alliance Hub (non-blocking)
-                    autoSyncEmpireToOverwatch(account.playerId).catch(e => {
-                        console.warn("OGame Nexus: Auto empire sync error:", e);
-                    });
+                    if (ALLY_OVERWATCH_ENABLED) {
+                        autoSyncEmpireToOverwatch(account.playerId).catch(e => {
+                            console.warn("OGame Nexus: Auto empire sync error:", e);
+                        });
+                    }
                 }
             } catch (err) {
                 console.error("OGame Nexus: Background sync error", err);
@@ -1409,6 +1529,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             nextShips[id] = cnt;
                         }
                     });
+                }
+                if (!nextShips[212] && (match.solarSatellites || 0) > 0) {
+                    nextShips[212] = Number(match.solarSatellites);
+                }
+                if (!nextShips[217] && (match.crawlers || 0) > 0) {
+                    nextShips[217] = Number(match.crawlers);
                 }
 
                 // Apply authoritative flyable ship counts from passive Fleet Dispatch DOM scrape (sparse positive map)
@@ -1476,6 +1602,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     }
                     if (toUpdate.length > 0) {
                         await db.expeditions.bulkPut(toUpdate);
+                    }
+                    if (newExpeditions.length > 0 || toUpdate.length > 0) {
+                        const changedIds = [...newExpeditions, ...toUpdate].map((e: any) => e.messageId).filter(Boolean);
+                        const uni = await resolveSyncUniverse(sender, playerId);
+                        if (uni && changedIds.length > 0) {
+                            markCloudSyncDirty({ universe: uni, playerId, category: 'expeditions', ids: changedIds });
+                        }
                     }
 
                     sendResponse({ success: true, data: finalResults, newCount: newExpeditions.length });
@@ -1580,32 +1713,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (message.type === "GET_TODAY_COMBAT_STATS") {
         const playerId = String(message.data.playerId).trim();
+        const reqUniverse = cleanUniverseId(message.data.universe || sender?.tab?.url || '');
         (async () => {
             try {
                 const now = new Date();
                 const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
 
+                const account =
+                    (await db.accounts.get(playerId)) ||
+                    (!isNaN(Number(playerId)) ? await db.accounts.get(Number(playerId) as any) : undefined);
+                const activeUni = reqUniverse || cleanUniverseId(account?.universe || '');
+
                 const todayCombats = await db.combatReports
                     .where('timestamp')
                     .aboveOrEqual(startOfDay)
-                    .filter(c => String(c.playerId).trim() === playerId)
+                    .filter(c => String(c.playerId).trim() === playerId && (!activeUni || !c.universe || isSameUniverse(c.universe, activeUni)))
                     .toArray();
+                const playerName = account?.playerName?.trim() || '';
 
-                const account = await db.accounts.get(playerId);
-                const playerName = account?.playerName?.toLowerCase() || '';
+                const [userPlanets, ratesSetting] = await Promise.all([
+                    db.planets.filter(p => String(p.playerId || '').trim() === playerId).toArray(),
+                    db.settings.get('conversion_rates')
+                ]);
+                const ownedPlanetCoords = userPlanets
+                    .map(p => String(p.coords || '').replace(/[\[\]]/g, '').trim())
+                    .filter(Boolean);
 
                 const totals = { metal: 0, crystal: 0, deuterium: 0, damageDealt: 0, debrisGenerated: 0 };
                 todayCombats.forEach(combat => {
-                    if (combat.isExpedition) return;
+                    if (combat.isExpedition || String(combat.coords || '').trim().endsWith(':16')) return;
+                    if (combat.isAnomaly || combat.anomalyId) return;
 
-                    const isAttacker = combat.attackerName && combat.attackerName.toLowerCase() === playerName;
-                    if (isAttacker) {
+                    const ev = evaluatePlayerCombatOutcome(
+                        combat,
+                        playerId,
+                        playerName,
+                        ownedPlanetCoords,
+                        ratesSetting || undefined
+                    );
+                    if (ev.playerSide === 'attacker') {
                         totals.damageDealt += combat.defenderLosses || 0;
                         totals.metal += combat.loot?.metal || 0;
                         totals.crystal += combat.loot?.crystal || 0;
                         totals.deuterium += combat.loot?.deuterium || 0;
+                        totals.debrisGenerated += (combat.debris?.metal || 0) + (combat.debris?.crystal || 0) + (combat.debris?.deuterium || 0);
                     }
-                    totals.debrisGenerated += (combat.debris?.metal || 0) + (combat.debris?.crystal || 0) + (combat.debris?.deuterium || 0);
                 });
 
                 sendResponse({ success: true, totals });
@@ -1673,6 +1825,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                     if (newDiscoveries.length > 0) {
                         await db.lifeformDiscoveries.bulkPut(newDiscoveries);
+                        const changedIds = newDiscoveries.map((d: any) => d.messageId).filter(Boolean);
+                        const uni = await resolveSyncUniverse(sender, playerId);
+                        if (uni && changedIds.length > 0) {
+                            markCloudSyncDirty({ universe: uni, playerId, category: 'discoveries', ids: changedIds });
+                        }
 
                         // Passively increment cached species XP in db.accounts from newly tracked discovery messages (0 server calls)
                         const xpDeltas = new Map<number, number>();
@@ -1755,33 +1912,78 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const universe = String(message.universe || message.data?.universe || '').trim();
         (async () => {
             try {
+                const account = playerId
+                    ? ((await db.accounts.get(playerId)) || (!isNaN(Number(playerId)) ? await db.accounts.get(Number(playerId) as any) : undefined))
+                    : undefined;
+                const playerName = account?.playerName ? String(account.playerName).trim() : '';
+                const playerNameLower = playerName.toLowerCase();
+
                 const results = await db.expeditions
                     .filter(exp => String(exp.playerId).trim() === playerId)
                     .toArray();
                 const lifeforms = await db.lifeformDiscoveries
                     .filter(lf => String(lf.playerId).trim() === playerId)
                     .toArray();
+                const activeUni = universe ? cleanUniverseId(universe) : '';
                 const allCombats = await db.combatReports.toArray();
                 const combats = allCombats.filter(c => {
-                    if (!c.playerId) {
-                        c.playerId = playerId;
-                        db.combatReports.put(c);
-                        return true;
+                    if (activeUni && c.universe && !isSameUniverse(c.universe, activeUni)) {
+                        return false;
                     }
-                    return String(c.playerId).trim() === playerId;
+                    const cPid = c.playerId ? String(c.playerId).trim() : '';
+                    if (cPid) {
+                        return !playerId || cPid === playerId;
+                    }
+                    if (!playerNameLower) return false;
+                    return c.attackerName?.toLowerCase().trim() === playerNameLower ||
+                           c.defenderName?.toLowerCase().trim() === playerNameLower;
                 });
                 const debrisHarvests = await db.debrisHarvests
                     .filter(d => String(d.playerId).trim() === playerId && isSameUniverse(d.universe, universe))
                     .toArray();
+
+                const userPlanets = await db.planets
+                    .filter(p => !playerId || String(p.playerId || '').trim() === playerId)
+                    .toArray();
+                const userPlanetCoords = new Set<string>(
+                    userPlanets
+                        .map(p => (p.coords || '').replace(/[\[\]]/g, '').trim())
+                        .filter(Boolean)
+                );
+
                 const allAnomalyMissions = await db.anomalyMissions.toArray();
                 const anomalyMissions = allAnomalyMissions.filter(m => {
                     const mPid = m.playerId ? String(m.playerId).trim() : '';
                     const mUni = m.universe ? cleanUniverseId(m.universe) : '';
-                    if (playerId && mPid && mPid !== 'unknown' && mPid !== playerId) return false;
-                    if (universe && mUni && !isSameUniverse(mUni, universe)) return false;
+                    if (mPid && mPid !== 'unknown') {
+                        if (playerId && mPid !== playerId) return false;
+                    }
+                    if (mUni && activeUni) {
+                        if (!isSameUniverse(mUni, activeUni)) return false;
+                    }
+                    if (!mPid || mPid === 'unknown' || !mUni) {
+                        if (m.originCoords) {
+                            const cleanOrigin = m.originCoords.replace(/[\[\]]/g, '').trim();
+                            if (!userPlanetCoords.has(cleanOrigin)) return false;
+                        } else {
+                            return false;
+                        }
+                    }
                     return true;
                 });
-                sendResponse({ success: true, expeditions: results, lifeforms, combats, debrisHarvests, anomalyMissions });
+                const ratesSetting = await db.settings.get('conversion_rates');
+                sendResponse({
+                    success: true,
+                    playerId,
+                    playerName,
+                    ownedPlanetCoords: Array.from(userPlanetCoords),
+                    rates: ratesSetting || { metal: 3, crystal: 2, deuterium: 1 },
+                    expeditions: results,
+                    lifeforms,
+                    combats,
+                    debrisHarvests,
+                    anomalyMissions
+                });
             } catch (err) {
                 console.error("OGame Nexus: Error fetching analytics", err);
                 sendResponse({ success: false, error: String(err) });
@@ -1876,6 +2078,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
  
                 if (newHarvests.length > 0) {
                     await db.debrisHarvests.bulkPut(newHarvests);
+                    const debrisPushUni = await resolveSyncUniverse(sender, strPid, cleanUni);
+                    if (debrisPushUni && strPid) {
+                        const dirtyKeys = newHarvests.map((h: any) => h.harvestKey).filter(Boolean);
+                        if (dirtyKeys.length > 0) {
+                            markCloudSyncDirty({ universe: debrisPushUni, playerId: strPid, category: 'debris', ids: dirtyKeys });
+                        }
+                    }
                 }
 
                 // Correlate Reaper Debris harvests with active/recorded Project Orion Anomaly Missions
@@ -1930,6 +2139,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                     netProfitMsu,
                                     msuPerLithium
                                 });
+                                const debrisSyncUni = await resolveSyncUniverse(sender, candidate.playerId, candidate.universe);
+                                if (debrisSyncUni && candidate.playerId) {
+                                    markCloudSyncDirty({ universe: debrisSyncUni, playerId: candidate.playerId, category: 'anomalies', ids: [candidate.id] });
+                                }
                                 console.log(`[OGame Nexus] Correlated Reaper Debris #${harvest.messageId} (+${msuVal.toLocaleString()} MSU) to Anomaly Mission #${candidate.id}`);
                             }
                         }
@@ -2244,7 +2457,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         (async () => {
             try {
                 if (message.payload) {
-                    await saveScannedAnomalyToDB(message.payload);
+                    const changed = await saveScannedAnomalyToDB(message.payload);
+                    if (changed && message.payload.playerId && message.payload.anomalyId) {
+                        const uni = await resolveSyncUniverse(sender, message.payload.playerId, message.payload.universe);
+                        if (uni) {
+                            markCloudSyncDirty({
+                                universe: uni,
+                                playerId: message.payload.playerId,
+                                category: 'anomalies',
+                                scannedIds: [String(message.payload.anomalyId)],
+                            });
+                        }
+                    }
                 }
                 sendResponse({ success: true });
             } catch (err) {
@@ -2260,13 +2484,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             try {
                 const records = Array.isArray(message.records) ? message.records : [];
                 let synced = 0;
+                const touchedAccounts = new Map<string, { uni: string; pid: string; scannedIds: string[] }>();
                 for (const raw of records) {
                     if (!raw || !raw.anomalyId) continue;
                     const { id: _dropId, ...rest } = raw;
-                    await saveScannedAnomalyToDB(rest);
+                    const changed = await saveScannedAnomalyToDB(rest);
+                    if (changed && rest.universe && rest.playerId) {
+                        const u = cleanUniverseId(rest.universe);
+                        const accKey = `${u}:${rest.playerId}`;
+                        const cur = touchedAccounts.get(accKey) || { uni: u, pid: String(rest.playerId), scannedIds: [] };
+                        cur.scannedIds.push(String(raw.anomalyId));
+                        touchedAccounts.set(accKey, cur);
+                    }
                     synced++;
                 }
                 const backfilledScans = await backfillOrionScansFromScannedAnomalies(true);
+                for (const acc of touchedAccounts.values()) {
+                    markCloudSyncDirty({
+                        universe: acc.uni,
+                        playerId: acc.pid,
+                        category: 'anomalies',
+                        scannedIds: acc.scannedIds,
+                        includeAnomaliesExtras: backfilledScans > 0,
+                    });
+                }
                 sendResponse({ success: true, synced, backfilledScans });
             } catch (err) {
                 console.warn('OGame Nexus: Error in SYNC_SCANNED_ANOMALIES_BATCH', err);
@@ -2280,16 +2521,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         (async () => {
             try {
                 const payload = message.payload || {};
+                const scanTs = Number(payload.timestamp) || Date.now();
                 const saved = await saveOrionScanToDB({
                     universe: String(payload.universe || ''),
                     playerId: String(payload.playerId || ''),
-                    timestamp: Number(payload.timestamp) || Date.now(),
+                    timestamp: scanTs,
                     scanLevel: Number(payload.scanLevel) || 0,
                     scanRange: Number(payload.scanRange) || 0,
                     scanCostLithium: Number(payload.scanCostLithium) || 0,
                     resultsCount: Number(payload.resultsCount) || 0,
                     source: 'indicator',
                 });
+                if (saved) {
+                    const uni = await resolveSyncUniverse(sender, payload.playerId, payload.universe);
+                    if (uni && payload.playerId) {
+                        markCloudSyncDirty({
+                            universe: uni,
+                            playerId: payload.playerId,
+                            category: 'anomalies',
+                            orionTimestamps: [scanTs],
+                        });
+                    }
+                }
                 sendResponse({ success: true, saved });
             } catch (err) {
                 console.warn('OGame Nexus: Error in LOG_ORION_SCAN', err);
@@ -2432,11 +2685,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         (async () => {
             try {
                 let playerId = String(message.playerId || '').trim();
+                const activeUni = message.universe ? cleanUniverseId(String(message.universe)) : '';
                 let account = playerId ? await db.accounts.get(playerId) : undefined;
                 if (!account && playerId && !isNaN(Number(playerId))) {
                     account = await db.accounts.get(Number(playerId) as any);
                 }
-                if (!account) {
+                if (account && activeUni && account.universe && cleanUniverseId(account.universe) !== activeUni) {
+                    account = undefined;
+                }
+                if (!account && !activeUni) {
                     account = await db.accounts.orderBy('lastSeen').reverse().first() || await db.accounts.toCollection().last();
                 }
                 const targetPlayerId = account?.playerId || playerId;
@@ -2604,10 +2861,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         (async () => {
             try {
                 const { playerId, info } = message;
+                const reqUni = message.universe || info?.universe || '';
+                const cleanReqUni = reqUni ? cleanUniverseId(String(reqUni)) : '';
                 if (playerId && info) {
-                    const acc = await db.accounts.get(playerId);
+                    let acc = await db.accounts.get(playerId);
+                    if (!acc && !isNaN(Number(playerId))) {
+                        acc = await db.accounts.get(Number(playerId) as any);
+                    }
                     if (acc) {
-                        await db.accounts.update(playerId, { importExport: info });
+                        const accUni = acc.universe ? cleanUniverseId(acc.universe) : '';
+                        if (!cleanReqUni || !accUni || accUni === cleanReqUni) {
+                            const prevTs = acc.importExport?.lastUpdated || 0;
+                            const nextTs = info.lastUpdated || 0;
+                            if (!acc.importExport || nextTs >= prevTs) {
+                                await db.accounts.update(acc.playerId, { importExport: info });
+                            }
+                        }
                     }
                 }
                 sendResponse({ success: true });
@@ -2895,26 +3164,73 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         (async () => {
             combatTrackingLock = combatTrackingLock.then(async () => {
                 try {
+                    const account = await db.accounts.get(playerId);
+                    const combatUni = await resolveSyncUniverse(sender, playerId, account?.universe);
                     const messageIds = combats.map((c: any) => c.messageId);
                     const existingCombats = await db.combatReports.bulkGet(messageIds);
                     const newCombats: any[] = [];
+                    const upgradedCombats: any[] = [];
                     const finalResults: any[] = [];
 
                     combats.forEach((combat: any, index: number) => {
                         const existing = existingCombats[index];
                         if (!existing) {
-                            const newEntry = { ...combat, playerId, isNew: true };
+                            const newEntry = {
+                                ...combat,
+                                playerId,
+                                ...(combatUni ? { universe: combatUni } : {}),
+                                isNew: true,
+                            };
                             newCombats.push(newEntry);
                             finalResults.push(newEntry);
                         } else {
-                            finalResults.push({ ...existing, isNew: false });
+                            // Silently upgrade a lean cloud-pulled row if OGame just handed us the full raw report (no cloud push)
+                            const hasMoreRounds =
+                                Array.isArray(combat.rawCombatRounds) &&
+                                combat.rawCombatRounds.length > (existing.rawCombatRounds?.length || 0);
+                            const needsRawUpgrade =
+                                !existing.universe ||
+                                (!existing.rawResult && Boolean(combat.rawResult)) ||
+                                hasMoreRounds;
+
+                            if (needsRawUpgrade && (!existing.universe || !combatUni || isSameUniverse(existing.universe, combatUni))) {
+                                const upgraded = {
+                                    ...existing,
+                                    universe: existing.universe || combatUni || undefined,
+                                    rawFleets: combat.rawFleets && combat.rawFleets.length >= (existing.rawFleets?.length || 0) ? combat.rawFleets : existing.rawFleets,
+                                    rawCombatRounds: hasMoreRounds ? combat.rawCombatRounds : existing.rawCombatRounds,
+                                    rawResult: combat.rawResult || existing.rawResult,
+                                    attackerName:
+                                        existing.attackerName && existing.attackerName !== 'Unknown'
+                                            ? existing.attackerName
+                                            : combat.attackerName || existing.attackerName,
+                                    defenderName:
+                                        existing.defenderName && existing.defenderName !== 'Unknown'
+                                            ? existing.defenderName
+                                            : combat.defenderName || existing.defenderName,
+                                    isNew: false,
+                                };
+                                upgradedCombats.push(upgraded);
+                                finalResults.push(upgraded);
+                            } else {
+                                finalResults.push({ ...existing, isNew: false });
+                            }
                         }
                     });
+
+                    if (upgradedCombats.length > 0) {
+                        await db.combatReports.bulkPut(upgradedCombats);
+                    }
 
                     if (newCombats.length > 0) {
                         await db.combatReports.bulkAdd(newCombats);
 
-                        const account = await db.accounts.get(playerId);
+                        if (combatUni && playerId) {
+                            const dirtyCombatIds = newCombats.map((c: any) => c.messageId).filter(Boolean);
+                            if (dirtyCombatIds.length > 0) {
+                                markCloudSyncDirty({ universe: combatUni, playerId, category: 'combats', ids: dirtyCombatIds });
+                            }
+                        }
 
                         // Correlate Anomaly Combats with db.anomalyMissions (Project Orion)
                         for (const combat of newCombats) {
@@ -2925,10 +3241,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                                     if (existingMission) {
                                         const reportIds = existingMission.combatReportIds || [];
-                                        if (!reportIds.includes(combat.messageId)) {
-                                            reportIds.push(combat.messageId);
+                                        let healedName: string | undefined;
+                                        if (isGenericOrionMissionName(existingMission.name)) {
+                                            if (combat.anomalyName && !isGenericOrionMissionName(combat.anomalyName)) {
+                                                healedName = combat.anomalyName;
+                                            } else {
+                                                healedName = (await lookupScannedMissionName(existingMission.universe || account?.universe, missionIdStr)) || undefined;
+                                            }
+                                        }
+                                        if (!reportIds.includes(combat.messageId) || healedName) {
+                                            if (!reportIds.includes(combat.messageId)) reportIds.push(combat.messageId);
                                             const newTotalWaves = Math.max(existingMission.totalWaves || 1, reportIds.length);
                                             await db.anomalyMissions.update(missionIdStr, {
+                                                ...(healedName ? { name: healedName } : {}),
                                                 combatReportIds: reportIds,
                                                 totalWaves: newTotalWaves,
                                                 currentWave: existingMission.status === 'completed' ? newTotalWaves : Math.max(existingMission.currentWave || 1, reportIds.length),
@@ -2939,11 +3264,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                         await recalculateAnomalyMissionLosses(missionIdStr, playerId);
                                     } else {
                                         const isRescue = combat.anomalyName?.toLowerCase().includes('rescue');
+                                        let initialName = combat.anomalyName && !isGenericOrionMissionName(combat.anomalyName)
+                                            ? combat.anomalyName
+                                            : null;
+                                        if (!initialName) {
+                                            initialName = (await lookupScannedMissionName(account?.universe, missionIdStr)) || 'Anomaly Mission';
+                                        }
                                         await db.anomalyMissions.put({
                                             id: missionIdStr,
                                             playerId: String(playerId),
                                             universe: account?.universe || '',
-                                            name: combat.anomalyName || 'Anomaly Mission',
+                                            name: initialName,
                                             level: 0,
                                             stars: 0,
                                             category: 'combat',
@@ -2966,6 +3297,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                             msuPerLithium: 0
                                         });
                                         await recalculateAnomalyMissionLosses(missionIdStr, playerId);
+                                    }
+                                    const combatAnomalyUni = await resolveSyncUniverse(sender, playerId, account?.universe);
+                                    if (combatAnomalyUni && playerId) {
+                                        markCloudSyncDirty({ universe: combatAnomalyUni, playerId, category: 'anomalies', ids: [missionIdStr] });
                                     }
                                 } catch (anomalyErr) {
                                     console.warn("OGame Nexus: Failed to correlate anomaly combat", anomalyErr);
@@ -3475,28 +3810,43 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
                         const totalClaimedLithium = (completionLithium > 0 && completionLithium > wavesLithium)
                             ? completionLithium
                             : wavesLithium;
+                        const cashbackLithium = Math.max(existing.cashbackLithium || 0, mission.cashbackLithium || 0);
                         const debrisHarvests = existing.debrisHarvests || mission.debrisHarvests || [];
                         const totalDebrisHarvestedMsu = existing.totalDebrisHarvestedMsu || mission.totalDebrisHarvestedMsu || debrisHarvests.reduce((sum: number, d: any) => sum + (d.msuValue || 0), 0);
                         const grossTotal = totalClaimedMsu + totalDebrisHarvestedMsu;
                         const netProfitMsu = grossTotal - fleetLossesMsu;
-                        const msuPerLithium = totalClaimedLithium > 0 ? grossTotal / totalClaimedLithium : 0;
+                        const netLithium = Math.max(0, totalClaimedLithium - cashbackLithium);
+                        const msuPerLithium = netLithium > 0 ? grossTotal / netLithium : 0;
 
-                        const isCandidateGeneric = !mission.name ||
-                            mission.name.toLowerCase() === 'anomaly mission' ||
-                            mission.name.toLowerCase() === 'unknown mission' ||
-                            mission.name.toLowerCase() === 'collected anomaly mission';
-                        const isExistingGeneric = !existing.name ||
-                            existing.name.toLowerCase() === 'anomaly mission' ||
-                            existing.name.toLowerCase() === 'unknown mission' ||
-                            existing.name.toLowerCase() === 'collected anomaly mission';
+                        const isCandidateGeneric = isGenericOrionMissionName(mission.name);
+                        const isExistingGeneric = isGenericOrionMissionName(existing.name);
+                        const isCandidateVerified = Boolean(resolveCanonicalOrionMissionName(mission.name));
+                        const isExistingVerified = Boolean(resolveCanonicalOrionMissionName(existing.name));
 
                         let resolvedName = existing.name;
-                        if (!isCandidateGeneric) {
+                        if (isCandidateVerified && !isExistingVerified) {
                             resolvedName = mission.name;
-                        } else if (isExistingGeneric && !isCandidateGeneric) {
+                        } else if (!isCandidateGeneric && isExistingGeneric) {
+                            resolvedName = mission.name;
+                        } else if (!isCandidateGeneric && isCandidateVerified) {
                             resolvedName = mission.name;
                         } else if (isExistingGeneric) {
-                            resolvedName = existing.name || mission.name || 'Anomaly Mission';
+                            resolvedName =
+                                (await lookupScannedMissionName(mission.universe || existing.universe, missionIdStr)) ||
+                                (!isCandidateGeneric ? mission.name : existing.name || mission.name || 'Anomaly Mission');
+                        }
+
+                        const isExistingKnownCombat =
+                            existing.category === 'combat' ||
+                            mergedCombatIds.length > 0 ||
+                            fleetLossesMsu > 0;
+                        let resolvedCategory: 'delivery' | 'combat' | 'other' = existing.category || 'other';
+                        if (mission.category === 'combat') {
+                            resolvedCategory = 'combat';
+                        } else if (!isExistingKnownCombat && mission.category && mission.category !== 'other') {
+                            resolvedCategory = mission.category;
+                        } else if (isExistingKnownCombat) {
+                            resolvedCategory = 'combat';
                         }
 
                         await db.anomalyMissions.put({
@@ -3506,8 +3856,8 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
                             playerId: (mission.playerId && mission.playerId !== 'unknown') ? mission.playerId : (existing.playerId || ''),
                             universe: mission.universe || existing.universe || '',
                             name: resolvedName,
-                            category: (mission.category && mission.category !== 'other') ? mission.category : existing.category,
-                            environment: mission.environment || existing.environment,
+                            category: resolvedCategory,
+                            environment: isCandidateGeneric ? (existing.environment || mission.environment) : (mission.environment || existing.environment),
                             combatReportIds: mergedCombatIds,
                             waves: mergedWaves,
                             totalWaves,
@@ -3515,6 +3865,7 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
                             status: isCompleted ? 'completed' : 'in_progress',
                             totalClaimedMsu,
                             totalClaimedLithium,
+                            ...(cashbackLithium > 0 ? { cashbackLithium } : {}),
                             completionLithiumCost: completionLithium > 0 ? completionLithium : existing.completionLithiumCost,
                             debrisHarvests,
                             totalDebrisHarvestedMsu,
@@ -3522,16 +3873,28 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
                             msuPerLithium,
                             fleetLossesMsu,
                             enemyDestroyedMsu: Math.max(existing.enemyDestroyedMsu || 0, mission.enemyDestroyedMsu || 0),
-                            updatedAt: Date.now()
+                            updatedAt: mission.updatedAt || existing.updatedAt || Date.now()
                         });
                         if (mergedCombatIds.length > 0) {
                             await recalculateAnomalyMissionLosses(missionIdStr, mission.playerId || existing.playerId);
                         }
                     } else {
-                        await db.anomalyMissions.put(mission);
+                        let initialMissionName = mission.name;
+                        if (isGenericOrionMissionName(initialMissionName)) {
+                            initialMissionName =
+                                (await lookupScannedMissionName(mission.universe, missionIdStr)) ||
+                                initialMissionName ||
+                                'Anomaly Mission';
+                        }
+                        await db.anomalyMissions.put({ ...mission, name: initialMissionName });
                         if (mission.combatReportIds && mission.combatReportIds.length > 0) {
                             await recalculateAnomalyMissionLosses(missionIdStr, mission.playerId);
                         }
+                    }
+                    const resolvedMissionPid = (mission.playerId && mission.playerId !== 'unknown') ? mission.playerId : (existing?.playerId || '');
+                    const resolvedMissionUni = await resolveSyncUniverse(sender, resolvedMissionPid, mission.universe || existing?.universe);
+                    if (resolvedMissionUni && resolvedMissionPid) {
+                        markCloudSyncDirty({ universe: resolvedMissionUni, playerId: resolvedMissionPid, category: 'anomalies', ids: [missionIdStr] });
                     }
                     sendResponse({ success: true });
                 } else {
@@ -3540,6 +3903,116 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
             } catch (err) {
                 console.error("OGame Nexus: Error in TRACK_ANOMALY_MISSION", err);
                 sendResponse({ success: false, error: String(err) });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "ADD_ANOMALY_CASHBACK") {
+        const { missionId, amount, playerId, universe } = message.data || {};
+        (async () => {
+            try {
+                const missionIdStr = String(missionId || '').trim();
+                const cashbackAmount = Math.max(0, Math.floor(Number(amount || 0)));
+                if (!missionIdStr || cashbackAmount <= 0) {
+                    sendResponse({ success: false, error: 'Invalid cashback payload' });
+                    return;
+                }
+
+                let existing = await db.anomalyMissions.get(missionIdStr);
+                if (!existing) {
+                    // Brief wait in case claim confirmation Dexie write is still committing
+                    await new Promise((r) => setTimeout(r, 250));
+                    existing = await db.anomalyMissions.get(missionIdStr);
+                }
+                if (!existing) {
+                    sendResponse({ success: false, error: 'Mission not found' });
+                    return;
+                }
+
+                const nextCashback = (existing.cashbackLithium || 0) + cashbackAmount;
+                const grossTotal = (existing.totalClaimedMsu || 0) + (existing.totalDebrisHarvestedMsu || 0);
+                const netLithium = Math.max(0, (existing.totalClaimedLithium || 0) - nextCashback);
+                const msuPerLithium = netLithium > 0 ? grossTotal / netLithium : 0;
+
+                await db.anomalyMissions.update(missionIdStr, {
+                    cashbackLithium: nextCashback,
+                    msuPerLithium,
+                    updatedAt: Date.now(),
+                });
+
+                const resolvedPid = (existing.playerId && existing.playerId !== 'unknown') ? existing.playerId : String(playerId || '').trim();
+                const resolvedUni = await resolveSyncUniverse(sender, resolvedPid, existing.universe || universe);
+                if (resolvedUni && resolvedPid) {
+                    markCloudSyncDirty({ universe: resolvedUni, playerId: resolvedPid, category: 'anomalies', ids: [missionIdStr] });
+                }
+
+                sendResponse({ success: true, cashbackLithium: nextCashback });
+            } catch (err) {
+                console.error("OGame Nexus: Error in ADD_ANOMALY_CASHBACK", err);
+                sendResponse({ success: false, error: String(err) });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "CLOUD_SYNC_ENTRY_CHECK") {
+        (async () => {
+            try {
+                const res = await triggerAutoCloudSyncEntryCheck(message.reason || 'dashboard_open');
+                sendResponse({ success: true, ...res });
+            } catch (err: any) {
+                sendResponse({ success: false, error: err?.message });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "CLOUD_SYNC_MARK_DIRTY") {
+        (async () => {
+            try {
+                if (message.payload) {
+                    await markCloudSyncDirty(message.payload);
+                }
+                sendResponse({ success: true });
+            } catch (err: any) {
+                sendResponse({ success: false, error: err?.message });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "CLOUD_SYNC_FLUSH_DIRTY") {
+        (async () => {
+            try {
+                await flushDirtySyncQueue(true);
+                sendResponse({ success: true });
+            } catch (err: any) {
+                sendResponse({ success: false, error: err?.message });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "CLOUD_SYNC_RUN_NOW") {
+        (async () => {
+            try {
+                const res = await runManualCloudSyncAll();
+                sendResponse({ success: true, ...res });
+            } catch (err: any) {
+                sendResponse({ success: false, error: err?.message });
+            }
+        })();
+        return true;
+    }
+
+    if (message.type === "CLOUD_SYNC_GET_QUEUE_STATS") {
+        (async () => {
+            try {
+                const stats = await getDirtyQueueStats();
+                sendResponse({ success: true, ...stats });
+            } catch (err: any) {
+                sendResponse({ success: false, pendingAccounts: 0, pendingItems: 0, syncing: false });
             }
         })();
         return true;
@@ -3584,6 +4057,7 @@ if (typeof chrome !== 'undefined' && chrome.commands) {
 if (typeof chrome !== 'undefined' && chrome.alarms) {
     chrome.alarms.clearAll();
 }
+resumePendingCloudSyncOnStartup();
 
 // ----------------------------------------------------------------------------
 // LOGIN BOOTSTRAP SESSION RESET (v1.3.3 — 1x per browser session / login)

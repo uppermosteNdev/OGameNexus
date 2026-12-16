@@ -1,9 +1,13 @@
 import { db, CombatReport, AnomalyMission } from '../db';
-import { SHIP_DATA } from '../db/staticData';
+import { SHIP_DATA, DEFENCE_DATA } from '../db/staticData';
+import { isSameUniverse } from './universe';
 
 export interface CombatLossesBreakdown {
     playerLossesMsu: number;
     playerLossesRaw: number;
+    playerLossesMetal: number;
+    playerLossesCrystal: number;
+    playerLossesDeuterium: number;
     enemyDestroyedMsu: number;
     enemyDestroyedRaw: number;
     playerLostShips: Record<string, number>;
@@ -15,14 +19,49 @@ export interface CombatLossesBreakdown {
     isDraw: boolean;
 }
 
-export const TECH_ID_TO_COST: Record<number, { name: string; metal: number; crystal: number; deuterium: number; msu: number }> = {};
+export interface PlayerCombatEvaluation extends CombatLossesBreakdown {
+    playerSide: 'attacker' | 'defender' | 'both' | 'unknown';
+    isPrimaryDefender: boolean;
+    playerOutcome: 'win' | 'loss' | 'draw' | 'unknown';
+    signedLootMetal: number;
+    signedLootCrystal: number;
+    signedLootDeuterium: number;
+    signedLootMsu: number;
+    netMetal: number;
+    netCrystal: number;
+    netDeuterium: number;
+    netMsu: number;
+}
+
+export const DEFENCE_COSTS: Record<number, { metal: number; crystal: number; deuterium: number }> = {
+    401: { metal: 2000, crystal: 0, deuterium: 0 },       // Rocket Launcher
+    402: { metal: 1500, crystal: 500, deuterium: 0 },     // Light Laser
+    403: { metal: 6000, crystal: 2000, deuterium: 0 },    // Heavy Laser
+    404: { metal: 20000, crystal: 15000, deuterium: 2000 }, // Gauss Cannon
+    405: { metal: 5000, crystal: 3000, deuterium: 0 },    // Ion Cannon
+    406: { metal: 50000, crystal: 50000, deuterium: 30000 }, // Plasma Turret
+    407: { metal: 10000, crystal: 10000, deuterium: 0 },  // Small Shield Dome
+    408: { metal: 50000, crystal: 50000, deuterium: 0 },  // Large Shield Dome
+    502: { metal: 8000, crystal: 0, deuterium: 2000 },    // Anti-Ballistic Missiles
+    503: { metal: 12500, crystal: 2500, deuterium: 10000 }, // Interplanetary Missiles
+};
+
+export const TECH_ID_TO_COST: Record<number, { name: string; metal: number; crystal: number; deuterium: number; msu: number; isDefence?: boolean }> = {};
 
 SHIP_DATA.forEach((s) => {
     const m = s.metadata?.cost?.metal || 0;
     const c = s.metadata?.cost?.crystal || 0;
     const d = s.metadata?.cost?.deuterium || 0;
     const msu = m * 1.0 + c * 1.5 + d * 3.0;
-    TECH_ID_TO_COST[s.id] = { name: s.name, metal: m, crystal: c, deuterium: d, msu };
+    TECH_ID_TO_COST[s.id] = { name: s.name, metal: m, crystal: c, deuterium: d, msu, isDefence: false };
+});
+
+DEFENCE_DATA.forEach((def) => {
+    const dc = DEFENCE_COSTS[def.id];
+    if (dc) {
+        const msu = dc.metal * 1.0 + dc.crystal * 1.5 + dc.deuterium * 3.0;
+        TECH_ID_TO_COST[def.id] = { name: def.name, metal: dc.metal, crystal: dc.crystal, deuterium: dc.deuterium, msu, isDefence: true };
+    }
 });
 
 /**
@@ -69,10 +108,15 @@ export function getCombatPlayerAndEnemyLosses(
             isPlayerDefender = true;
             opponentName = combat.attackerName || '';
         } else {
+            const cleanCoords = combat.coords ? String(combat.coords).replace(/[\[\]]/g, '').trim() : '';
+            const isExpedition = Boolean(combat.isExpedition || cleanCoords.endsWith(':16'));
             const isNpcAttacker = combat.attackerName?.toLowerCase().includes('deep space') ||
                                   combat.attackerName?.toLowerCase().includes('pirate') ||
                                   combat.attackerName?.toLowerCase().includes('alien');
-            if (isNpcAttacker) {
+            if (isExpedition) {
+                isPlayerDefender = true;
+                opponentName = combat.attackerName || 'Expedition Hostiles';
+            } else if (isNpcAttacker) {
                 isPlayerDefender = true;
                 opponentName = combat.attackerName || 'Deep space';
             } else {
@@ -93,6 +137,9 @@ export function getCombatPlayerAndEnemyLosses(
 
     let playerLossesMsu = 0;
     let playerLossesRaw = 0;
+    let playerLossesMetal = 0;
+    let playerLossesCrystal = 0;
+    let playerLossesDeuterium = 0;
     let enemyDestroyedMsu = 0;
     let enemyDestroyedRaw = 0;
     const playerLostShips: Record<string, number> = {};
@@ -120,8 +167,15 @@ export function getCombatPlayerAndEnemyLosses(
 
                         if (isPlayerFleet) {
                             calculatedFromRounds = true;
-                            playerLossesMsu += unitMsu * count;
-                            playerLossesRaw += unitRaw * count;
+                            // Estimate 30% permanent loss for planetary defenses (approx. 70% auto-rebuilt)
+                            const lossFactor = costInfo?.isDefence ? 0.3 : 1.0;
+                            playerLossesMsu += unitMsu * count * lossFactor;
+                            playerLossesRaw += unitRaw * count * lossFactor;
+                            if (costInfo) {
+                                playerLossesMetal += costInfo.metal * count * lossFactor;
+                                playerLossesCrystal += costInfo.crystal * count * lossFactor;
+                                playerLossesDeuterium += costInfo.deuterium * count * lossFactor;
+                            }
                             const shipName = costInfo ? costInfo.name : `Ship ${tech.technologyId}`;
                             playerLostShips[shipName] = (playerLostShips[shipName] || 0) + count;
                         } else {
@@ -156,7 +210,11 @@ export function getCombatPlayerAndEnemyLosses(
             });
 
             let fleetTotalRaw = 0;
+            let fleetPermanentRaw = 0;
             let fleetTotalMsu = 0;
+            let fleetTotalMetal = 0;
+            let fleetTotalCrystal = 0;
+            let fleetTotalDeuterium = 0;
             const tempLostShips: Record<string, number> = {};
 
             playerFleets.forEach((pf: any) => {
@@ -165,9 +223,14 @@ export function getCombatPlayerAndEnemyLosses(
                         const count = Number(ct.amount || 0);
                         const costInfo = TECH_ID_TO_COST[ct.technologyId];
                         if (costInfo && count > 0) {
-                            const raw = (costInfo.metal + costInfo.crystal + costInfo.deuterium) * count;
-                            fleetTotalRaw += raw;
-                            fleetTotalMsu += costInfo.msu * count;
+                            const rawFull = (costInfo.metal + costInfo.crystal + costInfo.deuterium) * count;
+                            const lossFactor = costInfo.isDefence ? 0.3 : 1.0;
+                            fleetTotalRaw += rawFull;
+                            fleetPermanentRaw += rawFull * lossFactor;
+                            fleetTotalMsu += costInfo.msu * count * lossFactor;
+                            fleetTotalMetal += costInfo.metal * count * lossFactor;
+                            fleetTotalCrystal += costInfo.crystal * count * lossFactor;
+                            fleetTotalDeuterium += costInfo.deuterium * count * lossFactor;
                             tempLostShips[costInfo.name] = (tempLostShips[costInfo.name] || 0) + count;
                         }
                     });
@@ -177,7 +240,10 @@ export function getCombatPlayerAndEnemyLosses(
             // If player lost the battle or all ships were wiped
             if (fleetTotalRaw > 0 && (isLoss || Math.abs(fleetTotalRaw - playerLossesRaw) < 1000)) {
                 playerLossesMsu = fleetTotalMsu;
-                playerLossesRaw = fleetTotalRaw;
+                playerLossesRaw = fleetPermanentRaw;
+                playerLossesMetal = fleetTotalMetal;
+                playerLossesCrystal = fleetTotalCrystal;
+                playerLossesDeuterium = fleetTotalDeuterium;
                 Object.assign(playerLostShips, tempLostShips);
                 reconstructedFromFleets = true;
             }
@@ -190,10 +256,13 @@ export function getCombatPlayerAndEnemyLosses(
     }
 
     return {
-        playerLossesMsu,
-        playerLossesRaw,
-        enemyDestroyedMsu,
-        enemyDestroyedRaw,
+        playerLossesMsu: Math.round(playerLossesMsu),
+        playerLossesRaw: Math.round(playerLossesRaw),
+        playerLossesMetal: Math.round(playerLossesMetal),
+        playerLossesCrystal: Math.round(playerLossesCrystal),
+        playerLossesDeuterium: Math.round(playerLossesDeuterium),
+        enemyDestroyedMsu: Math.round(enemyDestroyedMsu),
+        enemyDestroyedRaw: Math.round(enemyDestroyedRaw),
         playerLostShips,
         isPlayerAttacker,
         isPlayerDefender,
@@ -201,6 +270,186 @@ export function getCombatPlayerAndEnemyLosses(
         isWin,
         isLoss,
         isDraw
+    };
+}
+
+/**
+ * Evaluates a combat report strictly from the active player's perspective:
+ * - Resolves attacker vs defender vs ACS ally defender vs PvE (Anomaly / Expedition)
+ * - Signs loot (+ when attacker raids, - when primary planet defender loses loot, 0 on ACS ally defense / PvE)
+ * - Uses permanent unit losses (100% ships, 30% rebuilt defenses)
+ */
+export function evaluatePlayerCombatOutcome(
+    combat: CombatReport | any,
+    playerId?: string,
+    playerName?: string,
+    ownedPlanetCoords?: Set<string> | string[],
+    rates?: { metal?: number; crystal?: number; deuterium?: number }
+): PlayerCombatEvaluation {
+    const pIdStr = playerId ? String(playerId).trim() : '';
+    const pNameLower = playerName ? playerName.toLowerCase().trim() : '';
+    const ownedSet = ownedPlanetCoords instanceof Set
+        ? ownedPlanetCoords
+        : new Set((ownedPlanetCoords || []).map((c) => String(c || '').replace(/[\[\]]/g, '').trim()).filter(Boolean));
+
+    let matchedAttacker = false;
+    let matchedDefender = false;
+    let firstDefenderMatched = false;
+
+    if (combat.rawFleets && Array.isArray(combat.rawFleets) && combat.rawFleets.length > 0) {
+        let seenDefenderSlot = false;
+        combat.rawFleets.forEach((f: any) => {
+            const fPlayerId = f.player?.id ? String(f.player.id).trim() : '';
+            const fPlayerName = f.player?.name ? f.player.name.toLowerCase().trim() : '';
+            const isMatch = (pIdStr && fPlayerId === pIdStr) || (pNameLower && fPlayerName === pNameLower);
+            const isAtt = Boolean(f.side === 'attacker' || f.isAttacker);
+            const isDef = Boolean(f.side === 'defender' || f.isDefender);
+
+            if (isDef && !seenDefenderSlot) {
+                seenDefenderSlot = true;
+                if (isMatch) firstDefenderMatched = true;
+            }
+            if (isMatch) {
+                if (isAtt) matchedAttacker = true;
+                if (isDef) matchedDefender = true;
+            }
+        });
+    }
+
+    if (!matchedAttacker && !matchedDefender && pNameLower) {
+        if (combat.attackerName && combat.attackerName.toLowerCase().trim() === pNameLower) {
+            matchedAttacker = true;
+        }
+        if (combat.defenderName && combat.defenderName.toLowerCase().trim() === pNameLower) {
+            matchedDefender = true;
+            firstDefenderMatched = true;
+        }
+    }
+
+    const cleanCoords = combat.coords ? String(combat.coords).replace(/[\[\]]/g, '').trim() : '';
+    const isExpedition = Boolean(combat.isExpedition || cleanCoords.endsWith(':16'));
+    const isAnomaly = Boolean(combat.isAnomaly || combat.anomalyId);
+    const isPvE = isExpedition || isAnomaly;
+
+    if (!matchedAttacker && !matchedDefender) {
+        if (isExpedition || isAnomaly) {
+            matchedDefender = true;
+        } else if (cleanCoords && ownedSet.has(cleanCoords)) {
+            matchedDefender = true;
+            firstDefenderMatched = true;
+        }
+    }
+
+    let playerSide: PlayerCombatEvaluation['playerSide'] = 'unknown';
+    if (matchedAttacker && matchedDefender) playerSide = 'both';
+    else if (matchedAttacker) playerSide = 'attacker';
+    else if (matchedDefender) playerSide = 'defender';
+
+    if (playerSide === 'unknown') {
+        return {
+            playerLossesMsu: 0,
+            playerLossesRaw: 0,
+            playerLossesMetal: 0,
+            playerLossesCrystal: 0,
+            playerLossesDeuterium: 0,
+            enemyDestroyedMsu: 0,
+            enemyDestroyedRaw: 0,
+            playerLostShips: {},
+            isPlayerAttacker: false,
+            isPlayerDefender: false,
+            opponentName: combat.attackerName || combat.defenderName || 'Unknown',
+            isWin: false,
+            isLoss: false,
+            isDraw: false,
+            playerSide: 'unknown',
+            isPrimaryDefender: false,
+            playerOutcome: 'unknown',
+            signedLootMetal: 0,
+            signedLootCrystal: 0,
+            signedLootDeuterium: 0,
+            signedLootMsu: 0,
+            netMetal: 0,
+            netCrystal: 0,
+            netDeuterium: 0,
+            netMsu: 0,
+        };
+    }
+
+    const breakdown = getCombatPlayerAndEnemyLosses(combat, playerId, playerName);
+
+    const rawWinner = String(combat.winner || combat.rawResult?.winner || 'none').toLowerCase();
+    let playerOutcome: PlayerCombatEvaluation['playerOutcome'] = 'draw';
+    if (rawWinner === 'none' || rawWinner === 'draw') {
+        playerOutcome = 'draw';
+    } else if (
+        (rawWinner === 'attacker' && playerSide === 'attacker') ||
+        (rawWinner === 'defender' && playerSide === 'defender')
+    ) {
+        playerOutcome = 'win';
+    } else if (
+        (rawWinner === 'attacker' && playerSide === 'defender') ||
+        (rawWinner === 'defender' && playerSide === 'attacker')
+    ) {
+        playerOutcome = 'loss';
+    }
+
+    const defNameMatch = Boolean(pNameLower && combat.defenderName && combat.defenderName.toLowerCase().trim() === pNameLower);
+    const planetOwnerMatch = Boolean(cleanCoords && ownedSet.has(cleanCoords));
+    const isPrimaryDefender = playerSide === 'defender' && !isPvE && (firstDefenderMatched || defNameMatch || planetOwnerMatch);
+
+    const rawLootM = Number(combat.loot?.metal) || 0;
+    const rawLootC = Number(combat.loot?.crystal) || 0;
+    const rawLootD = Number(combat.loot?.deuterium) || 0;
+
+    let signedLootMetal = 0;
+    let signedLootCrystal = 0;
+    let signedLootDeuterium = 0;
+    if (!isPvE) {
+        if (playerSide === 'attacker') {
+            signedLootMetal = rawLootM;
+            signedLootCrystal = rawLootC;
+            signedLootDeuterium = rawLootD;
+        } else if (playerSide === 'defender' && isPrimaryDefender) {
+            signedLootMetal = -rawLootM;
+            signedLootCrystal = -rawLootC;
+            signedLootDeuterium = -rawLootD;
+        }
+    }
+
+    const rMetal = rates?.metal && rates.metal > 0 ? rates.metal : 3;
+    const rCrystal = rates?.crystal && rates.crystal > 0 ? rates.crystal : 2;
+    const rDeut = rates?.deuterium && rates.deuterium > 0 ? rates.deuterium : 1;
+    const cMult = rMetal / rCrystal;
+    const dMult = rMetal / rDeut;
+
+    const signedLootMsu = Math.round(signedLootMetal + signedLootCrystal * cMult + signedLootDeuterium * dMult);
+    const hasSplitLosses = (breakdown.playerLossesMetal + breakdown.playerLossesCrystal + breakdown.playerLossesDeuterium) > 0;
+    const computedLossesMsu = hasSplitLosses
+        ? Math.round(breakdown.playerLossesMetal + breakdown.playerLossesCrystal * cMult + breakdown.playerLossesDeuterium * dMult)
+        : breakdown.playerLossesMsu;
+
+    const netMetal = signedLootMetal - breakdown.playerLossesMetal;
+    const netCrystal = signedLootCrystal - breakdown.playerLossesCrystal;
+    const netDeuterium = signedLootDeuterium - breakdown.playerLossesDeuterium;
+    const netMsu = signedLootMsu - computedLossesMsu;
+
+    return {
+        ...breakdown,
+        playerLossesMsu: computedLossesMsu,
+        isWin: playerOutcome === 'win',
+        isLoss: playerOutcome === 'loss',
+        isDraw: playerOutcome === 'draw',
+        playerSide,
+        isPrimaryDefender,
+        playerOutcome,
+        signedLootMetal,
+        signedLootCrystal,
+        signedLootDeuterium,
+        signedLootMsu,
+        netMetal,
+        netCrystal,
+        netDeuterium,
+        netMsu,
     };
 }
 
@@ -247,9 +496,11 @@ export async function recalculateAnomalyMissionLosses(
     let totalEnemyDestroyedMsu = 0;
 
     if (reportIds.length > 0) {
-        const combats = await db.combatReports.bulkGet(reportIds);
+        const rawCombats = await db.combatReports.bulkGet(reportIds);
+        const combats = rawCombats.filter(
+            (c): c is CombatReport => Boolean(c && (!mission.universe || !c.universe || isSameUniverse(c.universe, mission.universe)))
+        );
         for (const combat of combats) {
-            if (!combat) continue;
             const b = getCombatPlayerAndEnemyLosses(combat, account?.playerId || playerId, account?.playerName);
             totalPlayerLossesMsu += b.playerLossesMsu;
             totalEnemyDestroyedMsu += b.enemyDestroyedMsu;
@@ -279,6 +530,28 @@ export async function recalculateAnomalyMissionLosses(
     }
 
     const currentWave = status === 'completed' ? totalWaves : Math.max(mission.currentWave || 1, uniqueWaves.length, reportIds.length);
+    const nextCategory = (totalPlayerLossesMsu > 0 || reportIds.length > 0) ? 'combat' : mission.category;
+
+    const prevReportIds = mission.combatReportIds || [];
+    const reportsChanged =
+        prevReportIds.length !== reportIds.length ||
+        reportIds.some((id, idx) => prevReportIds[idx] !== id);
+
+    const hasChanges =
+        reportsChanged ||
+        mission.status !== status ||
+        (mission.totalWaves || 0) !== totalWaves ||
+        (mission.currentWave || 0) !== currentWave ||
+        (mission.totalClaimedMsu || 0) !== totalClaimedMsu ||
+        (mission.fleetLossesMsu || 0) !== totalPlayerLossesMsu ||
+        (mission.enemyDestroyedMsu || 0) !== totalEnemyDestroyedMsu ||
+        (mission.netProfitMsu || 0) !== netProfitMsu ||
+        Math.abs((mission.msuPerLithium || 0) - msuPerLithium) > 1e-6 ||
+        mission.category !== nextCategory;
+
+    if (!hasChanges) {
+        return mission;
+    }
 
     const updated: AnomalyMission = {
         ...mission,
@@ -291,8 +564,9 @@ export async function recalculateAnomalyMissionLosses(
         enemyDestroyedMsu: totalEnemyDestroyedMsu,
         netProfitMsu,
         msuPerLithium,
-        category: (totalPlayerLossesMsu > 0 || reportIds.length > 0) ? 'combat' : mission.category,
-        updatedAt: Date.now()
+        category: nextCategory,
+        // Preserve existing mission timestamp so background recalculation never pulls historical missions into today
+        updatedAt: mission.updatedAt || mission.createdAt || Date.now()
     };
 
     await db.anomalyMissions.put(updated);

@@ -86,6 +86,7 @@ import {
 } from './syncState';
 import { injectChangelogTab } from './changelogTab';
 import { initAllianceOverwatchBanner } from './allianceBanner';
+import { ALLY_OVERWATCH_ENABLED } from '../config/overwatchTestingConfig';
 import { initOrionMissionEnhancer, initOrionScannerEnhancer, handleOrionAutoFleetDispatch, enhanceCollectRewardsOverlay } from './orion';
 import {
   SHIP_DATA,
@@ -197,44 +198,64 @@ function parseOfficerDetail(selector: string): { active: boolean; hoursRemaining
   const el = officersEl.querySelector(selector);
   if (!el) return { active: false };
 
-  const isActive = el.classList.contains("on");
-  const tooltipHtml = el.getAttribute("data-tooltip-title") || el.getAttribute("title") || "";
-  const lowerTooltip = tooltipHtml.toLowerCase();
-
-  if (!isActive && !lowerTooltip.includes("active") && !lowerTooltip.includes("still active")) {
-    return { active: false, rawText: tooltipHtml };
+  // OGame sets .on on active officer links regardless of server language.
+  if (!el.classList.contains("on")) {
+    return { active: false };
   }
 
-  const text = tooltipHtml
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
+  const tooltipHtml = el.getAttribute("data-tooltip-title") || el.getAttribute("title") || "";
+  const decoded = tooltipHtml
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#10;/g, ' ')
-    .replace(/&#43;/g, '+')
-    .replace(/<[^>]*>/g, ' ');
+    .replace(/&#39;/g, "'")
+    .replace(/&#10;/g, " ")
+    .replace(/&#43;/g, "+")
+    .replace(/&nbsp;/g, " ");
+
+  // Tooltip layout is consistently "<Title>|<Perks><br><Status line>".
+  // Isolate only the final <br> segment so perk numbers (+40, 25%, +2) never interfere.
+  const segments = decoded
+    .split(/<br\s*\/?>/i)
+    .map(s => s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+  const statusLine = segments.length > 0 ? segments[segments.length - 1] : "";
+  const rawText = segments.join(" ").trim();
+  if (!statusLine) {
+    return { active: true, rawText };
+  }
+
+  // Fold diacritics (e.g. días -> dias, gün -> gun, ώρα -> ωρα) for uniform matching.
+  const norm = statusLine
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  const DAY_UNITS = "days?|tage?|dage?|jours?|giorn[io]|dias?|dni|dzien|gun|zi(?:le)?|nap(?:ok|ja)?|den|dny|dag(?:en|ar|er)?|paiv(?:aa|a)?|dana?|дн(?:ей|я|и)?|день|ημερ(?:ες|α)?|μερ(?:ες|α)?|日(?!間)|天|일|يوم|ايام|d";
+  const HOUR_UNITS = "hours?|hrs?|stunden?|std|timer?|heures?|ore|ora|horas?|godzin[ay]?|godz|saat|orak?|hodin[ay]?|uur|uren|timmar|tuntia?|sat[ia]?|час(?:а|ов)?|ωρ(?:ες|α)?|時間|시간|小時|小时|ساع(?:ة|ات)|h";
+  const MIN_UNITS = "minutes?|mins?|minuten?|minutter?|minuto?s?|minuty?|minut|min|dakika|dk|perc(?:ek|e)?|минут[ыа]?|λεπτ[αο]?|分鐘|分钟|分|분|دقيق(?:ة|ق)|m";
+  const END = "(?=$|[\\s.,;:!?()\\[\\]])";
 
   let hoursRemaining: number | undefined = undefined;
 
-  // 1. Days
-  const daysMatch = text.match(/(?:active|remaining|for)\s*(?:more than\s*)?(\d+)\s*(?:days?|d|tage?|jours?|giorni|dias|dni)\b/i) ||
-                    text.match(/(\d+)\s*(?:days?|d|tage?|jours?|giorni|dias|dni)\b/i);
+  const daysMatch = norm.match(new RegExp(`(\\d+)\\s*(?:${DAY_UNITS})${END}`, "i"));
   if (daysMatch) {
     hoursRemaining = parseInt(daysMatch[1], 10) * 24;
   } else {
-    // 2. Combined (e.g. 2h 45m)
-    const combinedMatch = text.match(/(\d+)\s*(?:h|hours?|hrs?|std|stunden|heures?|ore|horas)\s*(?:and\s*)?(\d+)\s*(?:m|mins?|minutes?|minuten)\b/i);
+    const combinedMatch = norm.match(new RegExp(`(\\d+)\\s*(?:${HOUR_UNITS})\\s*(?:and|&)?\\s*(\\d+)\\s*(?:${MIN_UNITS})${END}`, "i"));
     if (combinedMatch) {
       hoursRemaining = parseInt(combinedMatch[1], 10) + parseInt(combinedMatch[2], 10) / 60;
     } else {
-      // 3. Hours only or minutes only
-      const hoursMatch = text.match(/(?:active|remaining|for|about|less than\s*)?(\d+)\s*(?:hours?|hrs?|h|std|stunden|heures?|ore|horas|godz)\b/i);
-      const minsMatch = text.match(/(?:active|remaining|for|about|less than\s*)?(\d+)\s*(?:minutes?|mins?|m|minuten|min)\b/i);
+      const hoursMatch = norm.match(new RegExp(`(\\d+)\\s*(?:${HOUR_UNITS})${END}`, "i"));
+      const minsMatch = norm.match(new RegExp(`(\\d+)\\s*(?:${MIN_UNITS})${END}`, "i"));
       if (hoursMatch) {
         hoursRemaining = parseInt(hoursMatch[1], 10) + (minsMatch ? parseInt(minsMatch[1], 10) / 60 : 0);
       } else if (minsMatch) {
         hoursRemaining = parseInt(minsMatch[1], 10) / 60;
-      } else if (/less than (?:1|an) hour|weniger als 1 stunde/i.test(text)) {
+      } else if (!/\d/.test(norm)) {
+        // Active officer status line with no digits (e.g. "less than an hour" / "moins d'une heure")
         hoursRemaining = 0.5;
       }
     }
@@ -243,7 +264,7 @@ function parseOfficerDetail(selector: string): { active: boolean; hoursRemaining
   return {
     active: true,
     hoursRemaining,
-    rawText: text.trim()
+    rawText
   };
 }
 
@@ -904,10 +925,12 @@ function scrapeSuppliesData() {
   buildingNodes.forEach(node => {
     const techId = parseInt(node.getAttribute("data-technology") || "0");
     const levelNode = node.querySelector(".level");
-    if (techId > 0 && levelNode) {
-      let level = parseInt(levelNode.getAttribute("data-value") || "0");
+    const amountNode = node.querySelector(".amount");
+    if (techId > 0 && (levelNode || amountNode)) {
+      const rawVal = levelNode?.getAttribute("data-value") ?? amountNode?.getAttribute("data-value") ?? "0";
+      let level = parseInt(rawVal, 10) || 0;
       // Only subtract 1 if a construction countdown/timer is genuinely active on this node
-      const isUpgrading = node.classList.contains("active") && !!node.querySelector('.countdown, time, [data-end], .timer');
+      const isUpgrading = Boolean(levelNode) && node.classList.contains("active") && !!node.querySelector('.countdown, time, [data-end], .timer');
       if (isUpgrading && level > 0) {
         level--;
       }
@@ -927,6 +950,46 @@ function scrapeSuppliesData() {
   });
 
   return Object.keys(data).length > 0 ? data : null;
+}
+
+/**
+ * Language-independent Shipyard DOM scraper (reads data-technology + .amount[data-value]).
+ * Captures all stationed ships on the active planet/moon, including Solar Satellites (212) and Crawlers (217).
+ */
+function scrapeShipyardData(): Record<number, number> | null {
+  const url = window.location.href;
+  if (!url.includes("page=ingame") || !url.includes("component=shipyard")) return null;
+
+  const shipNodes = document.querySelectorAll("#technologies li.technology[data-technology]");
+  if (shipNodes.length === 0) return null;
+
+  const ships: Record<number, number> = {};
+  let parsedAny = false;
+
+  shipNodes.forEach((node) => {
+    const techId = parseInt(node.getAttribute("data-technology") || "0", 10);
+    if (!techId || isNaN(techId)) return;
+    const amountEl = node.querySelector(".amount");
+    if (!amountEl) return;
+
+    const rawAttr = amountEl.getAttribute("data-value");
+    let count = 0;
+    if (rawAttr !== null && rawAttr !== "") {
+      count = parseInt(rawAttr, 10);
+    } else {
+      const stockText = amountEl.querySelector(".stockAmount")?.textContent || amountEl.textContent || "";
+      const digits = stockText.replace(/[^\d]/g, "");
+      count = digits ? parseInt(digits, 10) : 0;
+    }
+    if (!isNaN(count) && count >= 0) {
+      parsedAny = true;
+      if (count > 0 || techId === 212 || techId === 217) {
+        ships[techId] = count;
+      }
+    }
+  });
+
+  return parsedAny ? ships : null;
 }
 
 function scrapeResearchLevels() {
@@ -1417,6 +1480,7 @@ function scrapeAndSync() {
     lifeformBuildings: undefined,
     overview: scrapeOverviewData(),
     supplies: scrapeSuppliesData(),
+    shipyardShips: scrapeShipyardData() || undefined,
     facilities: scrapeFacilitiesData() || undefined,
     controlCenterBuildings: scrapeControlCenterBuildings() || undefined,
     production: scrapeProductionData(),
@@ -1491,6 +1555,7 @@ async function toggleNexusModal() {
   }
 
   document.body.classList.add('og-nexus-modal-open');
+  safeSendMessage({ type: 'CLOUD_SYNC_ENTRY_CHECK', reason: 'terminal_open' });
 
   const overlay = document.createElement('div');
   overlay.id = 'og-nexus-modal-overlay';
@@ -1906,7 +1971,20 @@ async function renderTabContent(
     const universe = document.querySelector('meta[name="ogame-universe"]')?.getAttribute("content") || "unknown";
     chrome.runtime.sendMessage({ type: "GET_ALL_ANALYTICS", playerId, universe }, (response) => {
       if (response && response.success) {
-        renderAnalyticsTab(container, response.expeditions, response.lifeforms || [], response.combats || [], response.debrisHarvests || [], response.anomalyMissions || []);
+        renderAnalyticsTab(
+          container,
+          response.expeditions,
+          response.lifeforms || [],
+          response.combats || [],
+          response.debrisHarvests || [],
+          response.anomalyMissions || [],
+          {
+            playerId: response.playerId || playerId || '',
+            playerName: response.playerName || '',
+            ownedPlanetCoords: response.ownedPlanetCoords || [],
+            rates: response.rates
+          }
+        );
       } else {
         container.innerHTML = `<div style="color: #ef4444;">Failed to load analytics: ${response?.error || 'Unknown error'}</div>`;
       }
@@ -2959,9 +3037,10 @@ const throttledObserverLogic = throttle(() => {
   }
 
   // Passive Import/Export scraper when user is viewing Trader
-  if (document.querySelector("#trader_importexport, .import_export, #importexport")) {
+  if (document.querySelector("#div_importexport, #trader_importexport, .import_export, #importexport, #div_traderImportExport")) {
     const playerId = getMetaContent("ogame-player-id") || undefined;
-    scrapeImportExportDom(document, playerId);
+    const rawUni = getMetaContent("ogame-universe") || window.location.hostname;
+    scrapeImportExportDom(document, playerId, rawUni);
   }
 
   // Passive Shop / Inventory DOM scraper when user visits Shop -> Inventory (0 requests)
@@ -3012,7 +3091,7 @@ const throttledObserverLogic = throttle(() => {
   }
 
   // In-Game Alliance Overwatch Banner (Alliance Page)
-  if (document.querySelector('.alliance_wrapper, #alliance, #inhalt #planet[data-name="alliance"]')) {
+  if (ALLY_OVERWATCH_ENABLED && document.querySelector('.alliance_wrapper, #alliance, #inhalt #planet[data-name="alliance"]')) {
     initAllianceOverwatchBanner();
   }
 
@@ -4029,6 +4108,7 @@ async function checkLoginBootstrapSync() {
       if (badge) {
         badge.textContent = 'Game Synced: Just now';
       }
+      safeSendMessage({ type: 'CLOUD_SYNC_ENTRY_CHECK', reason: 'login_bootstrap' });
     } catch (syncErr) {
       // Revert bootstrap flag so the next active page navigation can retry once
       await clearAccountBootstrapFlag(universe, playerId);

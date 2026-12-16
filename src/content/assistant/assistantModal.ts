@@ -369,10 +369,6 @@ export async function openAssistantModal(
             </div>
           </div>
           <div class="nexus-modal-header-actions">
-            <button class="nexus-modal-sync-btn" title="Fetch fresh account data and re-sync empire">
-              <span class="hdr-btn-icon">${renderAssistantIcon('icons/themes/sci-fi/flash-on-lightning-96.png')}</span>
-              <span>Re-sync Empire</span>
-            </button>
             <button class="nexus-modal-refresh-btn" title="Re-scan local alerts and empire status">
               <span class="hdr-btn-icon">${renderAssistantIcon('icons/themes/sci-fi/sync-96.png')}</span>
               <span>Re-scan</span>
@@ -938,38 +934,6 @@ export async function openAssistantModal(
         });
       }, 1000);
     }
-
-    // Re-sync Empire button
-    overlay.querySelector('.nexus-modal-sync-btn')?.addEventListener('click', async () => {
-      const btn = overlay.querySelector('.nexus-modal-sync-btn') as HTMLButtonElement | null;
-      if (!btn || btn.classList.contains('syncing')) return;
-
-      btn.classList.add('syncing');
-      btn.innerHTML = `<span class="hdr-btn-icon nexus-sync-spinner" style="display:inline-flex; align-items:center; animation: nexus-spin 0.8s linear infinite;">${renderAssistantIcon('icons/themes/sci-fi/sync-96.png')}</span> <span>Syncing...</span>`;
-      btn.disabled = true;
-
-      const onSyncFinished = async () => {
-        window.removeEventListener('ogame-nexus-empire-sync-completed', onSyncFinished);
-        activeNotifications = await evaluateAllNotifications(playerId);
-        settings = await getAssistantSettings();
-        renderModalContent();
-        if (onUpdateCallback) onUpdateCallback();
-      };
-
-      window.addEventListener('ogame-nexus-empire-sync-completed', onSyncFinished);
-      window.dispatchEvent(new CustomEvent('ogame-nexus-trigger-empire-sync'));
-
-      // Safety fallback timeout
-      setTimeout(async () => {
-        window.removeEventListener('ogame-nexus-empire-sync-completed', onSyncFinished);
-        if (btn && btn.classList.contains('syncing')) {
-          activeNotifications = await evaluateAllNotifications(playerId);
-          settings = await getAssistantSettings();
-          renderModalContent();
-          if (onUpdateCallback) onUpdateCallback();
-        }
-      }, 10000);
-    });
 
     // Refresh / Re-scan button
     overlay.querySelector('.nexus-modal-refresh-btn')?.addEventListener('click', async () => {

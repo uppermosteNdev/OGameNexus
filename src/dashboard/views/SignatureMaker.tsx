@@ -95,7 +95,11 @@ const SignatureMaker: React.FC<SignatureMakerProps> = ({ onBack }) => {
     ) ?? 0;
 
     const combatCount = useLiveQuery(
-        () => activeAccount ? db.combatReports.where('playerId').equals(activeAccount.playerId).count() : 0,
+        async () => {
+            if (!activeAccount) return 0;
+            const rows = await db.combatReports.where('playerId').equals(activeAccount.playerId).toArray();
+            return rows.filter(c => !c.universe || isSameUniverse(c.universe, activeAccount.universe)).length;
+        },
         [activeAccount]
     ) ?? 0;
 

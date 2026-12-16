@@ -16,7 +16,7 @@ import Empire from './views/Empire';
 import Tools from './views/Tools';
 import CostsPlanner from './views/CostsPlanner';
 import SignatureMaker from './views/SignatureMaker';
-import Hotbar from './components/Hotbar';
+// import Hotbar from './components/Hotbar';
 import WelcomeModal from './components/WelcomeModal';
 import ChangelogModal from './components/ChangelogModal';
 import Tutorials from './views/Tutorials';
@@ -27,6 +27,7 @@ import { db } from '../db';
 import { cleanUniverseId, isSameUniverse } from '../utils/universe';
 import { LanguageProvider, detectLanguageFromServerLink } from '../i18n';
 import { IS_EXTENSION_DISABLED } from '../config/killSwitch';
+import { ALLY_OVERWATCH_ENABLED } from '../config/overwatchTestingConfig';
 import { DeactivatedNotice } from './views/DeactivatedNotice';
 import './index.css';
 import '../content/styles.css';
@@ -35,6 +36,18 @@ const App: React.FC = () => {
     useEffect(() => {
         if (IS_EXTENSION_DISABLED) {
             document.title = "OGame Nexus - Service Deactivated";
+        }
+    }, []);
+
+    useEffect(() => {
+        if (IS_EXTENSION_DISABLED) return;
+        // Trigger throttled (2-minute) cloud sync status check & offline queue flush on Dashboard open
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            try {
+                chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_ENTRY_CHECK', reason: 'dashboard_open' }, () => {
+                    void chrome.runtime?.lastError;
+                });
+            } catch {}
         }
     }, []);
 
@@ -122,17 +135,20 @@ const App: React.FC = () => {
     }, [lowAnimationEnabled]);
 
     useEffect(() => {
+        const resolveView = (view: string) =>
+            !ALLY_OVERWATCH_ENABLED && view === 'overwatch' ? 'overview' : view;
+
         // Support URL parameters or hash on initial load: ?view=overwatch or #overwatch
         const params = new URLSearchParams(window.location.search);
         const viewParam = params.get('view') || window.location.hash.replace(/^#/, '');
         if (viewParam) {
-            setCurrentView(viewParam);
+            setCurrentView(resolveView(viewParam));
         }
 
         const handleNav = (e: Event) => {
             const detail = (e as CustomEvent).detail;
             if (detail && detail.view) {
-                setCurrentView(detail.view);
+                setCurrentView(resolveView(detail.view));
             }
         };
         window.addEventListener('ognexus_navigated', handleNav);
@@ -285,7 +301,7 @@ const App: React.FC = () => {
         } catch (e) {
             console.error("Failed to get manifest version", e);
         }
-        return "1.3.4";
+        return "1.3.5";
     };
 
     const autoDismissChangelogForNewInstall = (version: string) => {
@@ -416,7 +432,11 @@ const App: React.FC = () => {
                     {currentView === 'dataManagement' && <DataManagement />}
                     {currentView === 'empire' && <Empire />}
                     {currentView === 'costsPlanner' && <CostsPlanner />}
-                    {currentView === 'overwatch' && <Overwatch onSelect={setCurrentView} />}
+                    {currentView === 'overwatch' && (
+                        ALLY_OVERWATCH_ENABLED
+                            ? <Overwatch onSelect={setCurrentView} />
+                            : <Overview onSelect={setCurrentView} />
+                    )}
                     {currentView === 'tools' && <Tools />}
                     {currentView === 'signature' && <SignatureMaker onBack={() => setCurrentView('overview')} />}
                     {currentView === 'tutorials' && <Tutorials onNavigate={setCurrentView} />}
@@ -434,7 +454,7 @@ const App: React.FC = () => {
                 <main className="main-content">
                     {renderView()}
                 </main>
-                <Hotbar onSelect={setCurrentView} />
+                {/* <Hotbar onSelect={setCurrentView} /> */}
 
                 <AnimatePresence>
                     {showWelcome && (

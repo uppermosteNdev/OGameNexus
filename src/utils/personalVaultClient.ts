@@ -7,6 +7,7 @@
 
 import { db, Expedition, CombatReport, DebrisHarvest, LifeformDiscovery, TodoProject, SpiedPlanet, TacticalNote } from '../db';
 import { getOverwatchApiUrl, fetchOverwatch } from './overwatchApi';
+import { ALLY_OVERWATCH_ENABLED } from '../config/overwatchTestingConfig';
 import { cleanUniverseId, isSameUniverse } from './universe';
 
 const VAULT_KEY_PREFIX = 'nexus_vault_key_';
@@ -149,6 +150,17 @@ export async function decompressPayload(buf: ArrayBuffer | Uint8Array): Promise<
  * Fetches lightweight summary telemetry from the Cloudflare edge for this player's Personal Vault.
  */
 export async function fetchVaultSummary(universe: string, playerId: string, vaultKey: string): Promise<VaultSummaryResponse> {
+  if (!ALLY_OVERWATCH_ENABLED) {
+    return {
+      success: false,
+      vaultRegistered: false,
+      counts: { expeditions: 0, combats: 0, harvests: 0, discoveries: 0, planner: 0, radar: 0 },
+      totalSyncs: 0,
+      lastSentAt: null,
+      lastFetchedAt: null,
+      error: 'Personal Vault is temporarily disabled for maintenance.',
+    };
+  }
   const baseUrl = await getOverwatchApiUrl();
   try {
     const url = new URL(`${baseUrl}/api/v1/vault/summary`);
@@ -221,6 +233,12 @@ export async function sendLocalDataToVault(
   onProgress?: (progress: VaultProgressUpdate) => void,
   options?: { forceFullResync?: boolean }
 ): Promise<VaultSendResult> {
+  if (!ALLY_OVERWATCH_ENABLED) {
+    return {
+      success: false,
+      error: 'Personal Vault is temporarily disabled for maintenance.',
+    };
+  }
   const baseUrl = await getOverwatchApiUrl();
   try {
     // 1. Gather local Dexie records for this player / universe
@@ -275,26 +293,28 @@ export async function sendLocalDataToVault(
       resultDetails: e.resultDetails,
     }));
 
-    const compactedCombats = localCombats.map(c => ({
-      messageId: c.messageId,
-      timestamp: c.timestamp,
-      coords: c.coords,
-      winner: c.winner,
-      loot: c.loot,
-      debris: c.debris,
-      attackerLosses: c.attackerLosses,
-      defenderLosses: c.defenderLosses,
-      attackerName: c.attackerName,
-      defenderName: c.defenderName,
-      myLosses: c.myLosses,
-      isAcs: c.isAcs,
-      isExpedition: c.isExpedition,
-      expeditionAttackType: c.expeditionAttackType,
-      honor: c.honor,
-      moonChance: c.moonChance,
-    }));
-
     const cleanUni = cleanUniverseId(universe);
+    const compactedCombats = localCombats
+      .filter(c => !c.universe || isSameUniverse(c.universe, universe))
+      .map(c => ({
+        messageId: c.messageId,
+        universe: c.universe || cleanUni || undefined,
+        timestamp: c.timestamp,
+        coords: c.coords,
+        winner: c.winner,
+        loot: c.loot,
+        debris: c.debris,
+        attackerLosses: c.attackerLosses,
+        defenderLosses: c.defenderLosses,
+        attackerName: c.attackerName,
+        defenderName: c.defenderName,
+        myLosses: c.myLosses,
+        isAcs: c.isAcs,
+        isExpedition: c.isExpedition,
+        expeditionAttackType: c.expeditionAttackType,
+        honor: c.honor,
+        moonChance: c.moonChance,
+      }));
     const compactedHarvests = localHarvests.map(h => {
       const msgId = String(h.messageId || (h.harvestKey ? h.harvestKey.replace(/^.+?_/, '') : '') || `${h.coords}_${h.timestamp}`);
       return {
@@ -603,6 +623,12 @@ export async function fetchVaultDataToLocal(
   onProgress?: (progress: VaultProgressUpdate) => void,
   options?: { forceFullDownload?: boolean }
 ): Promise<VaultFetchResult> {
+  if (!ALLY_OVERWATCH_ENABLED) {
+    return {
+      success: false,
+      error: 'Personal Vault is temporarily disabled for maintenance.',
+    };
+  }
   const baseUrl = await getOverwatchApiUrl();
   try {
     onProgress?.({ stage: 'Connecting to Cloud Vault...', current: 0, total: 100, percent: 10 });

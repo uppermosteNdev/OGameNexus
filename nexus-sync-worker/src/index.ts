@@ -29,9 +29,29 @@ import {
   handleGetTopFlopVaultImage,
   handleTestDiscordWebhook,
 } from './topFlopRoutes';
+import {
+  isCloudSyncEnabled,
+  handleAuthGoogleStart,
+  handleAuthGoogleCallback,
+  handleAuthGoogleExchange,
+  handleAuthRefresh,
+  handleAuthMe,
+  handleAuthLogout,
+  handleAuthLogoutAll,
+  handleAuthDeleteAccount,
+} from './cloudAuth';
+import {
+  handleCloudSyncStatus,
+  handleCloudSyncPush,
+  handleCloudSyncPull,
+  handleCloudSyncPullSnapshot,
+  handleCloudSyncDeleteAccount,
+  runDailyCloudSyncMaintenance,
+} from './cloudSync';
 
 export interface Env {
   DB: D1Database;
+  SYNC_DB?: D1Database;
   CORE_DB?: D1Database;
   VAULT_BUCKET: R2Bucket;
   ENVIRONMENT: string;
@@ -40,7 +60,35 @@ export interface Env {
   EXTENSION_SECRET?: string;
   MASTER_ADMIN_SECRET?: string;
   STRICT_TOPFLOP_AUTH?: string;
+  OVERWATCH_ENABLED?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  AUTH_TOKEN_PEPPER?: string;
+  CLOUD_SYNC_ENABLED?: string;
   [key: string]: any;
+}
+
+const OVERWATCH_PAUSED_PREFIXES = [
+  '/api/v1/testing-gate/',
+  '/api/v1/alliances/',
+  '/api/v1/auth/',
+  '/api/v1/universe/',
+  '/api/v1/galaxy/',
+  '/api/v1/players/',
+  '/api/v1/spy/',
+  '/api/v1/overwatch/',
+  '/api/v1/tools/inactive-scout',
+  '/api/v1/vault/',
+];
+
+export function isOverwatchEnabled(env?: Env): boolean {
+  return String(env?.OVERWATCH_ENABLED || '').toLowerCase() === 'true';
+}
+
+function isOverwatchPausedPath(path: string): boolean {
+  return OVERWATCH_PAUSED_PREFIXES.some((prefix) =>
+    prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix || path.startsWith(`${prefix}/`)
+  );
 }
 
 export function getPepper(env: any): string {
@@ -75,6 +123,8 @@ const { preflight, corsify } = cors({
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: [
     'Content-Type',
+    'Content-Encoding',
+    'If-None-Match',
     'Authorization',
     'X-Nexus-Glyph',
     'X-Nexus-Token',
@@ -94,11 +144,13 @@ const router = AutoRouter<any>({
       const url = new URL(req.url);
       const path = url.pathname;
 
-      // Allow public root, health check, and public TopFlop rendered PNG images/assets (for Discord embeds).
+      // Allow public root, health check, Google OAuth fallback browser navigation, and public TopFlop rendered PNG images/assets.
       // Note: /topflop/status is an admin inspection endpoint and does NOT bypass auth.
       if (
         path === '/' ||
         path === '/api/health' ||
+        path === '/api/v2/auth/google/start' ||
+        path === '/api/v2/auth/google/callback' ||
         (path.startsWith('/topflop/') && path !== '/topflop/status')
       ) {
         return;
@@ -111,6 +163,17 @@ const router = AutoRouter<any>({
         return json(
           { error: 'Access denied: Direct browser navigation is forbidden' },
           { status: 403 }
+        );
+      }
+
+      // 1B. Short-circuit temporarily paused Ally Overwatch & Personal Vault routes before touching D1/HMAC
+      if (!isOverwatchEnabled(env) && isOverwatchPausedPath(path)) {
+        return json(
+          {
+            error: 'Nexus Ally Overwatch & Personal Vault are temporarily disabled for maintenance.',
+            disabled: true,
+          },
+          { status: 503 }
         );
       }
 
@@ -127,6 +190,11 @@ const router = AutoRouter<any>({
         if (!isValidMasterAdminRequest(req, env)) {
           return json({ error: 'Unauthorized: Master admin secret required.' }, { status: 403 });
         }
+        return;
+      }
+
+      // Unauthenticated OAuth PKCE exchange & refresh endpoints validate cryptographic codes/tokens directly
+      if (path === '/api/v2/auth/google/exchange' || path === '/api/v2/auth/refresh') {
         return;
       }
 
@@ -201,11 +269,13 @@ const router = AutoRouter<any>({
 // ============================================================================
 // 1. ROOT & HEALTH CHECK
 // ============================================================================
-router.get('/', () => {
+router.get('/', (_req: any, env: Env) => {
   return json({
     status: 'online',
     service: 'OGame Nexus Overwatch Edge API',
     version: '1.0.0',
+    overwatchEnabled: isOverwatchEnabled(env),
+    cloudSyncEnabled: isCloudSyncEnabled(env),
     description: 'Central Cloudflare Worker & D1 Database backend for OGame Nexus Overwatch & Personal Vault',
     health: '/api/health',
     endpoints: {
@@ -223,14 +293,37 @@ router.get('/', () => {
   });
 });
 
-router.get('/api/health', () => {
+router.get('/api/health', (_req: any, env: Env) => {
   return json({
     status: 'ok',
     service: 'Nexus Overwatch Edge API',
     version: '1.0.0',
+    overwatchEnabled: isOverwatchEnabled(env),
+    cloudSyncEnabled: isCloudSyncEnabled(env),
     timestamp: Date.now(),
   });
 });
+
+// ============================================================================
+// 1A. STAGE 1: GOOGLE AUTH & MULTI-DEVICE CLOUD SESSIONS (/api/v2/auth/*)
+// ============================================================================
+router.get('/api/v2/auth/google/start', handleAuthGoogleStart);
+router.get('/api/v2/auth/google/callback', handleAuthGoogleCallback);
+router.post('/api/v2/auth/google/exchange', handleAuthGoogleExchange);
+router.post('/api/v2/auth/refresh', handleAuthRefresh);
+router.get('/api/v2/auth/me', handleAuthMe);
+router.post('/api/v2/auth/logout', handleAuthLogout);
+router.post('/api/v2/auth/logout-all', handleAuthLogoutAll);
+router.delete('/api/v2/auth/account', handleAuthDeleteAccount);
+
+// ============================================================================
+// 1B. STAGE 2+3: HIGH-SCALE CLOUD SYNC (/api/v2/cloud-sync/*)
+// ============================================================================
+router.get('/api/v2/cloud-sync/status', handleCloudSyncStatus);
+router.post('/api/v2/cloud-sync/push', handleCloudSyncPush);
+router.get('/api/v2/cloud-sync/pull', handleCloudSyncPull);
+router.get('/api/v2/cloud-sync/pull-snapshot', handleCloudSyncPullSnapshot);
+router.delete('/api/v2/cloud-sync/account/:universe/:playerId', handleCloudSyncDeleteAccount);
 
 // ============================================================================
 // ALLIANCE TOP / FLOP — PUBLIC DISCORD IMAGE ENDPOINTS (No Auth Needed)
@@ -2172,10 +2265,17 @@ export default {
       return json({ error: 'Internal edge server error', details: err.message }, { status: 500 });
     }),
   async scheduled(event: any, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(Promise.allSettled([
-      handleScheduledUniverseSync(env),
-      handleScheduledTopFlopCron(env),
-    ]));
+    const scheduledJobs: Promise<any>[] = [handleScheduledTopFlopCron(env)];
+    const utcDate = new Date(event?.scheduledTime || Date.now());
+    if (utcDate.getUTCHours() === 3 && utcDate.getUTCMinutes() < 5) {
+      scheduledJobs.push(runDailyCloudSyncMaintenance(env));
+    }
+    if (isOverwatchEnabled(env)) {
+      scheduledJobs.unshift(handleScheduledUniverseSync(env));
+    } else {
+      console.log('[ScheduledSync] Skipping handleScheduledUniverseSync (OVERWATCH_ENABLED=false). TopFlop cron remains active.');
+    }
+    ctx.waitUntil(Promise.allSettled(scheduledJobs));
   },
 };
 

@@ -55,6 +55,14 @@ export interface PlayerCombatProfile {
   shielding: number;
   armour: number;
   hyperspaceTech: number;
+  combustion: number;
+  impulse: number;
+  hyperspaceDrive: number;
+  speedFleetHolding: number;
+  galaxies: number;
+  systems: number;
+  donutGalaxy: boolean;
+  donutSystem: boolean;
   playerClass: number;
   allianceClass: number;
   isGeneral: boolean;
@@ -256,8 +264,13 @@ export function extractAnomalyCombatWaves(
   );
 
   waveTooltips.forEach((tt) => {
-    // Exclude player's own fleets
-    if (tt.id.includes('_own_') || tt.closest('.fleetEventRow.own')) return;
+    // Only parse true NPC wave tooltips — skip own, enemy, and any non-NPC fleetEventRow (e.g. ACS/allied)
+    if (
+      tt.id.includes('_own_') ||
+      tt.id.includes('_enemy_') ||
+      tt.closest('.fleetEventRow.own, .fleetEventRow.enemy') ||
+      (tt.closest('.fleetEventRow') && !tt.closest('.fleetEventRow.npc'))
+    ) return;
 
     let waveNum = 1;
     const waveMatch = tt.id.match(/shiptip_w(\d+)/i) || tt.id.match(/_w(\d+)/i);
@@ -625,6 +638,9 @@ export async function getPlayerCombatProfile(): Promise<PlayerCombatProfile> {
   let baseShielding = 15;
   let baseArmour = 15;
   let hyperspaceTech = 10;
+  let combustion = 0;
+  let impulse = 0;
+  let hyperspaceDrive = 0;
 
   // Extract from Account researches
   if (account?.researches) {
@@ -636,6 +652,9 @@ export async function getPlayerCombatProfile(): Promise<PlayerCombatProfile> {
         else if (id === 110 && lvl > 0) baseShielding = lvl;
         else if (id === 111 && lvl > 0) baseArmour = lvl;
         else if (id === 114 && lvl > 0) hyperspaceTech = lvl;
+        else if (id === 115 && lvl > 0) combustion = lvl;
+        else if (id === 117 && lvl > 0) impulse = lvl;
+        else if (id === 118 && lvl > 0) hyperspaceDrive = lvl;
       }
     } else if (typeof account.researches === 'object') {
       const obj = account.researches as Record<string, number>;
@@ -643,6 +662,9 @@ export async function getPlayerCombatProfile(): Promise<PlayerCombatProfile> {
       if (obj['110']) baseShielding = Number(obj['110']);
       if (obj['111']) baseArmour = Number(obj['111']);
       if (obj['114']) hyperspaceTech = Number(obj['114']);
+      if (obj['115']) combustion = Number(obj['115']);
+      if (obj['117']) impulse = Number(obj['117']);
+      if (obj['118']) hyperspaceDrive = Number(obj['118']);
     }
   }
 
@@ -683,11 +705,44 @@ export async function getPlayerCombatProfile(): Promise<PlayerCombatProfile> {
     // Ignore
   }
 
+  const metaHoldingSpeed = Number(
+    document.querySelector('meta[name="ogame-universe-speed-fleet-holding"]')?.getAttribute('content') || 0
+  );
+  const metaPeacefulSpeed = Number(
+    document.querySelector('meta[name="ogame-universe-speed-fleet-peaceful"]')?.getAttribute('content') || 0
+  );
+  const speedFleetHolding =
+    (metaHoldingSpeed > 0 ? metaHoldingSpeed : 0) ||
+    Number(account?.speedFleetHolding || 0) ||
+    (metaPeacefulSpeed > 0 ? metaPeacefulSpeed : 0) ||
+    Number(account?.speedFleetPeaceful || account?.speedFleetWar || account?.universeSpeed || 1);
+
+  const galaxies = Number(
+    document.querySelector('meta[name="ogame-universe-galaxies"]')?.getAttribute('content') ||
+    account?.galaxies ||
+    9
+  );
+  const systems = Number(
+    document.querySelector('meta[name="ogame-universe-systems"]')?.getAttribute('content') ||
+    account?.systems ||
+    499
+  );
+  const donutGalaxy = account?.donutGalaxy !== undefined ? Boolean(account.donutGalaxy) : true;
+  const donutSystem = account?.donutSystem !== undefined ? Boolean(account.donutSystem) : true;
+
   return {
     weapons,
     shielding,
     armour,
     hyperspaceTech,
+    combustion,
+    impulse,
+    hyperspaceDrive,
+    speedFleetHolding,
+    galaxies,
+    systems,
+    donutGalaxy,
+    donutSystem,
     playerClass,
     allianceClass: account?.allianceClass || 0,
     isGeneral,

@@ -17,6 +17,16 @@ export interface ChangelogVersion {
 export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]> = {
   en: [
     {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
+    {
       version: 'v1.3.4',
       items: [
         { type: 'Feature', text: 'Orion Anomalies in Local Backups: Local JSON exports, restores, and universe merger transfers now include all Orion anomaly missions, scanned anomalies, and scan spend logs with automatic deduplication.' },
@@ -164,6 +174,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   ro: [
     {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
+    {
       version: 'v1.3.4',
       items: [
         { type: 'Feature', text: 'Anomalii Orion în Backup-urile Locale: Exporturile, restaurările și transferurile JSON locale includ acum misiunile Orion, anomaliile scanate și jurnalele de scanare cu deduplicare automată.' },
@@ -296,6 +316,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   de: [
     {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
+    {
       version: 'v1.3.4',
       items: [
         { type: 'Feature', text: 'Orion-Anomalien in lokalen Backups: Lokale JSON-Exporte, Wiederherstellungen und Fusions-Transfers enthalten jetzt alle Orion-Missionen, gescannten Anomalien und Scan-Logs mit automatischer Deduplizierung.' },
@@ -419,6 +449,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   fr: [
+    {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
     {
       version: 'v1.3.4',
       items: [
@@ -544,6 +584,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ]
 ,
   pl: [
+    {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
     {
       version: 'v1.3.4',
       items: [
@@ -698,6 +748,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   nl: [
     {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
+    {
       version: 'v1.3.4',
       items: [
         { type: 'Feature', text: 'Orion Anomalieën in Lokale Back-ups: Lokale JSON-exports, herstelacties en fusie-overdrachten bevatten nu alle Orion-missies, gescande anomalieën en scanlogs met automatische deduplicatie.' },
@@ -850,6 +910,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   es: [
+    {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
     {
       version: 'v1.3.4',
       items: [
@@ -1004,6 +1074,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   it: [
     {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
+    {
       version: 'v1.3.4',
       items: [
         { type: 'Feature', text: 'Anomalie Orion nei Backup Locali: Esportazioni, ripristini e trasferimenti JSON locali ora includono missioni Orion, anomalie scansionate e log di scansione con deduplicazione automatica.' },
@@ -1156,6 +1236,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   ru: [
+    {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
     {
       version: 'v1.3.4',
       items: [
@@ -1310,6 +1400,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   tr: [
     {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
+    {
       version: 'v1.3.4',
       items: [
         { type: 'Feature', text: 'Yerel Yedeklerde Orion Anomalileri: Yerel JSON dışa aktarma, geri yükleme ve birleşim transferleri artık tüm Orion görevlerini, taranan anomalileri ve tarama kayıtlarını otomatik tekilleştirme ile içeriyor.' },
@@ -1463,6 +1563,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   br: [
     {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
+    {
       version: 'v1.3.4',
       items: [
         { type: 'Feature', text: 'Anomalias Orion nos Backups Locais: Exportações, restaurações e transferências JSON locais agora incluem missões Orion, anomalias escaneadas e registros de escaneamento com deduplicação automática.' },
@@ -1615,6 +1725,16 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   pt: [
+    {
+      version: 'v1.3.5',
+      items: [
+        { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
+        { type: 'Feature', text: 'Orion Lithium Cashback & Smart Hold Time: Lithium cashback rewards from claiming anomaly waves are now tracked automatically, and dispatching a fleet from the Orion Combat Simulator automatically picks the right holding time based on your ship speed and selected waves.' },
+        { type: 'Polishing', text: 'Nexus Terminal & At-A-Glance Improvements: Polished the Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.' },
+        { type: 'Bugfix', text: 'Overseer Crawlers & Import/Export Fixes: Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.' },
+        { type: 'Bugfix', text: 'Community-Reported Bugfixes: Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly, and fixed sidebar hover jitter in Low Animation mode.' }
+      ]
+    },
     {
       version: 'v1.3.4',
       items: [

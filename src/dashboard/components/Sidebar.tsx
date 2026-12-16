@@ -2,11 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
-import { isOverwatchTester, syncOverwatchTesterStatusWithCloudflare } from '../../config/overwatchTestingConfig';
+import { ALLY_OVERWATCH_ENABLED, isOverwatchTester, syncOverwatchTesterStatusWithCloudflare } from '../../config/overwatchTestingConfig';
 import { ThemeIcon } from './ThemeIcon';
 import { User, Check, Copy, X, ChevronRight, Sparkles } from 'lucide-react';
 import { cleanUniverseId, isSameUniverse } from '../../utils/universe';
 import { useTranslation, FlagIcon, SUPPORTED_LANGUAGES, SupportedLanguage, detectLanguageFromServerLink } from '../../i18n';
+import { getLinkedAccount, CLOUD_AUTH_STORAGE_KEY, CLOUD_AUTH_UPDATED_EVENT, GoogleAccount } from '../../utils/googleAuth';
+import { CLOUD_SYNC_CONFIG_KEY, CLOUD_SYNC_UPDATED_EVENT, getCloudSyncConfig } from '../../utils/cloudSyncClient';
 
 interface SidebarProps {
     activeView: string;
@@ -20,6 +22,55 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
     const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
     const [showLanguageSwitcher, setShowLanguageSwitcher] = useState(false);
     const [copiedLink, setCopiedLink] = useState(false);
+    const [cloudAccount, setCloudAccount] = useState<GoogleAccount | null>(null);
+    const [syncSummaryText, setSyncSummaryText] = useState<string>('Local only');
+
+    useEffect(() => {
+        const loadCloud = async () => {
+            try {
+                const acc = await getLinkedAccount();
+                setCloudAccount(acc);
+                if (!acc) {
+                    setSyncSummaryText('Nexus Cloud: Local Only (click to sign in with Google)');
+                    return;
+                }
+                const [cfg, qData] = await Promise.all([
+                    getCloudSyncConfig(),
+                    typeof chrome !== 'undefined' && chrome.storage?.local
+                        ? chrome.storage.local.get('nexus_cloud_dirty_queue')
+                        : Promise.resolve({}),
+                ]);
+                const pendingCount = Object.keys((qData as any)?.nexus_cloud_dirty_queue || {}).length;
+                if (!cfg.enabled) {
+                    setSyncSummaryText(`Nexus Cloud: ${acc.email} (click to enable sync)`);
+                } else if (pendingCount > 0) {
+                    setSyncSummaryText(`Nexus Cloud: ${acc.email} (${pendingCount} account pending push)`);
+                } else {
+                    setSyncSummaryText(`Nexus Cloud: ${acc.email} · Sync active`);
+                }
+            } catch {
+                setCloudAccount(null);
+            }
+        };
+        loadCloud();
+        const onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
+            if (area === 'local' && (changes[CLOUD_AUTH_STORAGE_KEY] || changes[CLOUD_SYNC_CONFIG_KEY] || changes.nexus_cloud_dirty_queue)) {
+                loadCloud();
+            }
+        };
+        window.addEventListener(CLOUD_AUTH_UPDATED_EVENT, loadCloud);
+        window.addEventListener(CLOUD_SYNC_UPDATED_EVENT, loadCloud);
+        if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+            chrome.storage.onChanged.addListener(onStorage);
+        }
+        return () => {
+            window.removeEventListener(CLOUD_AUTH_UPDATED_EVENT, loadCloud);
+            window.removeEventListener(CLOUD_SYNC_UPDATED_EVENT, loadCloud);
+            if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+                chrome.storage.onChanged.removeListener(onStorage);
+            }
+        };
+    }, []);
 
     const accounts = useLiveQuery(() => db.accounts.toArray()) || [];
     const activeAccount = useLiveQuery(() => db.accounts.orderBy('lastSeen').reverse().first());
@@ -57,7 +108,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
     }, []);
 
     useEffect(() => {
-        if (activeAccount?.playerId) {
+        if (ALLY_OVERWATCH_ENABLED && activeAccount?.playerId) {
             syncOverwatchTesterStatusWithCloudflare(activeAccount.playerId, activeAccount.universe);
         }
     }, [activeAccount?.playerId, activeAccount?.universe]);
@@ -90,7 +141,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
         { id: 'debris', label: t('nav.debris', 'Debris Fields'), iconName: 'debris-field' },
         { id: 'empire', label: t('nav.empire', 'Empire'), iconName: 'skyscrapers' },
         { id: 'costsPlanner', label: t('nav.costsPlanner', 'Costs Planner'), iconName: 'shopping-cart' },
-        { id: 'overwatch', label: 'Ally Overwatch', iconName: 'radar' },
+        ...(ALLY_OVERWATCH_ENABLED ? [{ id: 'overwatch', label: 'Ally Overwatch', iconName: 'radar' }] : []),
         { id: 'tools', label: t('nav.tools', 'Tools'), iconName: 'tools' },
         { id: 'signature', label: t('nav.signature', 'Signature'), iconName: 'sparkling' },
         { id: 'dataManagement', label: t('nav.dataManagement', 'Data'), iconName: 'circuit' },
@@ -273,63 +324,130 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                 })}
             </nav>
 
-            {/* Bottom Controls: Language Switcher & Account Switcher */}
-            <div style={{ marginTop: 'auto', paddingTop: '10px', width: '100%', display: 'flex', flexDirection: 'column', gap: '6px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                {/* Language Switcher Button (Directly Above Account Switcher) */}
-                <motion.button
-                    type="button"
-                    onClick={() => {
-                        setShowLanguageSwitcher(prev => !prev);
-                        setShowAccountSwitcher(false);
-                    }}
-                    whileHover={{ backgroundColor: 'rgba(0, 242, 255, 0.08)', borderColor: 'rgba(0, 242, 255, 0.3)' }}
-                    whileTap={{ scale: 0.98 }}
-                    title={`Language: ${SUPPORTED_LANGUAGES[language]?.nativeName}`}
-                    style={{
-                        width: '100%',
-                        padding: '7px 10px',
-                        borderRadius: '10px',
-                        border: showLanguageSwitcher ? '1px solid var(--primary)' : '1px solid rgba(255, 255, 255, 0.08)',
-                        background: showLanguageSwitcher ? 'rgba(0, 242, 255, 0.12)' : 'rgba(255, 255, 255, 0.03)',
-                        color: '#fff',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        boxSizing: 'border-box',
-                        transition: 'all 0.2s ease',
-                    }}
-                >
-                    <FlagIcon code={language} size={18} />
-                    <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#cbd5e1', flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {SUPPORTED_LANGUAGES[language]?.nativeName || language.toUpperCase()}
-                    </span>
-                    <ChevronRight size={13} color="#64748b" style={{ transform: showLanguageSwitcher ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }} />
-                </motion.button>
+            {/* Bottom-Left Dock: Compact Utility Strip + Commander Row */}
+            <div style={{ marginTop: 'auto', paddingTop: '10px', width: '100%', display: 'flex', flexDirection: 'column', gap: '6px', borderTop: '1px solid rgba(255, 255, 255, 0.065)' }}>
+                {/* Compact Utility Strip: Cloud Status + Language */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            try { localStorage.setItem('ogame_nexus_cloud_sync_pill_seen', '1'); } catch {}
+                            setShowLanguageSwitcher(false);
+                            setShowAccountSwitcher(false);
+                            onSelect('settings');
+                        }}
+                        title={cloudAccount ? syncSummaryText : 'Sign in to sync your Nexus data across devices'}
+                        style={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '7px',
+                            padding: '5px 8px',
+                            borderRadius: '7px',
+                            border: activeView === 'settings' ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid transparent',
+                            background: activeView === 'settings' ? 'rgba(255, 255, 255, 0.045)' : 'transparent',
+                            color: cloudAccount ? '#f1f5f9' : '#cbd5e1',
+                            fontSize: '11.5px',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            transition: 'background 140ms ease, border-color 140ms ease, color 140ms ease',
+                            textAlign: 'left',
+                        }}
+                    >
+                        {cloudAccount?.picture ? (
+                            <img
+                                src={cloudAccount.picture}
+                                alt={cloudAccount.name}
+                                style={{ width: '15px', height: '15px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                            />
+                        ) : (
+                            <span
+                                style={{
+                                    width: '7px',
+                                    height: '7px',
+                                    borderRadius: '50%',
+                                    backgroundColor: cloudAccount ? '#34d399' : '#22d3ee',
+                                    flexShrink: 0,
+                                }}
+                            />
+                        )}
+                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>
+                            {cloudAccount ? (cloudAccount.name || cloudAccount.email) : 'Cloud Sync'}
+                        </span>
+                        {!cloudAccount && (() => {
+                            let seen = false;
+                            try { seen = localStorage.getItem('ogame_nexus_cloud_sync_pill_seen') === '1'; } catch {}
+                            return !seen ? (
+                                <span
+                                    style={{
+                                        fontSize: '8.5px',
+                                        fontWeight: 800,
+                                        letterSpacing: '0.04em',
+                                        padding: '1px 5px',
+                                        borderRadius: '4px',
+                                        background: 'rgba(34, 211, 238, 0.14)',
+                                        border: '1px solid rgba(34, 211, 238, 0.42)',
+                                        color: '#22d3ee',
+                                        lineHeight: 1.2,
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    NEW
+                                </span>
+                            ) : null;
+                        })()}
+                    </button>
 
-                {/* Account Switcher Button */}
-                <motion.button
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setShowLanguageSwitcher(prev => !prev);
+                            setShowAccountSwitcher(false);
+                        }}
+                        title={`Language: ${SUPPORTED_LANGUAGES[language]?.nativeName}`}
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '5px 8px',
+                            borderRadius: '7px',
+                            border: showLanguageSwitcher ? '1px solid rgba(34, 211, 238, 0.35)' : '1px solid transparent',
+                            background: showLanguageSwitcher ? 'rgba(34, 211, 238, 0.1)' : 'transparent',
+                            color: '#cbd5e1',
+                            fontSize: '11.5px',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                            transition: 'background 140ms ease, border-color 140ms ease',
+                        }}
+                    >
+                        <FlagIcon code={language} size={15} />
+                        <span>{language.toUpperCase()}</span>
+                    </button>
+                </div>
+
+                {/* Refined Commander Row */}
+                <button
                     type="button"
                     onClick={() => {
                         setShowAccountSwitcher(prev => !prev);
                         setShowLanguageSwitcher(false);
                     }}
-                    whileHover={{ backgroundColor: 'rgba(0, 242, 255, 0.08)', borderColor: 'rgba(0, 242, 255, 0.3)' }}
-                    whileTap={{ scale: 0.98 }}
                     title={activeAccount ? `Active: ${activeAccount.playerName} (${activeAccount.universeName && activeAccount.universeName !== 'unknown' ? activeAccount.universeName : cleanUniverseId(activeAccount.universe)})` : 'Select Account'}
                     style={{
                         width: '100%',
-                        padding: '7px 10px',
-                        borderRadius: '10px',
-                        border: showAccountSwitcher ? '1px solid var(--primary)' : '1px solid rgba(255, 255, 255, 0.08)',
-                        background: showAccountSwitcher ? 'rgba(0, 242, 255, 0.12)' : 'rgba(255, 255, 255, 0.03)',
+                        padding: '7px 8px',
+                        borderRadius: '8px',
+                        border: showAccountSwitcher ? '1px solid rgba(34, 211, 238, 0.35)' : '1px solid rgba(255, 255, 255, 0.065)',
+                        background: showAccountSwitcher ? 'rgba(34, 211, 238, 0.08)' : 'rgba(255, 255, 255, 0.02)',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '10px',
                         boxSizing: 'border-box',
-                        transition: 'all 0.2s ease',
-                        position: 'relative'
+                        transition: 'background 140ms ease, border-color 140ms ease',
+                        textAlign: 'left',
                     }}
                 >
                     <div style={{ position: 'relative', flexShrink: 0 }}>
@@ -337,21 +455,21 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                             <img
                                 src={activeAccount.avatarUrl}
                                 alt={activeAccount.playerName}
-                                style={{ width: '26px', height: '26px', borderRadius: '7px', objectFit: 'cover' }}
+                                style={{ width: '28px', height: '28px', borderRadius: '7px', objectFit: 'cover', border: '1px solid rgba(255, 255, 255, 0.1)' }}
                             />
                         ) : (
                             <div style={{
-                                width: '26px',
-                                height: '26px',
+                                width: '28px',
+                                height: '28px',
                                 borderRadius: '7px',
-                                background: 'rgba(0, 242, 255, 0.15)',
+                                background: '#1a2638',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                fontWeight: 800,
-                                fontSize: '11.5px',
-                                color: '#00f2ff',
-                                border: '1px solid rgba(0, 242, 255, 0.3)'
+                                fontWeight: 600,
+                                fontSize: '12px',
+                                color: '#e2e8f0',
+                                border: '1px solid rgba(255, 255, 255, 0.11)'
                             }}>
                                 {activeAccount?.playerName?.[0]?.toUpperCase() || <User size={14} />}
                             </div>
@@ -359,22 +477,22 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                         <span
                             style={{
                                 position: 'absolute',
-                                bottom: '-1px',
-                                right: '-1px',
-                                width: '6px',
-                                height: '6px',
+                                bottom: '-2px',
+                                right: '-2px',
+                                width: '8px',
+                                height: '8px',
                                 borderRadius: '50%',
-                                backgroundColor: '#10b981',
-                                boxShadow: '0 0 5px #10b981',
-                                border: '1px solid #060b14'
+                                backgroundColor: '#34d399',
+                                border: '2px solid #060b14'
                             }}
                         />
                     </div>
-                    <div style={{ flex: 1, textAlign: 'left', minWidth: 0, overflow: 'hidden' }}>
+                    <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
                         <div style={{
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            color: '#fff',
+                            fontSize: '12.5px',
+                            fontWeight: 600,
+                            color: '#f1f5f9',
+                            lineHeight: 1.25,
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis'
@@ -382,20 +500,20 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                             {activeAccount?.playerName || 'Commander'}
                         </div>
                         <div style={{
-                            fontSize: '10px',
-                            color: '#00f2ff',
-                            opacity: 0.8,
+                            fontSize: '11px',
+                            color: '#8494aa',
+                            lineHeight: 1.25,
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis'
                         }}>
-                            {activeAccount?.universeName && activeAccount.universeName !== 'unknown' 
-                                ? activeAccount.universeName 
+                            {activeAccount?.universeName && activeAccount.universeName !== 'unknown'
+                                ? activeAccount.universeName
                                 : (activeAccount?.universe ? cleanUniverseId(activeAccount.universe) : 'OGame')}
                         </div>
                     </div>
-                    <ChevronRight size={13} color="#64748b" style={{ transform: showAccountSwitcher ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }} />
-                </motion.button>
+                    <ChevronRight size={13} color="#8494aa" style={{ transform: showAccountSwitcher ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }} />
+                </button>
             </div>
 
             {/* Language Switcher Popover */}

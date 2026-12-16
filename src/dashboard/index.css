@@ -323,4 +323,10 @@ body.low-animation .glass:hover {
 body.low-animation h1.view-title {
     animation: none !important;
     filter: none !important;
+}
+
+body.low-animation .sidebar-item,
+body.low-animation .sidebar-item:hover,
+body.low-animation .sidebar-item:active {
+    transform: none !important;
 }

@@ -1229,7 +1229,7 @@ export async function trackExpeditions(playerId: string) {
                 // Actually, let's just find the max rarity of all results returned for simplicity,
                 // matching the visual impact of the messages currently being tracked.
                 const resType = (exp.result || '').toLowerCase();
-                if (resType !== 'nothing') {
+                if (resType !== 'nothing' && resType !== 'trader') {
                     const size = exp.size ?? 2;
                     let rarity = 0;
                     if (size === 0) rarity = 2; // Epic
@@ -1299,7 +1299,7 @@ export async function trackRawExpeditions(playerId: string, htmls: string[]) {
                 }
 
                 const resType = (exp.result || '').toLowerCase();
-                if (resType !== 'nothing') {
+                if (resType !== 'nothing' && resType !== 'trader') {
                     const size = exp.size ?? 2;
                     let rarity = 0;
                     if (size === 0) rarity = 2; // Epic
@@ -1414,7 +1414,7 @@ function updateExpeditionVisuals(msgElement: HTMLElement, exp: any, removeOGLigh
     let rarityLabelText = '';
     let rarityTier = 0; // 0=Common, 1=Rare, 2=Epic
 
-    if (resType !== 'nothing') {
+    if (resType !== 'nothing' && resType !== 'trader') {
         // Black holes are always "Epic" magnitude bad luck
         if (isBlackHole) {
             rarityTier = 2;
@@ -3161,7 +3161,7 @@ function createFitCardDOM(parsed: any): HTMLElement {
     const resRaw = (parsed.result || '').toLowerCase().trim();
     const isNothing = resRaw === 'nothing' || resRaw === 'none' || resRaw === '0' || resRaw === 'ship-lost' || resRaw === 'shiplost' || resRaw === 'empty' || resRaw === '';
 
-    if (!isNothing) {
+    if (!isNothing && resRaw !== 'trader') {
         if (parsed.size === 1) {
             rarityClass = 'rarity-rare';
             isRare = true;

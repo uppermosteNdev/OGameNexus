@@ -9,6 +9,7 @@ import {
     ChevronUp
 } from 'lucide-react';
 import { ThemeIcon } from './ThemeIcon';
+import { ALLY_OVERWATCH_ENABLED } from '../../config/overwatchTestingConfig';
 
 interface HotbarProps {
     onSelect?: (viewId: string) => void;
@@ -90,7 +91,7 @@ const SHORTCUT_CATEGORIES: CategoryGroup[] = [
             { id: 'empire-amortization', label: 'Amortization', icon: <ThemeIcon name="combo-chart" size={18} />, color: '#00f2ff', glowColor: 'rgba(0, 242, 255, 0.3)', view: 'empire', tab: 'amortization' },
         ]
     },
-    {
+    ...(ALLY_OVERWATCH_ENABLED ? [{
         id: 'overwatch',
         name: 'Nexus Overwatch',
         icon: <ThemeIcon name="radar" size={20} />,
@@ -102,7 +103,7 @@ const SHORTCUT_CATEGORIES: CategoryGroup[] = [
             { id: 'overwatch-heatmap', label: 'Activity Heatmap', icon: <ThemeIcon name="stopwatch" size={18} />, color: '#00f2ff', glowColor: 'rgba(0, 242, 255, 0.3)', view: 'overwatch', tab: 'heatmap' },
             { id: 'overwatch-settings', label: 'Alliance Settings', icon: <ThemeIcon name="settings" size={18} />, color: '#00f2ff', glowColor: 'rgba(0, 242, 255, 0.3)', view: 'overwatch', tab: 'settings' },
         ]
-    },
+    }] : []),
     {
         id: 'tools',
         name: 'Command Tools',

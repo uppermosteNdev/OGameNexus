@@ -102,13 +102,19 @@ export const OverwatchPersonalVault: React.FC<OverwatchPersonalVaultProps> = ({
   ) ?? 0;
 
   const localCombatsCount = useLiveQuery(
-    () => db.combatReports.where('playerId').equals(playerId).count(),
-    [playerId]
+    async () => {
+      const rows = await db.combatReports.where('playerId').equals(playerId).toArray();
+      return rows.filter(c => !c.universe || isSameUniverse(c.universe, universeId)).length;
+    },
+    [playerId, universeId]
   ) ?? 0;
 
   const localHarvestsCount = useLiveQuery(
-    () => db.debrisHarvests.where('playerId').equals(playerId).count(),
-    [playerId]
+    async () => {
+      const rows = await db.debrisHarvests.where('playerId').equals(playerId).toArray();
+      return rows.filter(d => !d.universe || isSameUniverse(d.universe, universeId)).length;
+    },
+    [playerId, universeId]
   ) ?? 0;
 
   const localDiscoveriesCount = useLiveQuery(

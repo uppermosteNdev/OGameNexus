@@ -4,6 +4,12 @@
 
 import { getOverwatchApiUrl, fetchOverwatch } from '../utils/overwatchApi';
 
+/**
+ * Master client-side switch for Ally Overwatch & Personal Vault UI/telemetry.
+ * Set to false to temporarily hide Ally Overwatch & pause background telemetry while keeping Top/Flop active.
+ */
+export const ALLY_OVERWATCH_ENABLED = false;
+
 export interface OverwatchTester {
   playerId: string;    // OGame Player ID (REQUIRED, e.g. '123456')
   universeId?: string; // OGame Universe ID (e.g. 's199-en', or '*' for all; defaults to '*')
@@ -85,6 +91,7 @@ export async function syncOverwatchTesterStatusWithCloudflare(
   playerId?: string | number | null,
   universeId?: string | null
 ): Promise<boolean | null> {
+  if (!ALLY_OVERWATCH_ENABLED) return null;
   if (!playerId) return null;
   const cleanPid = String(playerId).trim();
   const activeUni = cleanUni(universeId);
@@ -137,6 +144,7 @@ export function isOverwatchTester(
   account?: { playerId?: string | number | null; universe?: string | null; playerName?: string | null } | null,
   savedUnlockedPasskey?: string | null
 ): boolean {
+  if (!ALLY_OVERWATCH_ENABLED) return false;
   // Check if Cloudflare master switch disabled the gate
   try {
     const remoteEnforce = localStorage.getItem('nexus_overwatch_remote_enforce_gate');
@@ -196,6 +204,12 @@ export interface OverwatchAccessRequestPayload {
 export async function submitOverwatchAccessRequest(
   payload: OverwatchAccessRequestPayload
 ): Promise<{ success: boolean; message: string; discordPrompt?: string }> {
+  if (!ALLY_OVERWATCH_ENABLED) {
+    return {
+      success: false,
+      message: 'Ally Overwatch is temporarily disabled for maintenance.',
+    };
+  }
   const cleanPid = String(payload.playerId).trim();
   const activeUni = cleanUni(payload.universeId);
 

@@ -64,19 +64,11 @@ const NEXUS_GUARD_DECLARATION: OGameRequestGuard.Declaration = {
     },
     {
       origin: 'https://nexus-sync-worker.nexus-overwatch.workers.dev',
-      reason: 'Nexus Overwatch alliance synchronization worker'
+      reason: 'Nexus Cloud authentication, session management, and opt-in account sync worker'
     },
     {
       origin: 'https://accounts.google.com',
-      reason: 'Google Drive backup authentication'
-    },
-    {
-      origin: 'https://www.googleapis.com',
-      reason: 'Google Drive storage operations'
-    },
-    {
-      origin: 'https://oauth2.googleapis.com',
-      reason: 'Google OAuth token management'
+      reason: 'Opt-in Google OAuth 2.0 PKCE authentication'
     }
   ]
 };

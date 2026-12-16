@@ -302,6 +302,9 @@ export async function initAssistantBar(playerId: string): Promise<void> {
     window.addEventListener('ogame-nexus-inventory-updated', () => {
       debouncedRefreshAssistantBar();
     });
+    window.addEventListener('ogame-nexus-importexport-updated', () => {
+      debouncedRefreshAssistantBar();
+    });
   }
 }
 

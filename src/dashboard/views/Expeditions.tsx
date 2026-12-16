@@ -42,7 +42,8 @@ import {
     Dna
 } from 'lucide-react';
 import { LIFEFORM_TECH_DATA, getLfTech } from '../../db/lifeformTechData';
-import { getLinkedAccount, uploadToDrive } from '../../utils/googleAuth';
+import { getLinkedAccount, CLOUD_AUTH_STORAGE_KEY, CLOUD_AUTH_UPDATED_EVENT } from '../../utils/googleAuth';
+import { CLOUD_SYNC_CONFIG_KEY, CLOUD_SYNC_UPDATED_EVENT, MANUAL_SYNC_COOLDOWN_MS, getCloudSyncConfig, syncAllOptedInAccounts } from '../../utils/cloudSyncClient';
 import { findItemByRef, getItemDurationText, getItemIconUrl, sanitizeActiveItem } from '../../utils/items';
 
 // --- Constants ---
@@ -456,43 +457,46 @@ const Expeditions: React.FC = () => {
     const [viewMode, setViewMode] = useState<'chart' | 'table' | 'calculator'>('chart');
     const [selectedHallOfFameShip, setSelectedHallOfFameShip] = useState<number>(204); // Default to Light Fighter
     const [selectedSalvageRecord, setSelectedSalvageRecord] = useState<any>(null);
-    const [isBackingUp, setIsBackingUp] = useState(false);
-    const [backupStatus, setBackupStatus] = useState<'idle' | 'success' | 'error' | 'not-linked'>('idle');
+    const [cloudConnected, setCloudConnected] = useState(false);
+    const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
+    const [isSyncingCloud, setIsSyncingCloud] = useState(false);
 
-    const handleBackup = async () => {
-        const account = await getLinkedAccount();
-        if (!account) {
-            setBackupStatus('not-linked');
-            setTimeout(() => setBackupStatus('idle'), 3000);
-            return;
-        }
-
-        setIsBackingUp(true);
-        try {
-            const data = await db.expeditions.toArray();
-            const json = JSON.stringify({
-                version: '1.0',
-                type: 'expeditions_backup',
-                timestamp: Date.now(),
-                account: account.email,
-                data: data
-            }, null, 2);
-
-            const fileName = `OGNexus_Expeditions_Backup_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-            const result = await uploadToDrive(fileName, json);
-
-            if (result) {
-                setBackupStatus('success');
-            } else {
-                setBackupStatus('error');
+    useEffect(() => {
+        const checkCloud = async () => {
+            try {
+                const acc = await getLinkedAccount();
+                setCloudConnected(Boolean(acc));
+                if (acc) {
+                    const cfg = await getCloudSyncConfig();
+                    setCloudSyncEnabled(Boolean(cfg.enabled));
+                } else {
+                    setCloudSyncEnabled(false);
+                }
+            } catch {
+                setCloudConnected(false);
+                setCloudSyncEnabled(false);
             }
-        } catch (e) {
-            console.error(e);
-            setBackupStatus('error');
-        } finally {
-            setIsBackingUp(false);
-            setTimeout(() => setBackupStatus('idle'), 3000);
+        };
+        checkCloud();
+        const onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
+            if (area === 'local' && (changes[CLOUD_AUTH_STORAGE_KEY] || changes[CLOUD_SYNC_CONFIG_KEY])) checkCloud();
+        };
+        window.addEventListener(CLOUD_AUTH_UPDATED_EVENT, checkCloud);
+        window.addEventListener(CLOUD_SYNC_UPDATED_EVENT, checkCloud);
+        if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+            chrome.storage.onChanged.addListener(onStorage);
         }
+        return () => {
+            window.removeEventListener(CLOUD_AUTH_UPDATED_EVENT, checkCloud);
+            window.removeEventListener(CLOUD_SYNC_UPDATED_EVENT, checkCloud);
+            if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+                chrome.storage.onChanged.removeListener(onStorage);
+            }
+        };
+    }, []);
+
+    const handleCloudShortcut = () => {
+        window.dispatchEvent(new CustomEvent('ognexus_navigated', { detail: { view: 'settings' } }));
     };
 
     const planets = useLiveQuery(
@@ -548,7 +552,7 @@ const Expeditions: React.FC = () => {
                 if (isExpoRes) key = 'expedition_resource_booster';
                 else if (isExpoTurbo) key = 'expedition_turbo';
                 else if (isExpoComputer) key = 'expedition_computer';
-                else if (isExpoSlots) key = 'expedition_slots';
+                else if (isExpoSlots) key = `expedition_slots:${item.ref || item.itemUuid || title}`;
 
                 const existing = map.get(key);
                 if (!existing || (item.bonus || 0) > (existing.bonus || 0) || ((item.bonus || 0) === (existing.bonus || 0) && (item.expiryTimestamp || 0) > (existing.expiryTimestamp || 0))) {
@@ -665,22 +669,26 @@ const Expeditions: React.FC = () => {
         const universeSpeed = activeAccount.universeSpeed || 1;
 
         // Multiplier logic assuming Pathfinder presence (doubles the base class bonus)
-        let multiplier = 3 * universeSpeed; // Discoverer
+        let multiplier = 3 * universeSpeed; // Discoverer (1.5x class * 2x Pathfinder * EcoSpeed)
         let className = 'Discoverer';
 
         if (activeAccount.playerClass === 1) { // Collector
-            multiplier = 2;
+            multiplier = 2 * universeSpeed;
             className = 'Collector';
         } else if (activeAccount.playerClass === 2) { // General
-            multiplier = 1;
+            multiplier = 2 * universeSpeed;
             className = 'General';
+        } else if (activeAccount.playerClass === 0) { // No Class
+            multiplier = 2 * universeSpeed;
+            className = 'None';
         }
 
         const limit = tp * multiplier;
 
         // Resource finds
         const resBonusFactor = 1 + (currentResBonus / 100);
-        const classBonusFactor = 1 + (currentClassBonus / 100);
+        const isDiscoverer = activeAccount.playerClass !== 1 && activeAccount.playerClass !== 2 && activeAccount.playerClass !== 0;
+        const classBonusFactor = isDiscoverer ? 1 + (currentClassBonus / 100) : 1;
         const shipBonusFactor = 1 + (currentShipBonus / 100);
 
         // No cargo cap
@@ -1761,34 +1769,23 @@ const Expeditions: React.FC = () => {
                         {activeTab === 'info' ? 'Expedition Hall of Fame' : (activeTab === 'lf_info' ? 'Detailed Discoveries Log' : 'Table')}
                     </button>
                     <button
-                        onClick={handleBackup}
-                        disabled={isBackingUp}
+                        onClick={handleCloudShortcut}
+                        title={
+                            cloudConnected && cloudSyncEnabled
+                                ? 'Cloud Sync active — click to open Cloud Sync settings'
+                                : 'Local only — click to configure Cloud Sync in Settings'
+                        }
                         style={{
                             padding: '0 24px', background: 'transparent',
-                            color: backupStatus === 'success' ? '#10b981' : (backupStatus === 'error' ? '#ef4444' : (backupStatus === 'not-linked' ? '#eab308' : 'var(--primary)')),
+                            color: cloudConnected && cloudSyncEnabled ? '#10b981' : '#94a3b8',
                             border: 'none', cursor: 'pointer',
                             fontSize: '0.8rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '8px',
-                            transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)', opacity: isBackingUp ? 0.6 : 1,
+                            transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
                             minWidth: '180px', justifyContent: 'center'
                         }}
                     >
-                        {isBackingUp ? (
-                            <Loader2 size={16} className="animate-spin" />
-                        ) : backupStatus === 'success' ? (
-                            <Check size={16} />
-                        ) : backupStatus === 'not-linked' ? (
-                            <Info size={16} />
-                        ) : (
-                            <Cloud size={16} />
-                        )}
-
-                        {isBackingUp ? 'Backing Up...' : (
-                            backupStatus === 'success' ? 'Backup Complete' : (
-                                backupStatus === 'error' ? 'Backup Failed' : (
-                                    backupStatus === 'not-linked' ? 'Link Account First' : 'Cloud Backup'
-                                )
-                            )
-                        )}
+                        {cloudConnected && cloudSyncEnabled ? <Check size={16} /> : <Cloud size={16} />}
+                        {cloudConnected && cloudSyncEnabled ? 'Cloud Synced' : 'Local only'}
                     </button>
                 </div>
 
@@ -2591,7 +2588,13 @@ const Expeditions: React.FC = () => {
                                                     {activeExpeditionBoosters.length > 0 ? (
                                                         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
                                                             {activeExpeditionBoosters.map((item, idx) => {
-                                                                const iconUrl = getItemIconUrl(item) || item.iconUrl || 'https://gf3.geo.gfsrv.net/cdn5e/dce3a2441481ff2a732ec6312da9aa.jpg';
+                                                                const liveOrigin = activeAccount?.universe
+                                                                    ? (activeAccount.universe.startsWith('http') ? activeAccount.universe : `https://${activeAccount.universe}`)
+                                                                    : undefined;
+                                                                const iconUrl = (item.iconUrl && !item.iconUrl.includes('s267-en.ogame.gameforge.com') ? item.iconUrl : null)
+                                                                    || getItemIconUrl(item, liveOrigin)
+                                                                    || item.iconUrl
+                                                                    || 'https://gf3.geo.gfsrv.net/cdn5e/dce3a2441481ff2a732ec6312da9aa.jpg';
                                                                 const durationText = getItemDurationText(item);
                                                                 
                                                                 const rarityColors: Record<string, { border: string; glow: string; text: string }> = {

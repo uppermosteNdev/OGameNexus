@@ -3,6 +3,7 @@ import { cleanUniverseId } from '../utils/universe';
 import { DiscoveredDebrisField, getDebrisFieldsStorageKey } from './assistant/types';
 import { debouncedRefreshAssistantBar } from './assistant/assistantBar';
 import { getStoredOverwatchConfig } from '../utils/overwatchApi';
+import { ALLY_OVERWATCH_ENABLED } from '../config/overwatchTestingConfig';
 
 function isContextValid(): boolean {
   try {
@@ -1760,9 +1761,9 @@ function openTacticalDossierModal(ctx: TacticalSlotContext) {
             <div class="nexus-dossier-status-pill" id="nexus-dossier-status">
               ✓ Saved locally
             </div>
-            <div class="nexus-dossier-vault-hint">
+            ${ALLY_OVERWATCH_ENABLED ? `<div class="nexus-dossier-vault-hint">
               <span>🔒 Vault sync available in Overwatch</span>
-            </div>
+            </div>` : ''}
           </div>
 
           <div class="nexus-dossier-actions">
@@ -2281,7 +2282,9 @@ export function applyGalaxyRings() {
   scanGalaxyDebrisFields(galaxy, system, allDebrisRows);
 
   // Sync scanned system to Nexus Overwatch (debounced + verified DOM settlement to prevent stale data on fast scrolling)
-  scheduleGalaxySyncToOverwatch(galaxy, system);
+  if (ALLY_OVERWATCH_ENABLED) {
+    scheduleGalaxySyncToOverwatch(galaxy, system);
+  }
 
   // Enhance slot numbers with subtle tactical indicators & dossier popovers
   applyTacticalSlotEnhancements(galaxy, system, rows);
@@ -2929,6 +2932,7 @@ let galaxySyncDebounceTimer: any = null;
  * When users scroll rapidly, previous timers are cancelled so only the final settled system is synced.
  */
 export function scheduleGalaxySyncToOverwatch(galaxy: number, system: number) {
+  if (!ALLY_OVERWATCH_ENABLED) return;
   if (galaxySyncDebounceTimer) {
     clearTimeout(galaxySyncDebounceTimer);
     galaxySyncDebounceTimer = null;
@@ -2966,6 +2970,7 @@ export function scheduleGalaxySyncToOverwatch(galaxy: number, system: number) {
 }
 
 export async function syncGalaxyToOverwatch(galaxy: number, system: number, rows: NodeListOf<Element>) {
+  if (!ALLY_OVERWATCH_ENABLED) return;
   if (!rows || rows.length === 0) return;
   if (!isContextValid()) return;
 

@@ -1,5 +1,7 @@
 import { SHIP_DATA } from '../db/staticData';
 import { formatNumber, formatExactNumber } from './harvests';
+import { evaluatePlayerCombatOutcome } from '../utils/anomalyCombat';
+import { stripLegacyBakedShipCosts } from '../utils/orionShipResolver';
 
 // Define the timeline ranges
 type Timeframe = 'D' | 'W' | 'M' | 'ALL';
@@ -99,10 +101,24 @@ interface AnalyticsDataAggregate {
     debrisResources: { metal: number; crystal: number; deuterium: number; msu: number; darkMatter: number; artifacts: number };
     anomalyResources: { metal: number; crystal: number; deuterium: number; msu: number; artifacts: number };
     anomalyShips: { metal: number; crystal: number; deuterium: number; msu: number };
+    anomalyCombatLosses: { events: number; metal: number; crystal: number; deuterium: number; msu: number };
+    expeditionCombatLosses: { events: number; metal: number; crystal: number; deuterium: number; msu: number };
     shipsMap: Record<number, number>;
     anomalyShipsMap: Record<number, number>;
     timeline: { expeditions: number; combats: number; debris: number; anomalies: number; total: number }[];
     trackingDays: number;
+    rates: { metal: number; crystal: number; deuterium: number };
+}
+
+function getMsuMultipliers(rates?: { metal?: number; crystal?: number; deuterium?: number }) {
+    const rMetal = rates?.metal && rates.metal > 0 ? rates.metal : 3;
+    const rCrystal = rates?.crystal && rates.crystal > 0 ? rates.crystal : 2;
+    const rDeut = rates?.deuterium && rates.deuterium > 0 ? rates.deuterium : 1;
+    return {
+        rates: { metal: rMetal, crystal: rCrystal, deuterium: rDeut },
+        cMult: rMetal / rCrystal,
+        dMult: rMetal / rDeut,
+    };
 }
 
 const SHIP_COSTS: Record<number, { metal: number; crystal: number; deuterium: number }> = {};
@@ -138,8 +154,12 @@ const SHIP_ORDER = [
     219, // Pathfinder
 ];
 
-function extractAnomalyWaveEvents(anomalyMissions: any[]): AnomalyWaveEvent[] {
+function extractAnomalyWaveEvents(
+    anomalyMissions: any[],
+    rates?: { metal?: number; crystal?: number; deuterium?: number }
+): AnomalyWaveEvent[] {
     if (!Array.isArray(anomalyMissions) || anomalyMissions.length === 0) return [];
+    const { cMult, dMult } = getMsuMultipliers(rates);
     const events: AnomalyWaveEvent[] = [];
 
     const toSec = (v: any): number => {
@@ -175,15 +195,40 @@ function extractAnomalyWaveEvents(anomalyMissions: any[]): AnomalyWaveEvent[] {
                 }
             });
         }
-        const shipMsu = shipMetal + shipCrystal * 1.5 + shipDeuterium * 3;
-        return { shipMetal, shipCrystal, shipDeuterium, shipMsu, shipCounts };
+        const shipMsu321 = shipMetal + shipCrystal * 1.5 + shipDeuterium * 3;
+        const shipMsu = shipMetal + shipCrystal * cMult + shipDeuterium * dMult;
+        return { shipMetal, shipCrystal, shipDeuterium, shipMsu, shipMsu321, shipCounts };
     };
 
     anomalyMissions.forEach((m) => {
         if (!m) return;
-        const missionTsSec = toSec(m.updatedAt || m.createdAt || m.spawnedTimestamp);
-        const category = normalizeCategory(m.category);
+        // Anchor mission fallback date on creation/spawn time — never updatedAt, which advances during background maintenance
+        const missionTsSec = toSec(m.createdAt || m.spawnedTimestamp || m.updatedAt);
+        const effectiveCategory =
+            (m.category === 'combat' ||
+             (m.fleetLossesMsu || 0) > 0 ||
+             (Array.isArray(m.combatReportIds) && m.combatReportIds.length > 0))
+                ? 'combat'
+                : m.category;
+        const category = normalizeCategory(effectiveCategory);
         const rawWaves = Array.isArray(m.waves) ? m.waves : [];
+
+        const toCleanRes = (
+            rawM: number,
+            rawC: number,
+            rawD: number,
+            expectedMsu: number,
+            shipsObj: any,
+            allowStrip: boolean
+        ) => {
+            const clean = stripLegacyBakedShipCosts(rawM, rawC, rawD, expectedMsu, shipsObj, allowStrip);
+            return {
+                metal: clean.metal,
+                crystal: clean.crystal,
+                deuterium: clean.deuterium,
+                resMsu: clean.metal + clean.crystal * cMult + clean.deuterium * dMult
+            };
+        };
 
         if (rawWaves.length > 0) {
             const uniqueMap = new Map<number, any>();
@@ -197,23 +242,31 @@ function extractAnomalyWaveEvents(anomalyMissions: any[]): AnomalyWaveEvent[] {
             uniqueMap.forEach((w) => {
                 const ts = toSec(w.claimedAt) || missionTsSec;
                 if (ts <= 0) return;
-                const metal = Number(w.metal) || 0;
-                const crystal = Number(w.crystal) || 0;
-                const deuterium = Number(w.deuterium) || 0;
+                const rawMetalVal = Number(w.metal) || 0;
+                const rawCrystalVal = Number(w.crystal) || 0;
+                const rawDeutVal = Number(w.deuterium) || 0;
                 const artifacts = Number(w.artifacts) || 0;
                 const lithiumCost = Number(w.lithiumCost) || 0;
-                const resMsu = metal + crystal * 1.5 + deuterium * 3;
                 const ships = sumShips(w.ships);
-                const hasResources = resMsu > 0 || artifacts > 0;
+                const expectedMsu = Number(w.msuValue) || 0;
+                const cleanRes = toCleanRes(
+                    rawMetalVal,
+                    rawCrystalVal,
+                    rawDeutVal,
+                    expectedMsu,
+                    w.ships,
+                    w.claimMethod === 'server_reconciliation'
+                );
+                const hasResources = cleanRes.resMsu > 0 || artifacts > 0;
                 const hasShips = ships.shipMsu > 0;
                 if (hasResources || hasShips) {
                     events.push({
                         timestamp: ts,
                         category,
-                        metal,
-                        crystal,
-                        deuterium,
-                        resMsu,
+                        metal: cleanRes.metal,
+                        crystal: cleanRes.crystal,
+                        deuterium: cleanRes.deuterium,
+                        resMsu: cleanRes.resMsu,
                         ...ships,
                         artifacts,
                         lithiumCost,
@@ -224,23 +277,24 @@ function extractAnomalyWaveEvents(anomalyMissions: any[]): AnomalyWaveEvent[] {
             });
         } else if (m.cumulativeRewards && missionTsSec > 0) {
             const cr = m.cumulativeRewards;
-            const metal = Number(cr.metal) || 0;
-            const crystal = Number(cr.crystal) || 0;
-            const deuterium = Number(cr.deuterium) || 0;
+            const rawMetalVal = Number(cr.metal) || 0;
+            const rawCrystalVal = Number(cr.crystal) || 0;
+            const rawDeutVal = Number(cr.deuterium) || 0;
             const artifacts = Number(cr.artifacts) || 0;
             const lithiumCost = Number(m.totalClaimedLithium) || 0;
-            const resMsu = metal + crystal * 1.5 + deuterium * 3;
             const ships = sumShips(cr.ships);
-            const hasResources = resMsu > 0 || artifacts > 0;
+            const expectedMsu = Number(cr.msu) || Number(m.totalClaimedMsu) || 0;
+            const cleanRes = toCleanRes(rawMetalVal, rawCrystalVal, rawDeutVal, expectedMsu, cr.ships, true);
+            const hasResources = cleanRes.resMsu > 0 || artifacts > 0;
             const hasShips = ships.shipMsu > 0;
             if (hasResources || hasShips) {
                 events.push({
                     timestamp: missionTsSec,
                     category,
-                    metal,
-                    crystal,
-                    deuterium,
-                    resMsu,
+                    metal: cleanRes.metal,
+                    crystal: cleanRes.crystal,
+                    deuterium: cleanRes.deuterium,
+                    resMsu: cleanRes.resMsu,
                     ...ships,
                     artifacts,
                     lithiumCost,
@@ -254,7 +308,10 @@ function extractAnomalyWaveEvents(anomalyMissions: any[]): AnomalyWaveEvent[] {
     return events;
 }
 
-function getExpeditionShipsResources(shipsMap: Record<number, number>) {
+function getExpeditionShipsResources(
+    shipsMap: Record<number, number>,
+    rates?: { metal?: number; crystal?: number; deuterium?: number }
+) {
     let metal = 0;
     let crystal = 0;
     let deuterium = 0;
@@ -270,7 +327,8 @@ function getExpeditionShipsResources(shipsMap: Record<number, number>) {
         }
     });
 
-    const msu = metal + crystal * 1.5 + deuterium * 3;
+    const { cMult, dMult } = getMsuMultipliers(rates);
+    const msu = metal + crystal * cMult + deuterium * dMult;
     return { metal, crystal, deuterium, msu };
 }
 
@@ -768,11 +826,23 @@ function getOrCreateFloatingTooltip(): HTMLElement {
     return tip;
 }
 
+function formatSignedNumber(n: number, decimals: number = 0): string {
+    if (n < 0) return `-${formatNumber(Math.abs(n), decimals)}`;
+    return formatNumber(n, decimals);
+}
+
 function formatCellValue(n: number | null | undefined, color: string): string {
     if (n === null || n === undefined) return '<span class="nag-val-muted">—</span>';
     const rounded = Math.round(n);
     if (rounded === 0) return '<span class="nag-val-muted">0</span>';
-    return `<span style="color:${color};">${formatNumber(rounded, 0)}</span>`;
+    return `<span style="color:${rounded < 0 ? '#f87171' : color};">${formatSignedNumber(rounded, 0)}</span>`;
+}
+
+export interface AnalyticsPlayerContext {
+    playerId?: string;
+    playerName?: string;
+    ownedPlanetCoords?: string[];
+    rates?: { metal?: number; crystal?: number; deuterium?: number };
 }
 
 export function renderAnalyticsTab(
@@ -781,7 +851,8 @@ export function renderAnalyticsTab(
     lifeforms: any[] = [],
     combats: any[] = [],
     debrisHarvests: any[] = [],
-    anomalyMissions: any[] = []
+    anomalyMissions: any[] = [],
+    playerCtx?: AnalyticsPlayerContext
 ) {
     ensureAnalyticsStyles();
     container.innerHTML = '';
@@ -798,7 +869,7 @@ export function renderAnalyticsTab(
                     if (typeof p.expandExpo === 'boolean') expandedGroups.expo = p.expandExpo;
                     if (typeof p.expandAnomaly === 'boolean') expandedGroups.anomaly = p.expandAnomaly;
                     if (typeof p.showZeroShips === 'boolean') showZeroShips = p.showZeroShips;
-                    renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions);
+                    renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions, playerCtx);
                 }
             });
         } catch {
@@ -806,8 +877,18 @@ export function renderAnalyticsTab(
         }
     }
 
-    const rerender = () => renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions);
-    const anomalyEvents = extractAnomalyWaveEvents(anomalyMissions);
+    const rerender = () => renderAnalyticsTab(container, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions, playerCtx);
+    const anomalyEvents = extractAnomalyWaveEvents(anomalyMissions, playerCtx?.rates);
+    const isAnomalyCombatReport = (c: any) => Boolean(c && (c.isAnomaly || c.anomalyId));
+    const isExpeditionCombatReport = (c: any) => Boolean(
+        c && !isAnomalyCombatReport(c) && (
+            c.isExpedition ||
+            String(c.coords || '').trim().endsWith(':16')
+        )
+    );
+    const anomalyCombats = combats.filter(isAnomalyCombatReport);
+    const expeditionCombats = combats.filter(isExpeditionCombatReport);
+    const regularCombats = combats.filter(c => !isAnomalyCombatReport(c) && !isExpeditionCombatReport(c));
 
     // 1. Month bounds for the timeline bars
     const mBounds = getMonthBounds(currentReferenceDate);
@@ -817,7 +898,7 @@ export function renderAnalyticsTab(
     });
 
     const monthExpeditions = filterByMonth(expeditions);
-    const monthCombats = filterByMonth(combats);
+    const monthCombats = filterByMonth(regularCombats);
     const monthDebris = filterByMonth(debrisHarvests);
     const monthAnomalies = filterByMonth(anomalyEvents);
 
@@ -835,7 +916,9 @@ export function renderAnalyticsTab(
 
     const tfExpeditions = filterByTimeframe(expeditions);
     const tfLifeforms = filterByTimeframe(lifeforms);
-    const tfCombats = filterByTimeframe(combats);
+    const tfCombats = filterByTimeframe(regularCombats);
+    const tfAnomalyCombats = filterByTimeframe(anomalyCombats);
+    const tfExpeditionCombats = filterByTimeframe(expeditionCombats);
     const tfDebris = filterByTimeframe(debrisHarvests);
     const tfAnomalies = filterByTimeframe(anomalyEvents);
 
@@ -862,7 +945,10 @@ export function renderAnalyticsTab(
         monthCombats,
         monthDebris,
         tfAnomalies,
-        monthAnomalies
+        monthAnomalies,
+        tfAnomalyCombats,
+        tfExpeditionCombats,
+        playerCtx
     );
     const globalAggregate = processAnalyticsData(
         expeditions,
@@ -870,12 +956,15 @@ export function renderAnalyticsTab(
         currentReferenceDate,
         trackingDays,
         lifeforms,
-        combats,
+        regularCombats,
         debrisHarvests,
-        combats,
+        regularCombats,
         debrisHarvests,
         anomalyEvents,
-        anomalyEvents
+        anomalyEvents,
+        anomalyCombats,
+        expeditionCombats,
+        playerCtx
     );
 
     const root = document.createElement('div');
@@ -1004,9 +1093,12 @@ export function renderAnalyticsTab(
             globalAggregate,
             expeditions,
             lifeforms,
-            combats,
+            regularCombats,
+            anomalyCombats,
+            expeditionCombats,
             debrisHarvests,
             anomalyEvents,
+            playerCtx,
             rerender
         )
     );
@@ -1045,8 +1137,12 @@ function processAnalyticsData(
     monthCombats: any[] = [],
     monthDebris: any[] = [],
     tfAnomalies: AnomalyWaveEvent[] = [],
-    monthAnomalies: AnomalyWaveEvent[] = []
+    monthAnomalies: AnomalyWaveEvent[] = [],
+    tfAnomalyCombats: any[] = [],
+    tfExpeditionCombats: any[] = [],
+    playerCtx?: AnalyticsPlayerContext
 ): AnalyticsDataAggregate {
+    const { rates: resolvedRates, cMult, dMult } = getMsuMultipliers(playerCtx?.rates);
     const aggregate: AnalyticsDataAggregate = {
         totalExpeditions: tfExp.length,
         totalCombats: tfCombats.length,
@@ -1062,10 +1158,13 @@ function processAnalyticsData(
         debrisResources: { metal: 0, crystal: 0, deuterium: 0, msu: 0, darkMatter: 0, artifacts: 0 },
         anomalyResources: { metal: 0, crystal: 0, deuterium: 0, msu: 0, artifacts: 0 },
         anomalyShips: { metal: 0, crystal: 0, deuterium: 0, msu: 0 },
+        anomalyCombatLosses: { events: 0, metal: 0, crystal: 0, deuterium: 0, msu: 0 },
+        expeditionCombatLosses: { events: 0, metal: 0, crystal: 0, deuterium: 0, msu: 0 },
         shipsMap: {},
         anomalyShipsMap: {},
         timeline: [],
         trackingDays,
+        rates: resolvedRates,
     };
 
     const daysInMonth = new Date(refDate.getFullYear(), refDate.getMonth() + 1, 0).getDate();
@@ -1103,7 +1202,7 @@ function processAnalyticsData(
                 aggregate.expeditionsResources.metal += det.metal || 0;
                 aggregate.expeditionsResources.crystal += det.crystal || 0;
                 aggregate.expeditionsResources.deuterium += det.deuterium || 0;
-                aggregate.expeditionsResources.msu += (det.metal || 0) + (det.crystal || 0) * 1.5 + (det.deuterium || 0) * 3;
+                aggregate.expeditionsResources.msu += (det.metal || 0) + (det.crystal || 0) * cMult + (det.deuterium || 0) * dMult;
             }
             if (type === 'Dark Matter' || det.darkMatter) {
                 aggregate.expeditionsResources.darkMatter += det.darkmatter || det.darkMatter || 0;
@@ -1135,11 +1234,17 @@ function processAnalyticsData(
     });
 
     tfCombats.forEach(combat => {
-        const loot = combat.loot || {};
-        aggregate.combatsResources.metal += loot.metal || 0;
-        aggregate.combatsResources.crystal += loot.crystal || 0;
-        aggregate.combatsResources.deuterium += loot.deuterium || 0;
-        aggregate.combatsResources.msu += (loot.metal || 0) + (loot.crystal || 0) * 1.5 + (loot.deuterium || 0) * 3;
+        const ev = evaluatePlayerCombatOutcome(
+            combat,
+            playerCtx?.playerId,
+            playerCtx?.playerName,
+            playerCtx?.ownedPlanetCoords,
+            resolvedRates
+        );
+        aggregate.combatsResources.metal += ev.netMetal;
+        aggregate.combatsResources.crystal += ev.netCrystal;
+        aggregate.combatsResources.deuterium += ev.netDeuterium;
+        aggregate.combatsResources.msu += ev.netMsu;
     });
 
     tfDebris.forEach(harvest => {
@@ -1147,7 +1252,7 @@ function processAnalyticsData(
         aggregate.debrisResources.metal += res.metal || 0;
         aggregate.debrisResources.crystal += res.crystal || 0;
         aggregate.debrisResources.deuterium += res.deuterium || 0;
-        aggregate.debrisResources.msu += (res.metal || 0) + (res.crystal || 0) * 1.5 + (res.deuterium || 0) * 3;
+        aggregate.debrisResources.msu += (res.metal || 0) + (res.crystal || 0) * cMult + (res.deuterium || 0) * dMult;
     });
 
     tfAnomalies.forEach(ev => {
@@ -1173,6 +1278,36 @@ function processAnalyticsData(
                 aggregate.anomalyShipsMap[sid] = (aggregate.anomalyShipsMap[sid] || 0) + cnt;
             }
         });
+    });
+
+    tfAnomalyCombats.forEach(combat => {
+        const b = evaluatePlayerCombatOutcome(
+            combat,
+            playerCtx?.playerId,
+            playerCtx?.playerName,
+            playerCtx?.ownedPlanetCoords,
+            resolvedRates
+        );
+        aggregate.anomalyCombatLosses.events += 1;
+        aggregate.anomalyCombatLosses.metal += b.playerLossesMetal;
+        aggregate.anomalyCombatLosses.crystal += b.playerLossesCrystal;
+        aggregate.anomalyCombatLosses.deuterium += b.playerLossesDeuterium;
+        aggregate.anomalyCombatLosses.msu += b.playerLossesMsu;
+    });
+
+    tfExpeditionCombats.forEach(combat => {
+        const ev = evaluatePlayerCombatOutcome(
+            combat,
+            playerCtx?.playerId,
+            playerCtx?.playerName,
+            playerCtx?.ownedPlanetCoords,
+            resolvedRates
+        );
+        aggregate.expeditionCombatLosses.events += 1;
+        aggregate.expeditionCombatLosses.metal += ev.playerLossesMetal;
+        aggregate.expeditionCombatLosses.crystal += ev.playerLossesCrystal;
+        aggregate.expeditionCombatLosses.deuterium += ev.playerLossesDeuterium;
+        aggregate.expeditionCombatLosses.msu += ev.playerLossesMsu;
     });
 
     return aggregate;
@@ -1324,25 +1459,24 @@ function renderProfitMixCard(ag: AnalyticsDataAggregate): HTMLElement {
     const card = document.createElement('div');
     card.className = 'nag-panel';
 
-    const shipRes = getExpeditionShipsResources(ag.shipsMap);
-    const expoMsu = ag.expeditionsResources.msu + shipRes.msu;
-    const anomMsu = ag.anomalyResources.msu + ag.anomalyShips.msu;
+    const shipRes = getExpeditionShipsResources(ag.shipsMap, ag.rates);
+    const expoMsu = ag.expeditionsResources.msu + shipRes.msu - ag.expeditionCombatLosses.msu;
+    const anomMsu = ag.anomalyResources.msu + ag.anomalyShips.msu - ag.anomalyCombatLosses.msu;
     const combMsu = ag.combatsResources.msu;
     const debMsu = ag.debrisResources.msu;
     const totalMsu = expoMsu + anomMsu + combMsu + debMsu;
-    const safeTotal = Math.max(1, totalMsu);
-    const totalEvents = ag.totalExpeditions + ag.totalAnomalies + ag.totalCombats + ag.totalDebris;
-
     const sources = [
-        { label: 'Expeditions', msu: expoMsu, color: '#38bdf8' },
-        { label: 'Anomalies (Gross)', msu: anomMsu, color: '#a855f7' },
+        { label: 'Expeditions (Net)', msu: expoMsu, color: '#38bdf8' },
+        { label: 'Anomalies (Net)', msu: anomMsu, color: '#a855f7' },
         { label: 'Combats', msu: combMsu, color: '#f87171' },
         { label: 'Debris Fields', msu: debMsu, color: '#34d399' },
     ];
+    const positiveSum = Math.max(1, sources.reduce((sum, s) => sum + Math.max(0, s.msu), 0));
+    const totalEvents = ag.totalExpeditions + ag.totalAnomalies + ag.totalCombats + ag.totalDebris;
 
     const barSegs = sources
         .filter(s => s.msu > 0)
-        .map(s => `<div style="width:${(s.msu / safeTotal) * 100}%; background:${s.color}; height:100%;"></div>`)
+        .map(s => `<div style="width:${(s.msu / positiveSum) * 100}%; background:${s.color}; height:100%;"></div>`)
         .join('');
 
     card.innerHTML = `
@@ -1351,8 +1485,8 @@ function renderProfitMixCard(ag: AnalyticsDataAggregate): HTMLElement {
                 <span style="font-size:12px; font-weight:600; color:#94a3b8;">Profit Mix</span>
                 <span style="font-size:11px; color:#64748b;">${formatExactNumber(totalEvents)} events</span>
             </div>
-            <div class="nag-mix-total">
-                ${totalMsu > 0 ? formatNumber(Math.round(totalMsu), 0) : '0'}
+            <div class="nag-mix-total" style="color:${totalMsu < 0 ? '#f87171' : '#f8fafc'};">
+                ${Math.round(totalMsu) !== 0 ? formatSignedNumber(Math.round(totalMsu), 0) : '0'}
                 <span style="font-size:11.5px; font-weight:600; color:#64748b; margin-left:3px;">MSU</span>
             </div>
             <div class="nag-mix-bar">
@@ -1361,8 +1495,9 @@ function renderProfitMixCard(ag: AnalyticsDataAggregate): HTMLElement {
         </div>
         <div class="nag-mix-rows">
             ${sources.map(s => {
-                const pct = totalMsu > 0 ? Math.round((s.msu / safeTotal) * 100) : 0;
-                const isZero = s.msu <= 0;
+                const pct = s.msu > 0 ? Math.round((s.msu / positiveSum) * 100) : 0;
+                const isZero = Math.round(s.msu) === 0;
+                const valColor = s.msu < 0 ? '#f87171' : '#f1f5f9';
                 return `
                     <div class="nag-mix-row" style="${isZero ? 'opacity:0.35;' : ''}">
                         <span style="display:inline-flex; align-items:center; gap:7px; color:#cbd5e1;">
@@ -1370,7 +1505,7 @@ function renderProfitMixCard(ag: AnalyticsDataAggregate): HTMLElement {
                             ${s.label}
                         </span>
                         <span style="display:inline-flex; align-items:baseline; gap:8px;">
-                            <strong style="color:#f1f5f9;">${isZero ? '0' : formatNumber(Math.round(s.msu), 0)}</strong>
+                            <strong style="color:${valColor};">${isZero ? '0' : formatSignedNumber(Math.round(s.msu), 0)}</strong>
                             <span style="font-size:11px; color:#64748b; width:30px; text-align:right;">${pct}%</span>
                         </span>
                     </div>
@@ -1386,9 +1521,9 @@ function renderOutcomeDonutCard(ag: AnalyticsDataAggregate, rerender: () => void
     const card = document.createElement('div');
     card.className = 'nag-panel';
 
-    const shipRes = getExpeditionShipsResources(ag.shipsMap);
-    const expoMsu = ag.expeditionsResources.msu + shipRes.msu;
-    const anomMsu = ag.anomalyResources.msu + ag.anomalyShips.msu;
+    const shipRes = getExpeditionShipsResources(ag.shipsMap, ag.rates);
+    const expoMsu = ag.expeditionsResources.msu + shipRes.msu - ag.expeditionCombatLosses.msu;
+    const anomMsu = ag.anomalyResources.msu + ag.anomalyShips.msu - ag.anomalyCombatLosses.msu;
 
     // Auto-select whichever source has higher Gross Yield unless user explicitly clicked a tab
     const activeTab: DonutTab = donutTabOverride ?? (anomMsu > expoMsu ? 'anomaly' : 'expo');
@@ -1434,19 +1569,19 @@ function renderOutcomeDonutCard(ag: AnalyticsDataAggregate, rerender: () => void
         if (isAnom) {
             const effText = ag.anomalyLithiumSpent > 0
                 ? `${(anomMsu / ag.anomalyLithiumSpent).toFixed(1)} MSU/Li`
-                : `${formatNumber(Math.round(anomMsu / Math.max(1, total)), 0)} MSU/wave`;
+                : `${formatSignedNumber(Math.round(anomMsu / Math.max(1, total)), 0)} MSU/wave`;
             footerHTML = `
                 <div class="nag-donut-footer">
-                    <span>Gross Yield <strong style="color:#f8fafc; margin-left:4px;">${formatNumber(Math.round(anomMsu), 0)} MSU</strong></span>
+                    <span>Net Yield <strong style="color:${anomMsu < 0 ? '#f87171' : '#f8fafc'}; margin-left:4px;">${formatSignedNumber(Math.round(anomMsu), 0)} MSU</strong></span>
                     <span>Efficiency <strong style="color:#d8b4fe; margin-left:4px;">${effText}</strong></span>
                 </div>
             `;
         } else {
-            const effPerWave = formatNumber(Math.round(expoMsu / Math.max(1, total)), 0);
+            const effPerWave = formatSignedNumber(Math.round(expoMsu / Math.max(1, total)), 0);
             footerHTML = `
                 <div class="nag-donut-footer">
-                    <span>Gross Yield <strong style="color:#f8fafc; margin-left:4px;">${formatNumber(Math.round(expoMsu), 0)} MSU</strong></span>
-                    <span>Efficiency <strong style="color:#38bdf8; margin-left:4px;">${effPerWave} MSU/wave</strong></span>
+                    <span>Net Yield <strong style="color:${expoMsu < 0 ? '#f87171' : '#f8fafc'}; margin-left:4px;">${formatSignedNumber(Math.round(expoMsu), 0)} MSU</strong></span>
+                    <span>Efficiency <strong style="color:${expoMsu < 0 ? '#f87171' : '#38bdf8'}; margin-left:4px;">${effPerWave} MSU/wave</strong></span>
                 </div>
             `;
         }
@@ -1490,7 +1625,7 @@ function renderShipsCard(ag: AnalyticsDataAggregate, rerender: () => void): HTML
     const card = document.createElement('div');
     card.className = 'nag-panel';
 
-    const expoShipRes = getExpeditionShipsResources(ag.shipsMap);
+    const expoShipRes = getExpeditionShipsResources(ag.shipsMap, ag.rates);
     const shipMsu = currentShipTab === 'expo'
         ? expoShipRes.msu
         : currentShipTab === 'anomaly'
@@ -1605,8 +1740,11 @@ function renderTotalsTable(
     expeditions: any[],
     lifeforms: any[],
     combats: any[],
+    anomalyCombats: any[],
+    expeditionCombats: any[],
     debrisHarvests: any[],
     anomalyEvents: AnomalyWaveEvent[],
+    playerCtx: AnalyticsPlayerContext | undefined,
     rerender: () => void
 ): HTMLElement {
     const wrap = document.createElement('div');
@@ -1620,22 +1758,22 @@ function renderTotalsTable(
     const C_ART = '#e6c56c';
 
     // Current period aggregates
-    const expoShipRes = getExpeditionShipsResources(ag.shipsMap);
+    const expoShipRes = getExpeditionShipsResources(ag.shipsMap, ag.rates);
     const expoTot = {
         events: (ag.categories['Resources'] || 0) + (ag.categories['Ships'] || 0),
-        metal: ag.expeditionsResources.metal + expoShipRes.metal,
-        crystal: ag.expeditionsResources.crystal + expoShipRes.crystal,
-        deuterium: ag.expeditionsResources.deuterium + expoShipRes.deuterium,
-        msu: ag.expeditionsResources.msu + expoShipRes.msu,
+        metal: ag.expeditionsResources.metal + expoShipRes.metal - ag.expeditionCombatLosses.metal,
+        crystal: ag.expeditionsResources.crystal + expoShipRes.crystal - ag.expeditionCombatLosses.crystal,
+        deuterium: ag.expeditionsResources.deuterium + expoShipRes.deuterium - ag.expeditionCombatLosses.deuterium,
+        msu: ag.expeditionsResources.msu + expoShipRes.msu - ag.expeditionCombatLosses.msu,
         dm: ag.expeditionsResources.darkMatter,
         artifacts: ag.expeditionsResources.artifacts,
     };
     const anomTot = {
         events: ag.totalAnomalies,
-        metal: ag.anomalyResources.metal + ag.anomalyShips.metal,
-        crystal: ag.anomalyResources.crystal + ag.anomalyShips.crystal,
-        deuterium: ag.anomalyResources.deuterium + ag.anomalyShips.deuterium,
-        msu: ag.anomalyResources.msu + ag.anomalyShips.msu,
+        metal: ag.anomalyResources.metal + ag.anomalyShips.metal - ag.anomalyCombatLosses.metal,
+        crystal: ag.anomalyResources.crystal + ag.anomalyShips.crystal - ag.anomalyCombatLosses.crystal,
+        deuterium: ag.anomalyResources.deuterium + ag.anomalyShips.deuterium - ag.anomalyCombatLosses.deuterium,
+        msu: ag.anomalyResources.msu + ag.anomalyShips.msu - ag.anomalyCombatLosses.msu,
         dm: null as number | null,
         artifacts: ag.anomalyResources.artifacts,
     };
@@ -1654,23 +1792,23 @@ function renderTotalsTable(
     const buildWindowAvg = (win: AvgWindow) => {
         if (win === 'ALL') {
             const d = Math.max(1, globalAg.trackingDays);
-            const gShip = getExpeditionShipsResources(globalAg.shipsMap);
+            const gShip = getExpeditionShipsResources(globalAg.shipsMap, globalAg.rates);
             return {
                 expo: {
                     events: globalAg.totalExpeditions / d,
-                    metal: (globalAg.expeditionsResources.metal + gShip.metal) / d,
-                    crystal: (globalAg.expeditionsResources.crystal + gShip.crystal) / d,
-                    deuterium: (globalAg.expeditionsResources.deuterium + gShip.deuterium) / d,
-                    msu: (globalAg.expeditionsResources.msu + gShip.msu) / d,
+                    metal: (globalAg.expeditionsResources.metal + gShip.metal - globalAg.expeditionCombatLosses.metal) / d,
+                    crystal: (globalAg.expeditionsResources.crystal + gShip.crystal - globalAg.expeditionCombatLosses.crystal) / d,
+                    deuterium: (globalAg.expeditionsResources.deuterium + gShip.deuterium - globalAg.expeditionCombatLosses.deuterium) / d,
+                    msu: (globalAg.expeditionsResources.msu + gShip.msu - globalAg.expeditionCombatLosses.msu) / d,
                     dm: globalAg.expeditionsResources.darkMatter / d,
                     artifacts: globalAg.expeditionsResources.artifacts / d,
                 },
                 anomaly: {
                     events: globalAg.totalAnomalies / d,
-                    metal: (globalAg.anomalyResources.metal + globalAg.anomalyShips.metal) / d,
-                    crystal: (globalAg.anomalyResources.crystal + globalAg.anomalyShips.crystal) / d,
-                    deuterium: (globalAg.anomalyResources.deuterium + globalAg.anomalyShips.deuterium) / d,
-                    msu: (globalAg.anomalyResources.msu + globalAg.anomalyShips.msu) / d,
+                    metal: (globalAg.anomalyResources.metal + globalAg.anomalyShips.metal - globalAg.anomalyCombatLosses.metal) / d,
+                    crystal: (globalAg.anomalyResources.crystal + globalAg.anomalyShips.crystal - globalAg.anomalyCombatLosses.crystal) / d,
+                    deuterium: (globalAg.anomalyResources.deuterium + globalAg.anomalyShips.deuterium - globalAg.anomalyCombatLosses.deuterium) / d,
+                    msu: (globalAg.anomalyResources.msu + globalAg.anomalyShips.msu - globalAg.anomalyCombatLosses.msu) / d,
                     dm: null as number | null,
                     artifacts: globalAg.anomalyResources.artifacts / d,
                 },
@@ -1685,10 +1823,10 @@ function renderTotalsTable(
                 },
                 all: {
                     events: (globalAg.totalExpeditions + globalAg.totalAnomalies + globalAg.totalCombats + globalAg.totalDebris) / d,
-                    metal: (globalAg.expeditionsResources.metal + gShip.metal + globalAg.anomalyResources.metal + globalAg.anomalyShips.metal + globalAg.combatsResources.metal + globalAg.debrisResources.metal) / d,
-                    crystal: (globalAg.expeditionsResources.crystal + gShip.crystal + globalAg.anomalyResources.crystal + globalAg.anomalyShips.crystal + globalAg.combatsResources.crystal + globalAg.debrisResources.crystal) / d,
-                    deuterium: (globalAg.expeditionsResources.deuterium + gShip.deuterium + globalAg.anomalyResources.deuterium + globalAg.anomalyShips.deuterium + globalAg.combatsResources.deuterium + globalAg.debrisResources.deuterium) / d,
-                    msu: (globalAg.expeditionsResources.msu + gShip.msu + globalAg.anomalyResources.msu + globalAg.anomalyShips.msu + globalAg.combatsResources.msu + globalAg.debrisResources.msu) / d,
+                    metal: (globalAg.expeditionsResources.metal + gShip.metal - globalAg.expeditionCombatLosses.metal + globalAg.anomalyResources.metal + globalAg.anomalyShips.metal - globalAg.anomalyCombatLosses.metal + globalAg.combatsResources.metal + globalAg.debrisResources.metal) / d,
+                    crystal: (globalAg.expeditionsResources.crystal + gShip.crystal - globalAg.expeditionCombatLosses.crystal + globalAg.anomalyResources.crystal + globalAg.anomalyShips.crystal - globalAg.anomalyCombatLosses.crystal + globalAg.combatsResources.crystal + globalAg.debrisResources.crystal) / d,
+                    deuterium: (globalAg.expeditionsResources.deuterium + gShip.deuterium - globalAg.expeditionCombatLosses.deuterium + globalAg.anomalyResources.deuterium + globalAg.anomalyShips.deuterium - globalAg.anomalyCombatLosses.deuterium + globalAg.combatsResources.deuterium + globalAg.debrisResources.deuterium) / d,
+                    msu: (globalAg.expeditionsResources.msu + gShip.msu - globalAg.expeditionCombatLosses.msu + globalAg.anomalyResources.msu + globalAg.anomalyShips.msu - globalAg.anomalyCombatLosses.msu + globalAg.combatsResources.msu + globalAg.debrisResources.msu) / d,
                     dm: globalAg.expeditionsResources.darkMatter / d,
                     artifacts: (globalAg.expeditionsResources.artifacts + globalAg.anomalyResources.artifacts) / d,
                 },
@@ -1708,25 +1846,28 @@ function renderTotalsTable(
             [],
             [],
             anomalyEvents.filter(a => a.timestamp >= cutoff),
-            []
+            [],
+            anomalyCombats.filter(c => c.timestamp >= cutoff),
+            expeditionCombats.filter(c => c.timestamp >= cutoff),
+            playerCtx
         );
-        const wShip = getExpeditionShipsResources(wAg.shipsMap);
+        const wShip = getExpeditionShipsResources(wAg.shipsMap, wAg.rates);
         return {
             expo: {
                 events: wAg.totalExpeditions / wDays,
-                metal: (wAg.expeditionsResources.metal + wShip.metal) / wDays,
-                crystal: (wAg.expeditionsResources.crystal + wShip.crystal) / wDays,
-                deuterium: (wAg.expeditionsResources.deuterium + wShip.deuterium) / wDays,
-                msu: (wAg.expeditionsResources.msu + wShip.msu) / wDays,
+                metal: (wAg.expeditionsResources.metal + wShip.metal - wAg.expeditionCombatLosses.metal) / wDays,
+                crystal: (wAg.expeditionsResources.crystal + wShip.crystal - wAg.expeditionCombatLosses.crystal) / wDays,
+                deuterium: (wAg.expeditionsResources.deuterium + wShip.deuterium - wAg.expeditionCombatLosses.deuterium) / wDays,
+                msu: (wAg.expeditionsResources.msu + wShip.msu - wAg.expeditionCombatLosses.msu) / wDays,
                 dm: wAg.expeditionsResources.darkMatter / wDays,
                 artifacts: wAg.expeditionsResources.artifacts / wDays,
             },
             anomaly: {
                 events: wAg.totalAnomalies / wDays,
-                metal: (wAg.anomalyResources.metal + wAg.anomalyShips.metal) / wDays,
-                crystal: (wAg.anomalyResources.crystal + wAg.anomalyShips.crystal) / wDays,
-                deuterium: (wAg.anomalyResources.deuterium + wAg.anomalyShips.deuterium) / wDays,
-                msu: (wAg.anomalyResources.msu + wAg.anomalyShips.msu) / wDays,
+                metal: (wAg.anomalyResources.metal + wAg.anomalyShips.metal - wAg.anomalyCombatLosses.metal) / wDays,
+                crystal: (wAg.anomalyResources.crystal + wAg.anomalyShips.crystal - wAg.anomalyCombatLosses.crystal) / wDays,
+                deuterium: (wAg.anomalyResources.deuterium + wAg.anomalyShips.deuterium - wAg.anomalyCombatLosses.deuterium) / wDays,
+                msu: (wAg.anomalyResources.msu + wAg.anomalyShips.msu - wAg.anomalyCombatLosses.msu) / wDays,
                 dm: null as number | null,
                 artifacts: wAg.anomalyResources.artifacts / wDays,
             },
@@ -1741,10 +1882,10 @@ function renderTotalsTable(
             },
             all: {
                 events: (wAg.totalExpeditions + wAg.totalAnomalies + wAg.totalCombats + wAg.totalDebris) / wDays,
-                metal: (wAg.expeditionsResources.metal + wShip.metal + wAg.anomalyResources.metal + wAg.anomalyShips.metal + wAg.combatsResources.metal + wAg.debrisResources.metal) / wDays,
-                crystal: (wAg.expeditionsResources.crystal + wShip.crystal + wAg.anomalyResources.crystal + wAg.anomalyShips.crystal + wAg.combatsResources.crystal + wAg.debrisResources.crystal) / wDays,
-                deuterium: (wAg.expeditionsResources.deuterium + wShip.deuterium + wAg.anomalyResources.deuterium + wAg.anomalyShips.deuterium + wAg.combatsResources.deuterium + wAg.debrisResources.deuterium) / wDays,
-                msu: (wAg.expeditionsResources.msu + wShip.msu + wAg.anomalyResources.msu + wAg.anomalyShips.msu + wAg.combatsResources.msu + wAg.debrisResources.msu) / wDays,
+                metal: (wAg.expeditionsResources.metal + wShip.metal - wAg.expeditionCombatLosses.metal + wAg.anomalyResources.metal + wAg.anomalyShips.metal - wAg.anomalyCombatLosses.metal + wAg.combatsResources.metal + wAg.debrisResources.metal) / wDays,
+                crystal: (wAg.expeditionsResources.crystal + wShip.crystal - wAg.expeditionCombatLosses.crystal + wAg.anomalyResources.crystal + wAg.anomalyShips.crystal - wAg.anomalyCombatLosses.crystal + wAg.combatsResources.crystal + wAg.debrisResources.crystal) / wDays,
+                deuterium: (wAg.expeditionsResources.deuterium + wShip.deuterium - wAg.expeditionCombatLosses.deuterium + wAg.anomalyResources.deuterium + wAg.anomalyShips.deuterium - wAg.anomalyCombatLosses.deuterium + wAg.combatsResources.deuterium + wAg.debrisResources.deuterium) / wDays,
+                msu: (wAg.expeditionsResources.msu + wShip.msu - wAg.expeditionCombatLosses.msu + wAg.anomalyResources.msu + wAg.anomalyShips.msu - wAg.anomalyCombatLosses.msu + wAg.combatsResources.msu + wAg.debrisResources.msu) / wDays,
                 dm: wAg.expeditionsResources.darkMatter / wDays,
                 artifacts: (wAg.expeditionsResources.artifacts + wAg.anomalyResources.artifacts) / wDays,
             },
@@ -1781,7 +1922,7 @@ function renderTotalsTable(
                 <td>${formatCellValue(r.metal, C_METAL)}</td>
                 <td>${formatCellValue(r.crystal, C_CRYSTAL)}</td>
                 <td>${formatCellValue(r.deuterium, C_DEUT)}</td>
-                <td class="nag-msu-col">${msuRounded === 0 ? '<span class="nag-val-muted">0</span>' : formatNumber(msuRounded, 0)}</td>
+                <td class="nag-msu-col" style="${msuRounded < 0 ? 'color:#f87171;' : ''}">${msuRounded === 0 ? '<span class="nag-val-muted">0</span>' : formatSignedNumber(msuRounded, 0)}</td>
                 <td>${formatCellValue(r.dm, C_DM)}</td>
                 <td>${formatCellValue(r.artifacts, C_ART)}</td>
             </tr>
@@ -1800,7 +1941,7 @@ function renderTotalsTable(
     };
 
     addGroup(
-        { title: 'Expeditions', dot: '#38bdf8', expandKey: 'expo', ...expoTot },
+        { title: 'Expeditions (Net)', dot: '#38bdf8', expandKey: 'expo', ...expoTot },
         [
             {
                 title: 'Resources',
@@ -1822,11 +1963,21 @@ function renderTotalsTable(
                 dm: null,
                 artifacts: null,
             },
+            {
+                title: 'Expedition Combats',
+                events: ag.expeditionCombatLosses.events,
+                metal: -ag.expeditionCombatLosses.metal,
+                crystal: -ag.expeditionCombatLosses.crystal,
+                deuterium: -ag.expeditionCombatLosses.deuterium,
+                msu: -ag.expeditionCombatLosses.msu,
+                dm: null,
+                artifacts: null,
+            },
         ]
     );
 
     addGroup(
-        { title: 'Anomalies (Gross)', dot: '#a855f7', expandKey: 'anomaly', ...anomTot },
+        { title: 'Anomalies (Net)', dot: '#a855f7', expandKey: 'anomaly', ...anomTot },
         [
             {
                 title: 'Resources',
@@ -1845,6 +1996,16 @@ function renderTotalsTable(
                 crystal: ag.anomalyShips.crystal,
                 deuterium: ag.anomalyShips.deuterium,
                 msu: ag.anomalyShips.msu,
+                dm: null,
+                artifacts: null,
+            },
+            {
+                title: 'Anomaly Combats',
+                events: ag.anomalyCombatLosses.events,
+                metal: -ag.anomalyCombatLosses.metal,
+                crystal: -ag.anomalyCombatLosses.crystal,
+                deuterium: -ag.anomalyCombatLosses.deuterium,
+                msu: -ag.anomalyCombatLosses.msu,
                 dm: null,
                 artifacts: null,
             },
@@ -1934,8 +2095,8 @@ function renderTotalsTable(
                     </div>
                 </td>
             </tr>
-            ${renderRow({ title: 'Expeditions', dot: '#38bdf8', ...av.expo })}
-            ${renderRow({ title: 'Anomalies (Gross)', dot: '#a855f7', ...av.anomaly })}
+            ${renderRow({ title: 'Expeditions (Net)', dot: '#38bdf8', ...av.expo })}
+            ${renderRow({ title: 'Anomalies (Net)', dot: '#a855f7', ...av.anomaly })}
             ${renderRow({ title: 'Combats', dot: '#f87171', ...av.combat })}
             ${renderRow({ title: 'All Events', dot: '#eab308', tier: 'grand', ...av.all })}
         </tbody>

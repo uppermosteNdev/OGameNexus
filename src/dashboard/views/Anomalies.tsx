@@ -1,9 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, AnomalyMission, AnomalyWaveReceipt } from '../../db';
+import { SHIP_DATA } from '../../db/staticData';
 import { getCombatPlayerAndEnemyLosses, recalculateAllAnomalyMissionLosses } from '../../utils/anomalyCombat';
 import { cleanUniverseId, isSameUniverse } from '../../utils/universe';
 import { calculateLithiumProduction } from '../../utils/amortizationCalc';
+import { stripLegacyBakedShipCosts as getRawWaveResources, SHIP_MSU_MAP } from '../../utils/orionShipResolver';
 import {
   OrionPlaystyleFilter,
   solveOptimalCutoffEStar,
@@ -138,9 +140,11 @@ function getUniqueMissionMetrics(m: AnomalyMission) {
   const lithium = (completionLithium > 0 && completionLithium > wavesLithium)
     ? completionLithium
     : wavesLithium;
+  const cashback = m.cashbackLithium || 0;
+  const netLithium = Math.max(0, lithium - cashback);
   const losses = m.fleetLossesMsu || 0;
   const net = gross - losses;
-  const yieldRatio = lithium > 0 ? gross / lithium : 0;
+  const yieldRatio = netLithium > 0 ? gross / netLithium : 0;
 
   const artifacts = uniqueWaves.length > 0
     ? uniqueWaves.reduce((sum, w) => sum + (w.artifacts || 0), 0)
@@ -157,6 +161,8 @@ function getUniqueMissionMetrics(m: AnomalyMission) {
     debrisMsu,
     gross,
     lithium,
+    cashback,
+    netLithium,
     losses,
     net,
     yieldRatio,
@@ -946,8 +952,16 @@ export default function Anomalies(): React.JSX.Element {
               totalClaimedLithium: m.totalClaimedLithium,
               msuPerLithium: m.msuPerLithium,
               cumulativeRewards: m.cumulativeRewards,
-              updatedAt: Date.now()
+              updatedAt: m.updatedAt || m.createdAt || Date.now()
             });
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+              try {
+                chrome.runtime.sendMessage(
+                  { type: 'CLOUD_SYNC_MARK_DIRTY', payload: { universe, playerId, category: 'anomalies', ids: [m.id] } },
+                  () => { void chrome.runtime?.lastError; }
+                );
+              } catch {}
+            }
           }
         }
       } catch (err) {
@@ -995,6 +1009,8 @@ export default function Anomalies(): React.JSX.Element {
     let totalGrossMsu = 0;
     let totalLossesMsu = 0;
     let totalLithiumSpent = 0;
+    let totalCashback = 0;
+    let totalNetLithium = 0;
     let completedCount = 0;
 
     filteredMissions.forEach((m) => {
@@ -1002,11 +1018,14 @@ export default function Anomalies(): React.JSX.Element {
       totalGrossMsu += metrics.gross;
       totalLossesMsu += metrics.losses;
       totalLithiumSpent += metrics.lithium;
+      totalCashback += metrics.cashback;
+      totalNetLithium += metrics.netLithium;
       if (isMissionEffectivelyCompleted(m, nowSec)) completedCount += 1;
     });
 
     const netProfitMsu = totalGrossMsu - totalLossesMsu;
-    const avgYield = totalLithiumSpent > 0 ? totalGrossMsu / totalLithiumSpent : 0;
+    const avgYield = totalNetLithium > 0 ? totalGrossMsu / totalNetLithium : 0;
+    const cashbackPct = totalLithiumSpent > 0 ? (totalCashback / totalLithiumSpent) * 100 : 0;
     const completionRate = filteredMissions.length > 0 ? (completedCount / filteredMissions.length) * 100 : 0;
 
     return {
@@ -1017,6 +1036,9 @@ export default function Anomalies(): React.JSX.Element {
       totalLossesMsu,
       netProfitMsu,
       totalLithiumSpent,
+      totalCashback,
+      totalNetLithium,
+      cashbackPct,
       avgYield
     };
   }, [filteredMissions, nowSec]);
@@ -1081,18 +1103,25 @@ export default function Anomalies(): React.JSX.Element {
 
       if (metrics.uniqueWaves.length > 0) {
         metrics.uniqueWaves.forEach((w) => {
-          met += w.metal || 0;
-          cry += w.crystal || 0;
-          deut += w.deuterium || 0;
-          msu += w.msuValue || 0;
+          const clean = getRawWaveResources(w.metal || 0, w.crystal || 0, w.deuterium || 0, w.msuValue || 0, w.ships, w.claimMethod === 'server_reconciliation');
+          met += clean.metal;
+          cry += clean.crystal;
+          deut += clean.deuterium;
+          msu += Math.round(clean.metal + clean.crystal * 1.5 + clean.deuterium * 3);
         });
       } else if (m.cumulativeRewards) {
-        met += m.cumulativeRewards.metal || 0;
-        cry += m.cumulativeRewards.crystal || 0;
-        deut += m.cumulativeRewards.deuterium || 0;
-        msu += m.cumulativeRewards.msu || 0;
-      } else if (metrics.waveGross > 0) {
-        msu += metrics.waveGross;
+        const clean = getRawWaveResources(
+          m.cumulativeRewards.metal || 0,
+          m.cumulativeRewards.crystal || 0,
+          m.cumulativeRewards.deuterium || 0,
+          m.cumulativeRewards.msu || m.totalClaimedMsu || 0,
+          m.cumulativeRewards.ships,
+          true
+        );
+        met += clean.metal;
+        cry += clean.crystal;
+        deut += clean.deuterium;
+        msu += Math.round(clean.metal + clean.crystal * 1.5 + clean.deuterium * 3);
       }
 
       if (metrics.debrisHarvests.length > 0) {
@@ -1425,6 +1454,7 @@ export default function Anomalies(): React.JSX.Element {
 
     // Ship totals
     let totalShips = 0;
+    let totalShipsMsu = 0;
     const shipCounts: Record<string, number> = {};
 
     // LF XP & Artifacts & Lithium
@@ -1451,30 +1481,43 @@ export default function Anomalies(): React.JSX.Element {
 
       if (metrics.uniqueWaves.length > 0) {
         metrics.uniqueWaves.forEach((w) => {
-          totalMetal += w.metal || 0;
-          totalCrystal += w.crystal || 0;
-          totalDeut += w.deuterium || 0;
-          totalMsu += w.msuValue || 0;
+          const clean = getRawWaveResources(w.metal || 0, w.crystal || 0, w.deuterium || 0, w.msuValue || 0, w.ships, w.claimMethod === 'server_reconciliation');
+          totalMetal += clean.metal;
+          totalCrystal += clean.crystal;
+          totalDeut += clean.deuterium;
+          totalMsu += Math.round(clean.metal + clean.crystal * 1.5 + clean.deuterium * 3);
           totalLfXp += w.lifeformXp || 0;
           totalArtifacts += w.artifacts || 0;
           if (w.ships) {
             Object.entries(w.ships).forEach(([s, c]) => {
               totalShips += c;
               shipCounts[s] = (shipCounts[s] || 0) + c;
+              const unitMsu = SHIP_MSU_MAP[s] || SHIP_MSU_MAP[s.toLowerCase()] || 0;
+              totalShipsMsu += c * unitMsu;
             });
           }
         });
       } else if (m.cumulativeRewards) {
-        totalMetal += m.cumulativeRewards.metal || 0;
-        totalCrystal += m.cumulativeRewards.crystal || 0;
-        totalDeut += m.cumulativeRewards.deuterium || 0;
-        totalMsu += m.cumulativeRewards.msu || 0;
+        const clean = getRawWaveResources(
+          m.cumulativeRewards.metal || 0,
+          m.cumulativeRewards.crystal || 0,
+          m.cumulativeRewards.deuterium || 0,
+          m.cumulativeRewards.msu || m.totalClaimedMsu || 0,
+          m.cumulativeRewards.ships,
+          true
+        );
+        totalMetal += clean.metal;
+        totalCrystal += clean.crystal;
+        totalDeut += clean.deuterium;
+        totalMsu += Math.round(clean.metal + clean.crystal * 1.5 + clean.deuterium * 3);
         totalLfXp += m.cumulativeRewards.lifeformXp || 0;
         totalArtifacts += m.cumulativeRewards.artifacts || 0;
         if (m.cumulativeRewards.ships) {
           Object.entries(m.cumulativeRewards.ships).forEach(([s, c]) => {
             totalShips += c;
             shipCounts[s] = (shipCounts[s] || 0) + c;
+            const unitMsu = SHIP_MSU_MAP[s] || SHIP_MSU_MAP[s.toLowerCase()] || 0;
+            totalShipsMsu += c * unitMsu;
           });
         }
       }
@@ -1508,6 +1551,7 @@ export default function Anomalies(): React.JSX.Element {
       totalDeut,
       totalMsu,
       totalShips,
+      totalShipsMsu,
       topShip,
       topShipCount,
       totalLfXp,
@@ -1696,6 +1740,11 @@ export default function Anomalies(): React.JSX.Element {
           </div>
           <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
             {formatNumber(stats.totalLithiumSpent)} Lithium invested
+            {stats.totalCashback > 0 && (
+              <span style={{ color: '#34d399', marginLeft: '6px', fontWeight: 700 }}>
+                (-{formatNumber(stats.totalCashback)} cashback · {stats.cashbackPct.toFixed(1)}%)
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -2365,10 +2414,14 @@ export default function Anomalies(): React.JSX.Element {
                 </div>
 
                 {/* Bottom Mini KPI Deck */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px', marginTop: 'auto' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginTop: 'auto' }}>
                   <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(168,85,247,0.25)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
                     <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Total Ships Found</div>
                     <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#a855f7' }}>{graphSummaries.totalShips.toLocaleString()}</div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(250,204,21,0.25)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Ships Value (MSU)</div>
+                    <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#facc15' }}>+{formatNumber(graphSummaries.totalShipsMsu)}</div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(56,189,248,0.25)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
                     <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Top Ship Class</div>
@@ -2650,6 +2703,11 @@ export default function Anomalies(): React.JSX.Element {
                       <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(6, 182, 212, 0.25)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
                         <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Total Lithium Fuel</div>
                         <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#06b6d4' }}>{formatNumber(stats.totalLithiumSpent)}</div>
+                        {stats.totalCashback > 0 && (
+                          <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#34d399', marginTop: '2px' }}>
+                            -{formatNumber(stats.totalCashback)} cashback ({stats.cashbackPct.toFixed(1)}%)
+                          </div>
+                        )}
                       </div>
                       <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(52, 211, 153, 0.25)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
                         <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Weighted Yield</div>
@@ -3187,33 +3245,7 @@ export default function Anomalies(): React.JSX.Element {
                                        m.name?.toLowerCase().includes('combat') ||
                                        m.name?.toLowerCase().includes('resource:');
 
-                      const originCleanCoords = m.originCoords?.replace(/[\[\]]/g, '').trim();
                       const cleanTargetCoords = m.coords?.replace(/[\[\]]/g, '').trim();
-
-                      const matchedOrigin = planets.find((p) => {
-                        const pCoords = p.coords?.replace(/[\[\]]/g, '').trim();
-                        if (originCleanCoords && pCoords === originCleanCoords) {
-                          if (m.originName && p.name && p.name.trim().toLowerCase() === m.originName.trim().toLowerCase()) {
-                            return true;
-                          }
-                          return true;
-                        }
-                        if (m.originName && p.name && p.name.trim().toLowerCase() === m.originName.trim().toLowerCase()) {
-                          return true;
-                        }
-                        return false;
-                      });
-
-                      const isMoon = matchedOrigin?.type === 'moon' ||
-                                     matchedOrigin?.imgUrl?.includes('e8e1e3df9981514adef4a1572d3605') ||
-                                     matchedOrigin?.imgUrl?.includes('moon') ||
-                                     m.originImgUrl?.includes('e8e1e3df9981514adef4a1572d3605') ||
-                                     m.originImgUrl?.includes('moon');
-
-                      const defaultMoonImg = 'https://gf1.geo.gfsrv.net/cdn61/e8e1e3df9981514adef4a1572d3605.png';
-                      const defaultPlanetImg = 'https://gf1.geo.gfsrv.net/cdnf3/803539d15ff317c4f7b03262ef5e64.png';
-                      const originImg = m.originImgUrl || matchedOrigin?.imgUrl || (isMoon ? defaultMoonImg : defaultPlanetImg);
-                      const originName = m.originName || matchedOrigin?.name || 'Homeworld';
 
                       return (
                         <tr
@@ -3258,43 +3290,9 @@ export default function Anomalies(): React.JSX.Element {
                             {formatDate(m.createdAt || m.spawnedTimestamp)}
                           </td>
 
-                          {/* Target Route */}
+                          {/* Target Anomaly */}
                           <td style={{ padding: '10px 8px' }}>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                              {/* Origin Planet/Moon */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                <img
-                                  src={originImg}
-                                  alt={originName}
-                                  title={`${originName} [${originCleanCoords || ''}]`}
-                                  style={{
-                                    width: '20px',
-                                    height: '20px',
-                                    borderRadius: '50%',
-                                    objectFit: 'cover',
-                                    border: '1px solid rgba(255, 255, 255, 0.15)',
-                                    background: '#0b111e',
-                                    flexShrink: 0
-                                  }}
-                                  onError={(e) => {
-                                    (e.currentTarget as HTMLImageElement).src = isMoon ? defaultMoonImg : defaultPlanetImg;
-                                  }}
-                                />
-                                <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-                                  <span style={{ fontWeight: 600, color: '#e2e8f0', fontSize: '0.76rem' }}>
-                                    {originName}
-                                  </span>
-                                  {originCleanCoords && (
-                                    <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                                      [{originCleanCoords}]
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Route Arrow */}
-                              <span style={{ color: '#64748b', fontSize: '0.85rem', margin: '0 2px', userSelect: 'none' }}>→</span>
-
                               {/* Destination Anomaly */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                                 <img
@@ -3397,7 +3395,12 @@ export default function Anomalies(): React.JSX.Element {
 
                           {/* Lithium Spent */}
                           <td style={{ padding: '10px 8px', textAlign: 'right', color: metrics.lithium > 0 ? '#94a3b8' : '#64748b' }}>
-                            {formatNumber(metrics.lithium)}
+                            <div>{formatNumber(metrics.lithium)}</div>
+                            {metrics.cashback > 0 && (
+                              <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#34d399', marginTop: '2px' }}>
+                                -{formatNumber(metrics.cashback)} cashback
+                              </div>
+                            )}
                           </td>
 
                           {/* Fuel Yield Ratio */}
@@ -3541,17 +3544,6 @@ export default function Anomalies(): React.JSX.Element {
                       <span style={{ color: '#64748b' }}>Target:</span>
                       <strong style={{ color: '#e2e8f0' }}>[{activeSelectedMission.coords}]</strong>
                     </span>
-
-                    {activeSelectedMission.originCoords && (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <Compass size={13} color="#94a3b8" />
-                        <span style={{ color: '#64748b' }}>From:</span>
-                        <span style={{ color: '#cbd5e1' }}>
-                          {activeSelectedMission.originName ? `${activeSelectedMission.originName} ` : ''}
-                          [{activeSelectedMission.originCoords.replace(/[\[\]]/g, '')}]
-                        </span>
-                      </span>
-                    )}
 
                     {(activeSelectedMission.createdAt || activeSelectedMission.spawnedTimestamp) && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>

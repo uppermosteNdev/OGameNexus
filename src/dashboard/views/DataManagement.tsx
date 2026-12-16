@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { mergeAnomalyMission } from '../../utils/cloudSyncMerge';
 import {
     Upload,
     FileJson,
@@ -474,10 +475,11 @@ const DataManagement: React.FC = () => {
                 lifeformDiscoveries = allLF.filter(l => pidStrings.has(String(l.playerId)));
             }
             const debrisHarvests = (await db.debrisHarvests.where('playerId').anyOf(pidVariants).toArray()).filter(d => !d.universe || isSameUniverse(d.universe, targetAccount.universe));
-            let combatReports = await db.combatReports.where('playerId').anyOf(pidVariants).toArray();
+            let combatReports = (await db.combatReports.where('playerId').anyOf(pidVariants).toArray())
+                .filter(c => !c.universe || isSameUniverse(c.universe, targetAccount.universe));
             if (combatReports.length === 0) {
                 const allCR = await db.combatReports.toArray().catch(() => []);
-                combatReports = allCR.filter(c => pidStrings.has(String(c.playerId)));
+                combatReports = allCR.filter(c => pidStrings.has(String(c.playerId)) && (!c.universe || isSameUniverse(c.universe, targetAccount.universe)));
             }
 
             const pIds = planets.map(p => p.id);
@@ -589,7 +591,8 @@ const DataManagement: React.FC = () => {
                     v => v !== undefined && v !== null && !isNaN(v as any)
                 );
                 const exps = await db.expeditions.where('playerId').anyOf(pidVariants).count();
-                const combats = await db.combatReports.where('playerId').anyOf(pidVariants).count();
+                const combatsArr = await db.combatReports.where('playerId').anyOf(pidVariants).toArray();
+                const combats = combatsArr.filter(c => !c.universe || isSameUniverse(c.universe, sourceAcc.universe)).length;
                 const debrisArr = await db.debrisHarvests.where('playerId').anyOf(pidVariants).toArray();
                 const debris = debrisArr.filter(d => !d.universe || isSameUniverse(d.universe, sourceAcc.universe)).length;
                 const lifeforms = await db.lifeformDiscoveries.where('playerId').anyOf(pidVariants).count();
@@ -639,11 +642,12 @@ const DataManagement: React.FC = () => {
             setModalProgress(35);
 
             // 2. Combat Reports
-            const combats = await db.combatReports.where('playerId').anyOf(sourcePidVariants).toArray();
+            const combats = (await db.combatReports.where('playerId').anyOf(sourcePidVariants).toArray())
+                .filter(c => !c.universe || isSameUniverse(c.universe, modalSourceAccount.universe));
             if (combats.length > 0) {
                 setModalLogs(prev => [...prev, `Transferring ${combats.length.toLocaleString()} battle reports & updating commander alias...`]);
                 const remappedCombats = combats.map((c: any) => {
-                    const updated = { ...c, playerId: targetPlayerId };
+                    const updated = { ...c, playerId: targetPlayerId, universe: cleanUniverseId(targetUniverse) || targetUniverse };
                     if (sourcePlayerName && targetPlayerName && sourcePlayerName !== targetPlayerName) {
                         if (updated.attackerName === sourcePlayerName) {
                             updated.attackerName = targetPlayerName;
@@ -733,7 +737,8 @@ const DataManagement: React.FC = () => {
             const expeditions = await db.expeditions.where('playerId').equals(activeAccount.playerId).toArray();
             const lifeformDiscoveries = await db.lifeformDiscoveries.where('playerId').equals(activeAccount.playerId).toArray();
             const debrisHarvests = (await db.debrisHarvests.where('playerId').anyOf([String(activeAccount.playerId), Number(activeAccount.playerId) as any]).toArray()).filter(d => isSameUniverse(d.universe, activeAccount.universe));
-            const combatReports = await db.combatReports.where('playerId').equals(activeAccount.playerId).toArray();
+            const combatReports = (await db.combatReports.where('playerId').equals(activeAccount.playerId).toArray())
+                .filter(c => !c.universe || isSameUniverse(c.universe, activeAccount.universe));
             const lifeformSavedSetups = await db.lifeformSavedSetups.where('playerId').equals(activeAccount.playerId).toArray();
             const activePidStr = String(activeAccount.playerId).trim();
             const anomalyMissions = (await db.anomalyMissions.toArray().catch(() => [])).filter(m =>
@@ -799,7 +804,8 @@ const DataManagement: React.FC = () => {
 
         try {
             const exps = await db.expeditions.where('playerId').equals(sourceAcc.playerId).toArray();
-            const combats = await db.combatReports.where('playerId').equals(sourceAcc.playerId).toArray();
+            const combats = (await db.combatReports.where('playerId').equals(sourceAcc.playerId).toArray())
+                .filter(c => !c.universe || isSameUniverse(c.universe, sourceAcc.universe));
             const debris = (await db.debrisHarvests.where('playerId').anyOf([String(sourceAcc.playerId), Number(sourceAcc.playerId) as any]).toArray()).filter(d => isSameUniverse(d.universe, sourceAcc.universe));
             const lifeforms = await db.lifeformDiscoveries.where('playerId').equals(sourceAcc.playerId).toArray();
             const setups = await db.lifeformSavedSetups.where('playerId').equals(sourceAcc.playerId).toArray();
@@ -981,7 +987,12 @@ const DataManagement: React.FC = () => {
             // 6. Combat Reports
             if (backup.combatReports && backup.combatReports.length > 0) {
                 setNexusImportLog(prev => [...prev, `Restoring ${backup.combatReports.length} battle history reports...`]);
-                await db.combatReports.bulkPut(backup.combatReports);
+                const fallbackUni = cleanUniverseId(backup.universe || activeAccount?.universe || '');
+                const normalizedCombats = backup.combatReports.map((c: any) => {
+                    const cUni = cleanUniverseId(c.universe || '') || fallbackUni;
+                    return cUni ? { ...c, universe: cUni } : c;
+                });
+                await db.combatReports.bulkPut(normalizedCombats);
                 setNexusStats(s => ({ ...s, processed: s.processed + backup.combatReports.length, imported: s.imported + backup.combatReports.length }));
             }
 
@@ -1019,20 +1030,41 @@ const DataManagement: React.FC = () => {
 
             // 9. Lifeform Saved Setups
             if (backup.lifeformSavedSetups && backup.lifeformSavedSetups.length > 0) {
-                setNexusImportLog(prev => [...prev, `Restoring ${backup.lifeformSavedSetups.length} lifeform tech setups...`]);
-                await db.lifeformSavedSetups.bulkAdd(backup.lifeformSavedSetups);
+                try {
+                    setNexusImportLog(prev => [...prev, `Restoring ${backup.lifeformSavedSetups.length} lifeform tech setups...`]);
+                    await db.lifeformSavedSetups.bulkPut(backup.lifeformSavedSetups);
+                    setNexusStats(s => ({ ...s, processed: s.processed + backup.lifeformSavedSetups.length, imported: s.imported + backup.lifeformSavedSetups.length }));
+                } catch (stepErr: any) {
+                    setNexusImportLog(prev => [...prev, `⚠ Warning restoring lifeform tech setups: ${stepErr?.message || stepErr}`]);
+                    setNexusStats(s => ({ ...s, errors: s.errors + 1 }));
+                }
             }
 
-            // 10. Orion Anomaly Missions (keyed by string id -> safe upsert)
+            // 10. Orion Anomaly Missions (merge with existing local missions so newer waves/cashback are never overwritten)
             if (backup.anomalyMissions && backup.anomalyMissions.length > 0) {
-                setNexusImportLog(prev => [...prev, `Restoring ${backup.anomalyMissions.length} Orion anomaly missions...`]);
-                const cleanUni = cleanUniverseId(backup.universe || (backup.account as any)?.universe || activeAccount?.universe || '');
-                const normalizedMissions = backup.anomalyMissions.map((m: any) => ({
-                    ...m,
-                    universe: m.universe ? cleanUniverseId(m.universe) : cleanUni
-                }));
-                await db.anomalyMissions.bulkPut(normalizedMissions);
-                setNexusStats(s => ({ ...s, processed: s.processed + normalizedMissions.length, imported: s.imported + normalizedMissions.length }));
+                try {
+                    setNexusImportLog(prev => [...prev, `Restoring ${backup.anomalyMissions.length} Orion anomaly missions...`]);
+                    const cleanUni = cleanUniverseId(backup.universe || (backup.account as any)?.universe || activeAccount?.universe || '');
+                    const normalizedMissions = backup.anomalyMissions.map((m: any) => ({
+                        ...m,
+                        universe: m.universe ? cleanUniverseId(m.universe) : cleanUni
+                    }));
+                    const ids = normalizedMissions.map((m: any) => String(m.id));
+                    const existingRows = await db.anomalyMissions.bulkGet(ids);
+                    const mergedMissions = normalizedMissions.map((incoming: any, idx: number) => {
+                        const existing = existingRows[idx];
+                        if (!existing) return incoming;
+                        return {
+                            ...existing,
+                            ...mergeAnomalyMission(existing as any, incoming as any),
+                        };
+                    });
+                    await db.anomalyMissions.bulkPut(mergedMissions);
+                    setNexusStats(s => ({ ...s, processed: s.processed + mergedMissions.length, imported: s.imported + mergedMissions.length }));
+                } catch (stepErr: any) {
+                    setNexusImportLog(prev => [...prev, `⚠ Warning restoring Orion anomaly missions: ${stepErr?.message || stepErr}`]);
+                    setNexusStats(s => ({ ...s, errors: s.errors + 1 }));
+                }
             }
 
             // 11. Orion Scanned Anomalies (auto-increment id -> deduplicate by [universe+anomalyId])
@@ -1097,6 +1129,21 @@ const DataManagement: React.FC = () => {
 
             setNexusImportLog(prev => [...prev, '✓ Restore sequence completed successfully.', 'All data components verified.']);
             setNexusIsImporting(false);
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage && importedAccount?.playerId) {
+                const syncUni = cleanUniverseId(importedAccount.universe || backup.universe || activeAccount?.universe || '');
+                const pid = String(importedAccount.playerId);
+                try {
+                    if (backup.expeditions?.length) {
+                        chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_MARK_DIRTY', payload: { universe: syncUni, playerId: pid, category: 'expeditions', full: true } }, () => { void chrome.runtime?.lastError; });
+                    }
+                    if (backup.lifeformDiscoveries?.length) {
+                        chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_MARK_DIRTY', payload: { universe: syncUni, playerId: pid, category: 'discoveries', full: true } }, () => { void chrome.runtime?.lastError; });
+                    }
+                    if (backup.anomalyMissions?.length || backup.scannedAnomalies?.length || backup.orionScans?.length) {
+                        chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_MARK_DIRTY', payload: { universe: syncUni, playerId: pid, category: 'anomalies', full: true, includeAnomaliesExtras: true } }, () => { void chrome.runtime?.lastError; });
+                    }
+                } catch {}
+            }
         } catch (err: any) {
             setNexusImportLog(prev => [...prev, `✖ CRITICAL RESTORE FAULT: ${err.message || 'Unknown database exception'}`]);
             setNexusStats(s => ({ ...s, errors: s.errors + 1 }));
@@ -1280,6 +1327,20 @@ const DataManagement: React.FC = () => {
                 setNexusImportLog(prev => [...prev, 'Reset Costs Planner shopping cart for target universe.']);
             } catch (e) {
                 console.warn('Could not reset cart', e);
+            }
+
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage && targetPlayerId) {
+                try {
+                    if (exps.length > 0) {
+                        chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_MARK_DIRTY', payload: { universe: cleanTargetUni, playerId: targetPlayerId, category: 'expeditions', full: true } }, () => { void chrome.runtime?.lastError; });
+                    }
+                    if (lifeforms.length > 0) {
+                        chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_MARK_DIRTY', payload: { universe: cleanTargetUni, playerId: targetPlayerId, category: 'discoveries', full: true } }, () => { void chrome.runtime?.lastError; });
+                    }
+                    if (anomalyMissions.length > 0 || scannedAnomalies.length > 0 || orionScans.length > 0) {
+                        chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_MARK_DIRTY', payload: { universe: cleanTargetUni, playerId: targetPlayerId, category: 'anomalies', full: true, includeAnomaliesExtras: true } }, () => { void chrome.runtime?.lastError; });
+                    }
+                } catch {}
             }
 
             setNexusImportLog(prev => [
@@ -3527,6 +3588,7 @@ const DataManagement: React.FC = () => {
 
                                 combatsToInsert.push({
                                     messageId: messageId,
+                                    universe: String(acc.serverId),
                                     playerId: String(acc.playerId),
                                     timestamp: (report.date || report.dateTime || report.timestamp || report.time || 0) / (String(report.date || report.dateTime || report.timestamp || report.time || 0).length > 10 ? 1000 : 1),
                                     coords: report.coordinates ? `${report.coordinates.galaxy}:${report.coordinates.system}:${report.coordinates.position}` : '0:0:0',

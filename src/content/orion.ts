@@ -138,12 +138,21 @@ import {
   cleanRewardString,
   migrateScannedAnomaliesPureStatus
 } from '../db';
-import { SHIP_DATA } from '../db/staticData';
-import { OFFICIAL_GAME_ENTITIES } from '../i18n/gameData';
 import { openAnomalyWaveSimModal } from './orionWaveSimModal';
 import { isSameUniverse, cleanUniverseId } from '../utils/universe';
 import { getPlanetTechMultiplier } from '../utils/amortizationCalc';
 import { getLfTech } from '../db/lifeformTechData';
+import {
+  ICON_ATTR_TO_SHIP,
+  SHIP_ID_TO_BASE_CARGO,
+  SHIP_COST_MAP,
+  SHIP_MSU_MAP,
+  normalizeShipEntityLabel,
+  resolveShipFromLabel,
+  resolveShipFromElement,
+  resolveShipFromIconElement,
+  resolveRewardResourceType
+} from '../utils/orionShipResolver';
 import {
   OrionPlaystyleFilter,
   OrionScanCutoffResult,
@@ -153,6 +162,7 @@ import {
 } from '../utils/orionScanOptimizer';
 import {
   getOrionLoca,
+  isGenericOrionMissionName,
   resolveCanonicalOrionMissionName,
   parseExactOgameInt,
   parseShipCountRange,
@@ -161,52 +171,19 @@ import {
   isRewardLineEmpty,
 } from '../i18n/orionMissions';
 
-// Pre-computed map: normalized ship name -> base resource costs & 3:2:1 MSU
-interface ShipCostInfo {
-  metal: number;
-  crystal: number;
-  deuterium: number;
-  msu: number;
-}
-
-const SHIP_COST_MAP: Record<string, ShipCostInfo> = {};
-const SHIP_MSU_MAP: Record<string, number> = {};
-SHIP_DATA.forEach((s) => {
-  const m = s.metadata?.cost?.metal || 0;
-  const c = s.metadata?.cost?.crystal || 0;
-  const d = s.metadata?.cost?.deuterium || 0;
-  const msu = m * 1.0 + c * 1.5 + d * 3.0;
-  SHIP_COST_MAP[s.name.toLowerCase().trim()] = { metal: m, crystal: c, deuterium: d, msu };
-  SHIP_MSU_MAP[s.name.toLowerCase().trim()] = msu;
-});
-
-// Map technology-icon attribute names to normalized ship names
-const ICON_ATTR_TO_SHIP: Record<string, string> = {
-  fighterlight: 'light fighter',
-  fighterheavy: 'heavy fighter',
-  cruiser: 'cruiser',
-  battleship: 'battleship',
-  interceptor: 'battlecruiser',
-  bomber: 'bomber',
-  destroyer: 'destroyer',
-  deathstar: 'deathstar',
-  reaper: 'reaper',
-  explorer: 'pathfinder',
-  pathfinder: 'pathfinder',
-  transportersmall: 'small cargo',
-  transporterlarge: 'large cargo',
-  colonyship: 'colony ship',
-  recycler: 'recycler',
-  espionageprobe: 'espionage probe',
-  crawler: 'crawler',
-  solarsatellite: 'solar satellite'
-};
+export { ICON_ATTR_TO_SHIP, SHIP_ID_TO_BASE_CARGO, SHIP_COST_MAP, SHIP_MSU_MAP };
 
 /**
  * Resolves the canonical technology-icon attribute for any ship name or alias.
  */
 export function getShipIconAttribute(shipName: string): string {
   if (!shipName) return 'interceptor';
+
+  const exactResolved = resolveShipFromLabel(shipName);
+  if (exactResolved) {
+    return exactResolved.iconAttr;
+  }
+
   const norm = shipName.toLowerCase().replace(/[\s\-_]/g, '');
 
   if (norm in ICON_ATTR_TO_SHIP) {
@@ -215,7 +192,7 @@ export function getShipIconAttribute(shipName: string): string {
 
   for (const [attr, val] of Object.entries(ICON_ATTR_TO_SHIP)) {
     const normVal = val.toLowerCase().replace(/[\s\-_]/g, '');
-    if (norm === normVal || norm.includes(normVal) || normVal.includes(norm)) {
+    if (norm === normVal || (normVal.length >= 4 && norm.includes(normVal))) {
       return attr;
     }
   }
@@ -274,137 +251,12 @@ export const SHIP_CANONICAL_ORDER: string[] = [
 ];
 
 /**
- * Official Base Cargo Capacities for all OGame Vessels.
- * NPC anomaly waves have unbuffed base game statistics.
- */
-export const SHIP_ID_TO_BASE_CARGO: Record<number, number> = {
-  202: 5000,    // Small Cargo
-  203: 25000,   // Large Cargo
-  204: 50,      // Light Fighter
-  205: 100,     // Heavy Fighter
-  206: 800,     // Cruiser
-  207: 1500,    // Battleship
-  208: 7500,    // Colony Ship
-  209: 20000,   // Recycler
-  210: 5,       // Espionage Probe
-  211: 500,     // Bomber
-  212: 0,       // Solar Satellite
-  213: 2000,    // Destroyer
-  214: 1000000, // Deathstar (RIP)
-  215: 750,     // Battlecruiser
-  216: 0,       // Trade Ship
-  217: 0,       // Crawler
-  218: 10000,   // Reaper
-  219: 10000    // Pathfinder
-};
-
-export const SHIP_BASE_CARGO_MAP: Record<string, number> = {
-  // Transporters & Utility
-  'small cargo': 5000,
-  'transportersmall': 5000,
-  'large cargo': 25000,
-  'transporterlarge': 25000,
-  'colony ship': 7500,
-  'colonyship': 7500,
-  'recycler': 20000,
-  'espionage probe': 5,
-  'espionageprobe': 5,
-  'pathfinder': 10000,
-  'explorer': 10000,
-  'reaper': 10000,
-
-  // Combat Ships
-  'light fighter': 50,
-  'fighterlight': 50,
-  'heavy fighter': 100,
-  'fighterheavy': 100,
-  'cruiser': 800,
-  'battleship': 1500,
-  'battlecruiser': 750,
-  'interceptor': 750,
-  'bomber': 500,
-  'destroyer': 2000,
-  'deathstar': 1000000,
-
-  // Non-cargo
-  'solar satellite': 0,
-  'solarsatellite': 0,
-  'crawler': 0,
-  'trade ship': 0
-};
-
-// Initialize localized ship names into SHIP_BASE_CARGO_MAP from GAME_DATA
-Object.entries(SHIP_ID_TO_BASE_CARGO).forEach(([idStr, cargo]) => {
-  const id = Number(idStr);
-  const entry = OFFICIAL_GAME_ENTITIES[id];
-  if (entry) {
-    const langs = ['en', 'de', 'fr', 'ro', 'pl', 'nl', 'es', 'it', 'ru', 'tr', 'br', 'pt'] as const;
-    langs.forEach((lang) => {
-      const name = entry[lang];
-      if (name) {
-        SHIP_BASE_CARGO_MAP[name.toLowerCase().trim()] = cargo;
-        SHIP_BASE_CARGO_MAP[name.toLowerCase().replace(/[:\-_]/g, ' ').replace(/\s+/g, ' ').trim()] = cargo;
-      }
-    });
-  }
-});
-
-/**
  * Resolves the base cargo capacity for a ship listed in a wave or fleet tooltip row.
- * Handles <technology-icon> attributes, class names, and localized ship names.
+ * Uses <technology-icon> first, skips iconless summary rows when icons are present,
+ * and falls back strictly to exact localized ship-name matching.
  */
-export function getShipBaseCargoFromTooltipRow(row: Element): number {
-  // 1. Check technology-icon attributes (language-independent)
-  const techIcon = row.querySelector('technology-icon');
-  if (techIcon) {
-    for (const [attr, shipKey] of Object.entries(ICON_ATTR_TO_SHIP)) {
-      if (techIcon.hasAttribute(attr)) {
-        if (SHIP_BASE_CARGO_MAP[attr] !== undefined) {
-          return SHIP_BASE_CARGO_MAP[attr];
-        }
-        if (SHIP_BASE_CARGO_MAP[shipKey] !== undefined) {
-          return SHIP_BASE_CARGO_MAP[shipKey];
-        }
-      }
-    }
-    const iconClasses = (techIcon.className || '').toLowerCase();
-    for (const [attr, shipKey] of Object.entries(ICON_ATTR_TO_SHIP)) {
-      if (iconClasses.includes(attr)) {
-        return SHIP_BASE_CARGO_MAP[attr] ?? SHIP_BASE_CARGO_MAP[shipKey] ?? 0;
-      }
-    }
-    // If a <technology-icon> is present but isn't a ship (e.g. weapons/shielding/armor tech),
-    // return 0 immediately so localized tech names never fall through to substring text matching.
-    return 0;
-  }
-
-  // 2. Check class names on row
-  const classList = (row.className || '').toLowerCase();
-  for (const [attr, shipKey] of Object.entries(ICON_ATTR_TO_SHIP)) {
-    if (classList.includes(attr)) {
-      return SHIP_BASE_CARGO_MAP[attr] ?? SHIP_BASE_CARGO_MAP[shipKey] ?? 0;
-    }
-  }
-
-  // 3. Check name text
-  const nameEl = row.querySelector('.fleetTooltipName') || row.querySelector('.name');
-  const rawName = (nameEl?.textContent || '').trim().toLowerCase();
-  if (!rawName || rawName === 'ships' || rawName === 'arrival time' || rawName.includes('technology')) {
-    return 0;
-  }
-
-  const cleanName = rawName.replace(/[:\-_]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (SHIP_BASE_CARGO_MAP[cleanName] !== undefined) {
-    return SHIP_BASE_CARGO_MAP[cleanName];
-  }
-
-  for (const [shipKey, cargo] of Object.entries(SHIP_BASE_CARGO_MAP)) {
-    if (shipKey.length >= 4 && (cleanName === shipKey || cleanName.includes(shipKey) || shipKey.includes(cleanName))) {
-      return cargo;
-    }
-  }
-
-  return 0;
+export function getShipBaseCargoFromTooltipRow(row: Element, tooltipContainer?: Element | null): number {
+  return resolveShipFromElement(row, { tooltipContainer })?.baseCargo ?? 0;
 }
 
 export function isExtensionStillValid(): boolean {
@@ -594,9 +446,6 @@ export function parseCumulativeRewardsFromElement(container: HTMLElement): Cumul
 
   const locaArtifact = getOrionLoca('LOCA_ALL_LIFEFORM_ARTIFACTS').toLowerCase();
   const locaXp = getOrionLoca('LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE').toLowerCase();
-  const locaMetal = getOrionLoca('LOCA_ALL_METAL').toLowerCase();
-  const locaCrystal = getOrionLoca('LOCA_ALL_CRYSTAL').toLowerCase();
-  const locaDeut = getOrionLoca('LOCA_ALL_DEUTERIUM').toLowerCase();
 
   const rewardLines = container.querySelectorAll<HTMLElement>('.rewardLine');
   rewardLines.forEach((line) => {
@@ -614,49 +463,27 @@ export function parseCumulativeRewardsFromElement(container: HTMLElement): Cumul
     const amount = parseOgameAmount(rawAmountStr);
     if (amount <= 0) return;
 
-    const isMetal = line.querySelector('.metal, [class*="metal"]') !== null || nameText.includes('metal') || (!!locaMetal && nameText.includes(locaMetal));
-    const isCrystal = line.querySelector('.crystal, [class*="crystal"]') !== null || nameText.includes('crystal') || (!!locaCrystal && nameText.includes(locaCrystal));
-    const isDeut = line.querySelector('.deuterium, [class*="deuterium"]') !== null || nameText.includes('deut') || (!!locaDeut && nameText.includes(locaDeut));
-
-    if (isMetal) {
+    const resourceType = resolveRewardResourceType(line, nameText);
+    if (resourceType === 'metal') {
       rawMetal += amount;
       return;
     }
-    if (isCrystal) {
+    if (resourceType === 'crystal') {
       rawCrystal += amount;
       return;
     }
-    if (isDeut) {
+    if (resourceType === 'deuterium') {
       rawDeut += amount;
       return;
     }
 
-    let matchedShipName: string | null = null;
-    const techIcon = line.querySelector('technology-icon');
-    if (techIcon) {
-      for (const attr of Object.keys(ICON_ATTR_TO_SHIP)) {
-        if (techIcon.hasAttribute(attr)) {
-          matchedShipName = ICON_ATTR_TO_SHIP[attr];
-          break;
-        }
-      }
-    }
-    if (!matchedShipName && nameText) {
-      for (const shipKey of Object.keys(SHIP_COST_MAP)) {
-        if (nameText === shipKey || nameText.includes(shipKey) || shipKey.includes(nameText)) {
-          matchedShipName = shipKey;
-          break;
-        }
-      }
-    }
-
-    if (matchedShipName && SHIP_COST_MAP[matchedShipName]) {
-      const cost = SHIP_COST_MAP[matchedShipName];
-      shipMetal += cost.metal * amount;
-      shipCrystal += cost.crystal * amount;
-      shipDeut += cost.deuterium * amount;
-      shipMsu += cost.msu * amount;
-      ships[matchedShipName] = (ships[matchedShipName] || 0) + amount;
+    const resolvedShip = resolveShipFromElement(line, { tooltipContainer: container });
+    if (resolvedShip) {
+      shipMetal += resolvedShip.cost.metal * amount;
+      shipCrystal += resolvedShip.cost.crystal * amount;
+      shipDeut += resolvedShip.cost.deuterium * amount;
+      shipMsu += resolvedShip.msu * amount;
+      ships[resolvedShip.canonicalName] = (ships[resolvedShip.canonicalName] || 0) + amount;
       return;
     }
 
@@ -840,45 +667,22 @@ export function calculateRewardItemMsu(line: HTMLElement): {
                        amountEl?.textContent?.trim();
   const amount = parseOgameAmount(rawAmountStr);
 
-  // 1. Raw Resources (3:2:1 ratio)
-  const isMetal = line.querySelector('.metal, [class*="metal"]') !== null || nameText.includes('metal');
-  const isCrystal = line.querySelector('.crystal, [class*="crystal"]') !== null || nameText.includes('crystal');
-  const isDeut = line.querySelector('.deuterium, [class*="deuterium"]') !== null || nameText.includes('deut');
-
-  if (isMetal && amount > 0) {
+  // 1. Raw Resources (3:2:1 ratio) with localized OGame resource names
+  const resourceType = resolveRewardResourceType(line, nameText);
+  if (resourceType === 'metal' && amount > 0) {
     return { msu: amount * 1.0, isResource: true, isShip: false, name: 'Metal', amount };
   }
-  if (isCrystal && amount > 0) {
+  if (resourceType === 'crystal' && amount > 0) {
     return { msu: amount * 1.5, isResource: true, isShip: false, name: 'Crystal', amount };
   }
-  if (isDeut && amount > 0) {
+  if (resourceType === 'deuterium' && amount > 0) {
     return { msu: amount * 3.0, isResource: true, isShip: false, name: 'Deuterium', amount };
   }
 
-  // 2. Ships (via technology-icon attribute or name)
-  let matchedShipName: string | null = null;
-  const techIcon = line.querySelector('technology-icon');
-  if (techIcon) {
-    for (const attr of Object.keys(ICON_ATTR_TO_SHIP)) {
-      if (techIcon.hasAttribute(attr)) {
-        matchedShipName = ICON_ATTR_TO_SHIP[attr];
-        break;
-      }
-    }
-  }
-
-  if (!matchedShipName && nameText) {
-    for (const shipKey of Object.keys(SHIP_MSU_MAP)) {
-      if (nameText === shipKey || nameText.includes(shipKey) || shipKey.includes(nameText)) {
-        matchedShipName = shipKey;
-        break;
-      }
-    }
-  }
-
-  if (matchedShipName && SHIP_MSU_MAP[matchedShipName] !== undefined && amount > 0) {
-    const unitMsu = SHIP_MSU_MAP[matchedShipName];
-    return { msu: unitMsu * amount, isResource: false, isShip: true, name: matchedShipName, amount };
+  // 2. Ships (via technology-icon attribute/class or exact localized name)
+  const resolvedShip = resolveShipFromElement(line);
+  if (resolvedShip && amount > 0) {
+    return { msu: resolvedShip.msu * amount, isResource: false, isShip: true, name: resolvedShip.canonicalName, amount };
   }
 
   // 3. Lifeform XP, Artifacts, or generic items -> 0 MSU
@@ -1083,8 +887,13 @@ function parseWaveAndFleetDetails(
   const waveCargoMap = new Map<number, number>();
 
   waveTooltips.forEach((tt) => {
-    // If it is player's own fleet, skip
-    if (tt.id.includes('_own_') || tt.closest('.fleetEventRow.own')) return;
+    // Only parse true NPC wave tooltips — skip own, enemy, and any non-NPC fleetEventRow (e.g. ACS/allied)
+    if (
+      tt.id.includes('_own_') ||
+      tt.id.includes('_enemy_') ||
+      tt.closest('.fleetEventRow.own, .fleetEventRow.enemy') ||
+      (tt.closest('.fleetEventRow') && !tt.closest('.fleetEventRow.npc'))
+    ) return;
 
     let waveNum = 1;
     const waveMatch = tt.id.match(/shiptip_w(\d+)/i);
@@ -1111,7 +920,7 @@ function parseWaveAndFleetDetails(
       const count = cleanNumber(countText);
       if (count <= 0) return;
 
-      const baseCargo = getShipBaseCargoFromTooltipRow(row);
+      const baseCargo = getShipBaseCargoFromTooltipRow(row, tt);
       waveCargo += count * baseCargo;
     });
 
@@ -1137,28 +946,24 @@ function parseWaveAndFleetDetails(
   const stationedOtherShips: Record<string, number> = {};
   const playerTechMultiplier = 1 + (cargoCaps.hyperspaceTech || 0) * 0.05;
 
-  const parsePlayerFleetRow = (row: Element) => {
+  const parsePlayerFleetRow = (row: Element, tooltipContainer?: Element | null) => {
     if (row.classList.contains('fleetTooltipArrival')) return;
     const countText = row.querySelector('.fleetTooltipCount')?.textContent?.trim();
     const count = cleanNumber(countText);
     if (count <= 0) return;
 
-    const name = row.querySelector('.fleetTooltipName')?.textContent?.trim().toLowerCase() || '';
-    const techIcon = row.querySelector('technology-icon');
-    const isSC = name.includes('small cargo') || (techIcon && techIcon.hasAttribute('transportersmall'));
-    const isLC = name.includes('large cargo') || (techIcon && techIcon.hasAttribute('transporterlarge'));
+    const resolved = resolveShipFromElement(row, { tooltipContainer });
+    if (!resolved) return;
 
-    if (isSC) {
+    if (resolved.shipId === 202) {
       stationedSC += count;
-    } else if (isLC) {
+    } else if (resolved.shipId === 203) {
       stationedLC += count;
-    } else {
-      const baseCargo = getShipBaseCargoFromTooltipRow(row);
-      if (baseCargo > 0) {
-        stationedOtherCapacity += count * Math.floor(baseCargo * playerTechMultiplier);
-        const cleanLabel = name.replace(/[:\-_]/g, ' ').replace(/\s+/g, ' ').trim() || 'Other';
-        stationedOtherShips[cleanLabel] = (stationedOtherShips[cleanLabel] || 0) + count;
-      }
+    } else if (resolved.baseCargo > 0) {
+      stationedOtherCapacity += count * Math.floor(resolved.baseCargo * playerTechMultiplier);
+      const rawName = row.querySelector('.fleetTooltipName')?.textContent || '';
+      const cleanLabel = normalizeShipEntityLabel(rawName) || resolved.canonicalName;
+      stationedOtherShips[cleanLabel] = (stationedOtherShips[cleanLabel] || 0) + count;
     }
   };
 
@@ -1169,7 +974,7 @@ function parseWaveAndFleetDetails(
     ownMapTooltips.forEach((tt) => {
       if (tt.id.includes('npc') || tt.closest('.fleetEventRow.npc')) return;
       const rows = tt.querySelectorAll('.fleetTooltipRow');
-      rows.forEach(parsePlayerFleetRow);
+      rows.forEach((row) => parsePlayerFleetRow(row, tt));
     });
   } else {
     // Secondary fallback: Parse Fleets table inside expanded details (.anomalyMissionDetails)
@@ -1186,7 +991,7 @@ function parseWaveAndFleetDetails(
       if (ttEl && !processedIds.has(ttEl.id)) {
         processedIds.add(ttEl.id);
         const rows = ttEl.querySelectorAll('.fleetTooltipRow');
-        rows.forEach(parsePlayerFleetRow);
+        rows.forEach((row) => parsePlayerFleetRow(row, ttEl));
       }
     });
   }
@@ -1305,7 +1110,8 @@ export function extractMissionCoords(el: Element): { galaxy?: number; system?: n
 export function buildAnomalyFleetDispatchUrl(
   coords: { galaxy?: number; system?: number; position?: number },
   shipIdOrShips: number | Record<number, number>,
-  amount?: number
+  amount?: number,
+  holdTime?: number
 ): string {
   const host = window.location.host;
   const params = new URLSearchParams();
@@ -1330,6 +1136,10 @@ export function buildAnomalyFleetDispatchUrl(
     }
   }
 
+  if (typeof holdTime === 'number' && holdTime > 0) {
+    params.set('holdtime', String(holdTime));
+  }
+
   return `https://${host}/game/index.php?${params.toString()}`;
 }
 
@@ -1341,7 +1151,8 @@ export function buildAnomalyFleetDispatchUrl(
 export function dispatchFleetToAnomaly(
   coords: { galaxy?: number; system?: number; position?: number },
   shipIdOrShips: number | Record<number, number>,
-  amount?: number
+  amount?: number,
+  holdTime?: number
 ): void {
   const shipsMap: Record<number, number> = {};
 
@@ -1376,6 +1187,7 @@ export function dispatchFleetToAnomaly(
         ships: shipsMap,
         shipId: primaryShipId,
         amount: primaryAmount,
+        ...(typeof holdTime === 'number' && holdTime > 0 ? { holdTime } : {}),
         timestamp: Date.now(),
       })
     );
@@ -1383,7 +1195,7 @@ export function dispatchFleetToAnomaly(
     console.debug('[OGameNexus Orion] Failed to set auto fleet sessionStorage:', err);
   }
 
-  const targetUrl = buildAnomalyFleetDispatchUrl(coords, shipsMap);
+  const targetUrl = buildAnomalyFleetDispatchUrl(coords, shipsMap, undefined, holdTime);
   window.location.href = targetUrl;
 }
 
@@ -1392,9 +1204,10 @@ export function dispatchFleetToAnomaly(
  */
 export function dispatchMultiFleetToAnomaly(
   coords: { galaxy?: number; system?: number; position?: number },
-  ships: Record<number, number>
+  ships: Record<number, number>,
+  holdTime?: number
 ): void {
-  dispatchFleetToAnomaly(coords, ships);
+  dispatchFleetToAnomaly(coords, ships, undefined, holdTime);
 }
 
 /**
@@ -1410,26 +1223,18 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
   }
   if (!missionId) return null;
 
-  // 1. Mission Name parsing
-  let rawName = el.querySelector('.missionDetailsTitle .missionNameText')?.textContent?.trim() ||
-                el.querySelector('.missionDetailsTitle input.missionNameInput')?.getAttribute('value')?.trim() ||
-                el.querySelector('.missionRouteLabels .routeLabelCell:nth-child(2) .nodeLabel')?.textContent?.trim() ||
-                el.querySelector('.missionNameText')?.textContent?.trim() ||
-                '';
+  // 1. Mission Name parsing: check title selectors first, only fall back to route label if non-generic
+  const titleCandidates = [
+    el.querySelector('.missionDetailsTitle .missionNameText')?.textContent?.trim(),
+    el.querySelector('.missionDetailsTitle input.missionNameInput')?.getAttribute('value')?.trim(),
+    el.querySelector('.missionNameText')?.textContent?.trim(),
+    el.querySelector('.missionRouteLabels .routeLabelCell:nth-child(2) .nodeLabel')?.textContent?.trim(),
+  ].filter((v): v is string => Boolean(v));
 
-  const isGenericOrMissingName = !rawName ||
-    rawName.toLowerCase() === 'unknown mission' ||
-    rawName.toLowerCase() === 'anomaly mission' ||
-    rawName.toLowerCase() === 'collected anomaly mission';
-
-  if (isGenericOrMissingName) {
-    const routeDestName = el.querySelector('.missionRouteLabels .routeLabelCell:nth-child(2) .nodeLabel')?.textContent?.trim();
-    if (routeDestName && routeDestName.toLowerCase() !== 'anomaly mission' && routeDestName.toLowerCase() !== 'unknown mission') {
-      rawName = routeDestName;
-    } else {
-      rawName = 'Anomaly Mission';
-    }
-  }
+  let rawName =
+    titleCandidates.find((c) => Boolean(resolveCanonicalOrionMissionName(c))) ||
+    titleCandidates.find((c) => !isGenericOrionMissionName(c)) ||
+    'Anomaly Mission';
 
   // 2. Subtitle Tag Inspection (PvE vs PvP, Combat vs Delivery)
   // Gameforge renders text in subtitle icons: <span class="scannerResultTypeIcon pve titleTypeIcon">PvE</span>
@@ -1437,7 +1242,7 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
   // then treat .delivery as Delivery and any non-PvP/PvE .pvp/.combat badge as Combat (works in all languages!).
   const subtitleSpans = el.querySelectorAll<HTMLElement>('.missionDetailsSubtitle .titleTypeIcon, .missionDetailsSubtitle .scannerResultTypeIcon');
   let environment: 'pve' | 'pvp' = 'pve';
-  let category: 'combat' | 'delivery' = 'delivery';
+  let category: 'delivery' | 'combat' | 'other' = 'other';
   let foundCategoryInSubtitle = false;
   let foundEnvInSubtitle = false;
 
@@ -1564,15 +1369,37 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
     hasPremiumItem: extras.hasPremiumItem,
   });
 
+  const isCompletedCard = !!el.querySelector('.missionCompleted');
+  const completedTimerEl = el.querySelector<HTMLElement>('.missionCompletedTimer, [id^="rewardTimer_"]');
+  const despawnSeconds = completedTimerEl ? parseInt(completedTimerEl.getAttribute('data-seconds') || '0', 10) : undefined;
+
+  let completionLithiumCost: number | undefined;
+  const completedCost = el.querySelector('.missionCompletedCost');
+  if (completedCost) {
+    const rawCompletedCost =
+      completedCost.getAttribute('data-tooltip-title') ||
+      completedCost.querySelector('[data-tooltip-title]')?.getAttribute('data-tooltip-title') ||
+      completedCost.getAttribute('title') ||
+      completedCost.textContent;
+    const match = rawCompletedCost?.match(/costs?:\s*([\d.,' \u00A0\u202F]+(?:\s*(?:mrd|mld|bn|mio|mln|mn|k|m|b)\.?)?)/i) ||
+                  rawCompletedCost?.match(/([\d.,' \u00A0\u202F]+(?:\s*(?:mrd|mld|bn|mio|mln|mn|k|m|b)\.?)?)/i);
+    const val = parseOgameAmount(match ? match[1] : rawCompletedCost);
+    if (val > 0) completionLithiumCost = val;
+  }
+
   const totalPossibleMsu = budget.totalEffectiveMsu;
   const shipBudgetMsu = budget.shipBudgetMsu;
   const missionRewardsMsu = hasActiveWonRewards ? rewards.msu : totalPossibleMsu;
 
   // Standard OGame MSU: 1 M : 1.5 C : 3.0 D (3:2:1 standard)
   let efficiencyRatio = 0;
-  if (hasActiveWonRewards && collectCost > 0 && rewards.msu > 0) {
-    // If completed wave rewards are waiting with an active claim cost, measure exact yield of this batch
-    const rawRatio = rewards.msu / collectCost;
+  const effectiveWonLithiumCost = collectCost > 0
+    ? collectCost
+    : (isCompletedCard ? (completionLithiumCost || totalLithiumCost) : 0);
+
+  if (hasActiveWonRewards && effectiveWonLithiumCost > 0 && rewards.msu > 0) {
+    // Completed wave(s) or completed card with won rewards: measure exact yield (won MSU / claim Lithium)
+    const rawRatio = rewards.msu / effectiveWonLithiumCost;
     if (isFinite(rawRatio) && rawRatio >= 0.05 && rawRatio <= 1000.0) {
       efficiencyRatio = rawRatio;
     }
@@ -1593,20 +1420,6 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
   const system = targetCoords.system;
   const position = targetCoords.position;
 
-  const isCompletedCard = !!el.querySelector('.missionCompleted');
-  const completedTimerEl = el.querySelector<HTMLElement>('.missionCompletedTimer, [id^="rewardTimer_"]');
-  const despawnSeconds = completedTimerEl ? parseInt(completedTimerEl.getAttribute('data-seconds') || '0', 10) : undefined;
-
-  let completionLithiumCost: number | undefined;
-  const completedCost = el.querySelector('.missionCompletedCost');
-  if (completedCost) {
-    const match = completedCost.textContent?.match(/costs:\s*([\d,.]+)/i) || completedCost.textContent?.match(/([\d,.]+)/);
-    if (match) {
-      const val = parseOgameAmount(match[1]);
-      if (val > 0) completionLithiumCost = val;
-    }
-  }
-
   return {
     id: missionId,
     name: rawName,
@@ -1616,7 +1429,7 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
     environment,
     currentWave: isCompletedCard ? totalWaves : currentWave,
     totalWaves,
-    lithiumCost: hasActiveWonRewards && collectCost > 0 ? collectCost : totalLithiumCost,
+    lithiumCost: hasActiveWonRewards && effectiveWonLithiumCost > 0 ? effectiveWonLithiumCost : totalLithiumCost,
     rewardsMsu: missionRewardsMsu,
     totalPossibleMsu,
     shipBudgetMsu,
@@ -2283,15 +2096,9 @@ function extractMissionRewardDetails(el: HTMLElement, mission: OrionMissionData,
     // Specific Ships
     const techIcon = line.querySelector('technology-icon');
     if (techIcon) {
-      let matchedAttr = '';
-      let shipName = rawName || 'Ships';
-      for (const attr of Object.keys(ICON_ATTR_TO_SHIP)) {
-        if (techIcon.hasAttribute(attr)) {
-          matchedAttr = attr;
-          shipName = ICON_ATTR_TO_SHIP[attr];
-          break;
-        }
-      }
+      const resolvedIcon = resolveShipFromIconElement(line);
+      const matchedAttr = resolvedIcon?.iconAttr || '';
+      const shipName = resolvedIcon?.canonicalName || rawName || 'Ships';
       const key = `ship_${shipName}`;
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
@@ -2909,49 +2716,27 @@ function injectMissionRewardsSummary(el: HTMLElement, mission?: OrionMissionData
     if (amount <= 0) return;
 
     // 1. Raw Resources
-    const isMetal = line.querySelector('.metal, [class*="metal"]') !== null || nameText.includes('metal');
-    const isCrystal = line.querySelector('.crystal, [class*="crystal"]') !== null || nameText.includes('crystal');
-    const isDeut = line.querySelector('.deuterium, [class*="deuterium"]') !== null || nameText.includes('deut');
-
-    if (isMetal) {
+    const resourceType = resolveRewardResourceType(line, nameText);
+    if (resourceType === 'metal') {
       rawMetal += amount;
       return;
     }
-    if (isCrystal) {
+    if (resourceType === 'crystal') {
       rawCrystal += amount;
       return;
     }
-    if (isDeut) {
+    if (resourceType === 'deuterium') {
       rawDeut += amount;
       return;
     }
 
-    // 2. Ships (via technology-icon attribute or name)
-    let matchedShipName: string | null = null;
-    const techIcon = line.querySelector('technology-icon');
-    if (techIcon) {
-      for (const attr of Object.keys(ICON_ATTR_TO_SHIP)) {
-        if (techIcon.hasAttribute(attr)) {
-          matchedShipName = ICON_ATTR_TO_SHIP[attr];
-          break;
-        }
-      }
-    }
-    if (!matchedShipName && nameText) {
-      for (const shipKey of Object.keys(SHIP_COST_MAP)) {
-        if (nameText === shipKey || nameText.includes(shipKey) || shipKey.includes(nameText)) {
-          matchedShipName = shipKey;
-          break;
-        }
-      }
-    }
-
-    if (matchedShipName && SHIP_COST_MAP[matchedShipName]) {
-      const cost = SHIP_COST_MAP[matchedShipName];
-      shipMetal += cost.metal * amount;
-      shipCrystal += cost.crystal * amount;
-      shipDeut += cost.deuterium * amount;
-      shipMsu += cost.msu * amount;
+    // 2. Ships (via technology-icon attribute/class or exact localized name)
+    const resolvedShip = resolveShipFromElement(line);
+    if (resolvedShip) {
+      shipMetal += resolvedShip.cost.metal * amount;
+      shipCrystal += resolvedShip.cost.crystal * amount;
+      shipDeut += resolvedShip.cost.deuterium * amount;
+      shipMsu += resolvedShip.msu * amount;
       return;
     }
 
@@ -3220,19 +3005,69 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
       // Only reconcile server delta if there is NO pending collect button (all completed waves collected)
       // and mission has unrecorded completed waves
       if (!hasCollectAction && serverCumul && serverCumul.totalMsu > 0) {
-        const recordedMsu = Array.from(uniqueWavesMap.values()).reduce((sum, w) => sum + (w.msuValue || 0), 0);
-        if (serverCumul.totalMsu > recordedMsu) {
+        const recordedWavesList = Array.from(uniqueWavesMap.values());
+        const recordedMsu = recordedWavesList.reduce((sum, w) => sum + (w.msuValue || 0), 0);
+        if (serverCumul.totalMsu > recordedMsu + 10) {
           const msuDelta = serverCumul.totalMsu - recordedMsu;
-          const waveNum = activeWave > 1 ? activeWave - 1 : 1;
-          if (!uniqueWavesMap.has(waveNum)) {
+          const recordedRawMetal = recordedWavesList.reduce((sum, w) => sum + (w.metal || 0), 0);
+          const recordedRawCrystal = recordedWavesList.reduce((sum, w) => sum + (w.crystal || 0), 0);
+          const recordedRawDeut = recordedWavesList.reduce((sum, w) => sum + (w.deuterium || 0), 0);
+          const recordedArtifacts = recordedWavesList.reduce((sum, w) => sum + (w.artifacts || 0), 0);
+          const recordedLfXp = recordedWavesList.reduce((sum, w) => sum + (w.lifeformXp || 0), 0);
+
+          const recordedShips: Record<string, number> = {};
+          recordedWavesList.forEach((w) => {
+            if (w.ships && typeof w.ships === 'object') {
+              Object.entries(w.ships).forEach(([sName, sCount]) => {
+                if (typeof sCount === 'number' && sCount > 0) {
+                  const canon = ICON_ATTR_TO_SHIP[getShipIconAttribute(sName)] || sName.toLowerCase().trim();
+                  recordedShips[canon] = (recordedShips[canon] || 0) + sCount;
+                }
+              });
+            }
+          });
+
+          const deltaShips: Record<string, number> = {};
+          if (serverCumul.ships && typeof serverCumul.ships === 'object') {
+            Object.entries(serverCumul.ships).forEach(([sName, sCount]) => {
+              if (typeof sCount === 'number' && sCount > 0) {
+                const canon = ICON_ATTR_TO_SHIP[getShipIconAttribute(sName)] || sName.toLowerCase().trim();
+                const diff = Math.max(0, sCount - (recordedShips[canon] || 0));
+                if (diff > 0) {
+                  deltaShips[canon] = (deltaShips[canon] || 0) + diff;
+                }
+              }
+            });
+          }
+
+          const deltaMetal = Math.max(0, serverCumul.rawMetal - recordedRawMetal);
+          const deltaCrystal = Math.max(0, serverCumul.rawCrystal - recordedRawCrystal);
+          const deltaDeut = Math.max(0, serverCumul.rawDeut - recordedRawDeut);
+          const deltaArtifacts = Math.max(0, serverCumul.artifacts - recordedArtifacts);
+          const deltaLfXp = Math.max(0, serverCumul.lifeformXp - recordedLfXp);
+          const hasMeaningfulDelta =
+            deltaMetal > 0 || deltaCrystal > 0 || deltaDeut > 0 ||
+            Object.keys(deltaShips).length > 0 || deltaArtifacts > 0 || deltaLfXp > 0;
+
+          let waveNum = isCompletedCard ? activeWave : (activeWave > 1 ? activeWave - 1 : 1);
+          if (uniqueWavesMap.has(waveNum) && isCompletedCard) {
+            for (let wn = resolvedTotalWaves; wn >= 1; wn--) {
+              if (!uniqueWavesMap.has(wn)) {
+                waveNum = wn;
+                break;
+              }
+            }
+          }
+
+          if (hasMeaningfulDelta && !uniqueWavesMap.has(waveNum)) {
             uniqueWavesMap.set(waveNum, {
               waveNumber: waveNum,
-              metal: Math.max(0, serverCumul.totalMetal - (existing.cumulativeRewards?.metal || 0)),
-              crystal: Math.max(0, serverCumul.totalCrystal - (existing.cumulativeRewards?.crystal || 0)),
-              deuterium: Math.max(0, serverCumul.totalDeut - (existing.cumulativeRewards?.deuterium || 0)),
-              ships: serverCumul.ships || {},
-              artifacts: Math.max(0, serverCumul.artifacts - (existing.cumulativeRewards?.artifacts || 0)),
-              lifeformXp: Math.max(0, serverCumul.lifeformXp - (existing.cumulativeRewards?.lifeformXp || 0)),
+              metal: deltaMetal,
+              crystal: deltaCrystal,
+              deuterium: deltaDeut,
+              ships: deltaShips,
+              artifacts: deltaArtifacts,
+              lifeformXp: deltaLfXp,
               lithiumCost: 0,
               msuValue: msuDelta,
               claimedAt: Math.floor(now / 1000),
@@ -3289,6 +3124,24 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
         resolvedName = existing.name || mission.name || 'Anomaly Mission';
       }
 
+      const isExistingKnownCombat =
+        existing.category === 'combat' ||
+        (existing.combatReportIds && existing.combatReportIds.length > 0) ||
+        (existing.fleetLossesMsu || 0) > 0;
+      let resolvedCategory: 'delivery' | 'combat' | 'other' = existing.category || 'other';
+      if (mission.category === 'combat') {
+        resolvedCategory = 'combat';
+      } else if (!isExistingKnownCombat && mission.category && mission.category !== 'other') {
+        resolvedCategory = mission.category;
+      } else if (isExistingKnownCombat) {
+        resolvedCategory = 'combat';
+      }
+
+      const hasServerCumulRewards = !!(
+        serverCumul &&
+        (serverCumul.totalMsu > 0 || serverCumul.artifacts > 0 || serverCumul.lifeformXp > 0)
+      );
+
       const updatedMission: AnomalyMission = {
         ...existing,
         playerId: (existing.playerId && existing.playerId !== 'unknown') ? existing.playerId : playerId,
@@ -3296,8 +3149,8 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
         name: resolvedName,
         level: mission.level || existing.level,
         stars: mission.stars || existing.stars,
-        category: (mission.category && mission.category !== 'other') ? mission.category : existing.category,
-        environment: mission.environment || existing.environment,
+        category: resolvedCategory,
+        environment: (isCompletedCard && isCandidateGeneric) ? existing.environment : (mission.environment || existing.environment),
         coords: coords || existing.coords,
         originCoords: originCoords || existing.originCoords,
         originName: originName || existing.originName,
@@ -3314,14 +3167,14 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
         totalClaimedMsu,
         debrisHarvests: existing.debrisHarvests,
         totalDebrisHarvestedMsu: existing.totalDebrisHarvestedMsu,
-        cumulativeRewards: serverCumul ? {
-          metal: serverCumul.totalMetal,
-          crystal: serverCumul.totalCrystal,
-          deuterium: serverCumul.totalDeut,
-          ships: serverCumul.ships,
-          artifacts: serverCumul.artifacts,
-          lifeformXp: serverCumul.lifeformXp,
-          msu: serverCumul.totalMsu
+        cumulativeRewards: hasServerCumulRewards ? {
+          metal: serverCumul!.rawMetal,
+          crystal: serverCumul!.rawCrystal,
+          deuterium: serverCumul!.rawDeut,
+          ships: serverCumul!.ships,
+          artifacts: serverCumul!.artifacts,
+          lifeformXp: serverCumul!.lifeformXp,
+          msu: serverCumul!.totalMsu
         } : existing.cumulativeRewards,
         netProfitMsu,
         msuPerLithium
@@ -3329,6 +3182,10 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
       await db.anomalyMissions.put(updatedMission);
       notifyBackgroundMissionSync(updatedMission);
     } else {
+      const hasServerCumulRewards = !!(
+        serverCumul &&
+        (serverCumul.totalMsu > 0 || serverCumul.artifacts > 0 || serverCumul.lifeformXp > 0)
+      );
       const newMission: AnomalyMission = {
         id: missionId,
         playerId: String(playerId),
@@ -3353,14 +3210,14 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
         waves: [],
         totalClaimedLithium: 0,
         totalClaimedMsu: serverCumul?.totalMsu || 0,
-        cumulativeRewards: serverCumul ? {
-          metal: serverCumul.totalMetal,
-          crystal: serverCumul.totalCrystal,
-          deuterium: serverCumul.totalDeut,
-          ships: serverCumul.ships,
-          artifacts: serverCumul.artifacts,
-          lifeformXp: serverCumul.lifeformXp,
-          msu: serverCumul.totalMsu
+        cumulativeRewards: hasServerCumulRewards ? {
+          metal: serverCumul!.rawMetal,
+          crystal: serverCumul!.rawCrystal,
+          deuterium: serverCumul!.rawDeut,
+          ships: serverCumul!.ships,
+          artifacts: serverCumul!.artifacts,
+          lifeformXp: serverCumul!.lifeformXp,
+          msu: serverCumul!.totalMsu
         } : undefined,
         combatReportIds: [],
         fleetLossesMsu: 0,
@@ -3393,6 +3250,131 @@ function notifyBackgroundMissionSync(mission: AnomalyMission): void {
 }
 
 /**
+ * Pending wave-claim context for matching OGame's #errorBoxNotify Lithium cashback popup.
+ */
+let pendingCashbackClaim: {
+  missionId: string;
+  playerId: string;
+  universe: string;
+  armedAt: number;
+} | null = null;
+let cashbackObserverInstalled = false;
+let lastCashbackSig = '';
+let lastCashbackTs = 0;
+
+function extractLithiumCashbackAmount(headText: string, contentText: string): number {
+  const combined = `${headText} ${contentText}`.toLowerCase();
+  const locaLi = (getOrionLoca('LOCA_ALL_LITHIUM') || '').trim().toLowerCase();
+  const hasLithiumWord =
+    (locaLi.length >= 3 && combined.includes(locaLi)) ||
+    /\b(lithium|litio|l[ií]tio|lityum|lit)\b/i.test(combined) ||
+    combined.includes('λίθιο') ||
+    combined.includes('λιθιο') ||
+    combined.includes('литий') ||
+    combined.includes('лития');
+
+  if (!hasLithiumWord) return 0;
+
+  // Cashback message ends with ": <formatted integer>" (e.g. "... remains of the anomaly: 170,018").
+  // Requiring the number at the very end avoids false matches on error alerts like "You need 50,000 more Lithium".
+  const trailingMatch =
+    contentText.match(/:\s*([\d.,\s\u00A0\u202F]+)\s*[!.]?\s*$/) ||
+    contentText.match(/(\d[\d.,\s\u00A0\u202F]{2,})\s*[!.]?\s*$/);
+  if (!trailingMatch) return 0;
+
+  const amount = parseExactOgameInt(trailingMatch[1]);
+  return amount > 0 ? amount : 0;
+}
+
+function isCashbackBoxVisible(box: HTMLElement): boolean {
+  const style = window.getComputedStyle(box);
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  const dialog = box.closest<HTMLElement>('.ui-dialog');
+  if (dialog) {
+    const dialogStyle = window.getComputedStyle(dialog);
+    if (dialogStyle.display === 'none' || dialogStyle.visibility === 'hidden') return false;
+  }
+  return box.getClientRects().length > 0;
+}
+
+function tryCaptureLithiumCashbackPopup(): void {
+  const box = document.getElementById('errorBoxNotify');
+  if (box && !isCashbackBoxVisible(box)) {
+    delete box.dataset.nexusCashbackCaptured;
+    return;
+  }
+
+  const claim = pendingCashbackClaim;
+  if (!claim) return;
+  if (Date.now() - claim.armedAt > 15_000) {
+    pendingCashbackClaim = null;
+    return;
+  }
+
+  if (!box) return;
+
+  const headText = document.getElementById('errorBoxNotifyHead')?.textContent?.trim() || '';
+  const contentText = document.getElementById('errorBoxNotifyContent')?.textContent?.trim() || '';
+  if (!contentText) return;
+  if (box.dataset.nexusCashbackCaptured === contentText) return;
+
+  const amount = extractLithiumCashbackAmount(headText, contentText);
+  if (amount <= 0) return;
+
+  const sig = `${claim.missionId}:${amount}`;
+  const now = Date.now();
+  if (sig === lastCashbackSig && now - lastCashbackTs < 10_000) {
+    pendingCashbackClaim = null;
+    return;
+  }
+
+  box.dataset.nexusCashbackCaptured = contentText;
+  lastCashbackSig = sig;
+  lastCashbackTs = now;
+  pendingCashbackClaim = null;
+
+  if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime.sendMessage) {
+    try {
+      chrome.runtime.sendMessage(
+        {
+          type: 'ADD_ANOMALY_CASHBACK',
+          data: {
+            missionId: claim.missionId,
+            amount,
+            playerId: claim.playerId,
+            universe: claim.universe,
+          },
+        },
+        () => {
+          void chrome.runtime?.lastError;
+        }
+      );
+    } catch {}
+  }
+}
+
+function installCashbackObserver(): void {
+  if (cashbackObserverInstalled || typeof document === 'undefined' || !document.body) return;
+  cashbackObserverInstalled = true;
+
+  const observer = new MutationObserver(() => {
+    const box = document.getElementById('errorBoxNotify');
+    if (box && !isCashbackBoxVisible(box)) {
+      delete box.dataset.nexusCashbackCaptured;
+    }
+    if (pendingCashbackClaim) {
+      tryCaptureLithiumCashbackPopup();
+    }
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style', 'class'],
+  });
+}
+
+/**
  * Attaches click listener to Collect Rewards Accept button to record claimed wave receipts.
  */
 function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string): void {
@@ -3411,6 +3393,15 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
 
   confirmBtn.addEventListener('click', async () => {
     try {
+      const armedPid = document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content')?.trim() || '';
+      const armedUni = document.querySelector('meta[name="ogame-universe"]')?.getAttribute('content')?.trim() || '';
+      pendingCashbackClaim = {
+        missionId,
+        playerId: armedPid,
+        universe: armedUni,
+        armedAt: Date.now(),
+      };
+
       const waveRows = overlay.querySelectorAll<HTMLElement>('.collectWaveList .collectWaveRow');
       const receipts: AnomalyWaveReceipt[] = [];
 
@@ -3593,7 +3584,8 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
         const grossTotal = totalClaimedMsu + debrisMsu;
         const fleetLossesMsu = existing.fleetLossesMsu || 0;
         const netProfitMsu = grossTotal - fleetLossesMsu;
-        const msuPerLithium = totalClaimedLithium > 0 ? grossTotal / totalClaimedLithium : 0;
+        const netClaimedLithium = Math.max(0, totalClaimedLithium - (existing.cashbackLithium || 0));
+        const msuPerLithium = netClaimedLithium > 0 ? grossTotal / netClaimedLithium : 0;
 
         const maxClaimedWave = waves.length > 0 ? Math.max(...waves.map((w) => w.waveNumber)) : 0;
         const resolvedTotalWaves = Math.max(
@@ -3609,7 +3601,7 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
         const totalArtifacts = waves.reduce((sum, w) => sum + (w.artifacts || 0), 0);
         const totalLifeformXp = waves.reduce((sum, w) => sum + (w.lifeformXp || 0), 0);
 
-        const allClaimedShips: Record<string, number> = { ...(existing.cumulativeRewards?.ships || {}) };
+        const allClaimedShips: Record<string, number> = {};
         waves.forEach((w) => {
           if (w.ships && typeof w.ships === 'object') {
             Object.entries(w.ships).forEach(([sName, sCount]) => {
@@ -3957,6 +3949,7 @@ async function injectMissionsRemainingLithiumBar(
 export async function initOrionMissionEnhancer(): Promise<void> {
   if (!isExtensionStillValid()) return;
   initOrionNativeTooltipEngine();
+  installCashbackObserver();
   const collectOverlay = document.querySelector<HTMLElement>('.orionCollectRewards');
   if (collectOverlay) {
     enhanceCollectRewardsOverlay(collectOverlay);
@@ -4088,7 +4081,8 @@ export async function initOrionMissionEnhancer(): Promise<void> {
               ...m,
               status: 'completed',
               currentWave: totalWaves,
-              updatedAt: Date.now()
+              // Preserve historical timestamp so reconciling disappeared prior-day missions doesn't pull them into today
+              updatedAt: m.updatedAt || m.createdAt || Date.now()
             };
             await db.anomalyMissions.put(updated);
             notifyBackgroundMissionSync(updated);
@@ -7620,6 +7614,7 @@ export function handleOrionAutoFleetDispatch(): void {
     if (win._ogNexusOrionFleetDispatchInProgress) return;
 
     const shipsToFill: Record<number, number> = {};
+    let desiredHoldTime = 0;
 
     // 1. Check sessionStorage payload
     const raw = sessionStorage.getItem('ognexus_orion_auto_fleet');
@@ -7628,6 +7623,9 @@ export function handleOrionAutoFleetDispatch(): void {
         const payload = JSON.parse(raw);
         const now = Date.now();
         if (payload && now - payload.timestamp <= 60000) {
+          if (typeof payload.holdTime === 'number' && payload.holdTime > 0) {
+            desiredHoldTime = payload.holdTime;
+          }
           if (payload.ships && typeof payload.ships === 'object') {
             for (const [sId, amt] of Object.entries(payload.ships)) {
               const sid = parseInt(sId, 10);
@@ -7649,10 +7647,13 @@ export function handleOrionAutoFleetDispatch(): void {
       sessionStorage.removeItem('ognexus_orion_auto_fleet');
     }
 
-    // 2. Check URL search parameters (e.g. am203=2536 or am215=1000&am207=500)
+    // 2. Check URL search parameters (e.g. am203=2536 or am215=1000&am207=500&holdtime=4)
     const urlParams = new URLSearchParams(window.location.search);
     for (const [key, val] of urlParams.entries()) {
-      if (key.startsWith('am')) {
+      if (key === 'holdtime' && !desiredHoldTime) {
+        const ht = parseInt(val, 10);
+        if (!isNaN(ht) && ht > 0) desiredHoldTime = ht;
+      } else if (key.startsWith('am')) {
         const sid = parseInt(key.slice(2), 10);
         const amt = parseInt(val, 10);
         if (!isNaN(sid) && !isNaN(amt) && amt > 0) {
@@ -7660,6 +7661,34 @@ export function handleOrionAutoFleetDispatch(): void {
             shipsToFill[sid] = amt;
           }
         }
+      }
+    }
+
+    if (desiredHoldTime > 0 && !win._ogNexusOrionHoldTimeScheduled) {
+      win._ogNexusOrionHoldTimeScheduled = true;
+      let holdApplied = false;
+      const tryApplyHoldTime = (): boolean => {
+        if (holdApplied) return true;
+        const fleet2 = document.getElementById('fleet2');
+        if (!fleet2 || window.getComputedStyle(fleet2).display === 'none') return false;
+        const holdSelect = fleet2.querySelector('#holdingtime, select[name="holdingtime"], #holdtimeline select');
+        if (!holdSelect) return false;
+        holdApplied = true;
+        window.dispatchEvent(new CustomEvent('ogame-nexus-set-hold-time', { detail: { holdTime: desiredHoldTime } }));
+        return true;
+      };
+      if (!tryApplyHoldTime() && document.body) {
+        const holdObserver = new MutationObserver(() => {
+          if (tryApplyHoldTime()) {
+            holdObserver.disconnect();
+          }
+        });
+        holdObserver.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'class'],
+        });
       }
     }
 
@@ -7738,7 +7767,7 @@ export function handleOrionAutoFleetDispatch(): void {
           const url = new URL(window.location.href);
           let cleaned = false;
           for (const k of Array.from(url.searchParams.keys())) {
-            if (k.startsWith('am')) {
+            if (k.startsWith('am') || k === 'holdtime') {
               url.searchParams.delete(k);
               cleaned = true;
             }

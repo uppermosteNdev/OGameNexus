@@ -9,6 +9,11 @@
       "binding": "DB",
       "database_name": "nexus-overwatch-db",
       "database_id": "18ae658e-4c06-4391-aff2-a8ae99d41b1e"
+    },
+    {
+      "binding": "SYNC_DB",
+      "database_name": "nexus-cloud-sync-db",
+      "database_id": "6337323f-1c5c-419b-b6b6-8d8783fa315f"
     }
   ],
   "r2_buckets": [
@@ -19,12 +24,48 @@
   ],
   "vars": {
     "ENVIRONMENT": "production",
+    // Set to "true" to re-enable Ally Overwatch, Personal Vault, and background universe/galaxy sync crons
+    "OVERWATCH_ENABLED": "false",
     // Set to "true" once the updated extension (sending HMAC + X-TopFlop-Token) is live
-    "STRICT_TOPFLOP_AUTH": "false"
-    // Secrets (SERVER_PEPPER, LEGACY_SERVER_PEPPER, EXTENSION_SECRET, MASTER_ADMIN_SECRET)
-    // must be set via `npx wrangler secret put <NAME>` (or in local `.dev.vars`, never committed).
+    "STRICT_TOPFLOP_AUTH": "false",
+    // Public Google OAuth 2.0 Web Client ID (client secret lives in Cloudflare Worker Secrets)
+    "GOOGLE_CLIENT_ID": "827037596104-kfqenf6ediif1p2dc5erta847hdmn5ep.apps.googleusercontent.com",
+    "CLOUD_SYNC_ENABLED": "true"
+    // Secrets (SERVER_PEPPER, LEGACY_SERVER_PEPPER, EXTENSION_SECRET, MASTER_ADMIN_SECRET,
+    // GOOGLE_CLIENT_SECRET, AUTH_TOKEN_PEPPER) must be set via `npx wrangler secret put <NAME>`.
   },
   "triggers": {
     "crons": ["*/5 * * * *"]
+  },
+  "unsafe": {
+    "bindings": [
+      {
+        "name": "SYNC_READ_LIMITER",
+        "type": "ratelimit",
+        "namespace_id": "2001",
+        "simple": {
+          "limit": 150,
+          "period": 60
+        }
+      },
+      {
+        "name": "SYNC_SNAPSHOT_LIMITER",
+        "type": "ratelimit",
+        "namespace_id": "2002",
+        "simple": {
+          "limit": 120,
+          "period": 60
+        }
+      },
+      {
+        "name": "AUTH_IP_LIMITER",
+        "type": "ratelimit",
+        "namespace_id": "2003",
+        "simple": {
+          "limit": 20,
+          "period": 60
+        }
+      }
+    ]
   }
 }

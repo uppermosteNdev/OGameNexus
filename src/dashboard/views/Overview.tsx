@@ -26,8 +26,10 @@ import {
     Check,
     Sliders,
     ArrowRightLeft,
-    ArrowRight
+    ArrowRight,
+    Cloud
 } from 'lucide-react';
+import { getLinkedAccount, CLOUD_AUTH_UPDATED_EVENT } from '../../utils/googleAuth';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
 import { SHIP_DATA } from '../../db/staticData';
@@ -884,6 +886,40 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
             return false;
         }
     });
+    const [isCloudBannerDismissed, setIsCloudBannerDismissed] = useState<boolean>(() => {
+        try {
+            return localStorage.getItem('ogame_nexus_cloud_sync_banner_dismissed') === '1';
+        } catch {
+            return false;
+        }
+    });
+    const [isCloudSignedIn, setIsCloudSignedIn] = useState<boolean>(true);
+
+    useEffect(() => {
+        let mounted = true;
+        const checkCloud = async () => {
+            try {
+                const acc = await getLinkedAccount();
+                if (mounted) setIsCloudSignedIn(Boolean(acc));
+            } catch {
+                if (mounted) setIsCloudSignedIn(false);
+            }
+        };
+        checkCloud();
+        const onAuthChange = () => { checkCloud(); };
+        window.addEventListener(CLOUD_AUTH_UPDATED_EVENT, onAuthChange);
+        return () => {
+            mounted = false;
+            window.removeEventListener(CLOUD_AUTH_UPDATED_EVENT, onAuthChange);
+        };
+    }, []);
+
+    const dismissCloudBanner = () => {
+        setIsCloudBannerDismissed(true);
+        try {
+            localStorage.setItem('ogame_nexus_cloud_sync_banner_dismissed', '1');
+        } catch {}
+    };
 
 
     return (
@@ -912,6 +948,116 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                    {!isCloudSignedIn && !isCloudBannerDismissed && (
+                        <div
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '14px',
+                                padding: '12px 16px',
+                                height: '100px',
+                                maxWidth: '470px',
+                                boxSizing: 'border-box',
+                                borderRadius: '20px',
+                                background: 'linear-gradient(135deg, rgba(6, 182, 212, 0.14) 0%, rgba(10, 18, 30, 0.88) 55%, rgba(6, 11, 20, 0.94) 100%)',
+                                border: '1px solid rgba(0, 242, 255, 0.28)',
+                                backdropFilter: 'blur(16px)',
+                                boxShadow: '0 10px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '11px', minWidth: 0 }}>
+                                <div
+                                    style={{
+                                        width: '34px',
+                                        height: '34px',
+                                        borderRadius: '10px',
+                                        background: 'rgba(0, 242, 255, 0.12)',
+                                        border: '1px solid rgba(0, 242, 255, 0.32)',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                        color: '#22d3ee',
+                                    }}
+                                >
+                                    <Cloud size={18} />
+                                </div>
+                                <div style={{ minWidth: 0 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                                        <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.01em', whiteSpace: 'nowrap' }}>
+                                            Nexus Cloud Sync
+                                        </span>
+                                        <span
+                                            style={{
+                                                fontSize: '0.62rem',
+                                                fontWeight: 800,
+                                                textTransform: 'uppercase',
+                                                letterSpacing: '0.06em',
+                                                padding: '1.5px 5.5px',
+                                                borderRadius: '5px',
+                                                background: 'rgba(34, 211, 238, 0.16)',
+                                                border: '1px solid rgba(34, 211, 238, 0.42)',
+                                                color: '#22d3ee',
+                                            }}
+                                        >
+                                            New
+                                        </span>
+                                    </div>
+                                    <div style={{ fontSize: '0.74rem', color: '#94a3b8', marginTop: '3px', lineHeight: 1.3 }}>
+                                        Sync your data automatically across all your devices.
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        try { localStorage.setItem('ogame_nexus_cloud_sync_pill_seen', '1'); } catch {}
+                                        onSelect && onSelect('settings');
+                                    }}
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '5px',
+                                        padding: '7px 11px',
+                                        borderRadius: '8px',
+                                        background: 'linear-gradient(135deg, #06b6d4 0%, #0284c7 100%)',
+                                        border: '1px solid rgba(103, 232, 249, 0.5)',
+                                        color: '#ffffff',
+                                        fontSize: '0.74rem',
+                                        fontWeight: 800,
+                                        cursor: 'pointer',
+                                        whiteSpace: 'nowrap',
+                                    }}
+                                >
+                                    <span>Enable</span>
+                                    <ArrowRight size={13} />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={dismissCloudBanner}
+                                    title="Dismiss"
+                                    aria-label="Dismiss Cloud Sync banner"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        width: '28px',
+                                        height: '28px',
+                                        borderRadius: '8px',
+                                        background: 'rgba(255, 255, 255, 0.04)',
+                                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                                        color: '#94a3b8',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    <X size={14} />
+                                </button>
+                            </div>
+                        </div>
+                    )}
                     {activeAccount && (
                         <motion.div
                             onMouseEnter={() => setIsDonateHovered(true)}

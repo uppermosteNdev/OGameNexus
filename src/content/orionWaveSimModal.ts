@@ -30,6 +30,40 @@ import { NexuSimEngine } from '../utils/combatSim/engine';
 import { FleetParty, ServerSettings } from '../utils/combatSim/types';
 import { UNITS } from '../utils/combatSim/constants';
 import { dispatchMultiFleetToAnomaly } from './orion';
+import { parseLocalizedDurationHours } from '../i18n/orionMissions';
+
+const HOLD_TIME_OPTIONS = [1, 2, 4, 8, 16, 32] as const;
+
+function parseWaveDurationHours(wave: AnomalyCombatWave): number {
+  if (typeof wave.arrivalSeconds === 'number' && wave.arrivalSeconds > 0) {
+    return wave.arrivalSeconds / 3600;
+  }
+  const raw = (wave.arrivalFormatted || '').trim();
+  if (!raw) return 0;
+  const hmsMatch = raw.match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
+  if (hmsMatch) {
+    return (
+      parseInt(hmsMatch[1], 10) +
+      parseInt(hmsMatch[2], 10) / 60 +
+      parseInt(hmsMatch[3], 10) / 3600
+    );
+  }
+  return parseLocalizedDurationHours(raw);
+}
+
+const HOLD_TIME_SAFETY_BUFFER_HOURS = 1 / 60; // 1-minute safety buffer
+
+function computeRecommendedHoldTime(
+  waves: AnomalyCombatWave[],
+  selectedWaveNumbers: Set<number>,
+  flightHours = 0
+): number {
+  const totalHours = waves
+    .filter((w) => selectedWaveNumbers.has(w.waveNumber))
+    .reduce((sum, w) => sum + parseWaveDurationHours(w), 0);
+  const netHours = Math.max(0, totalHours - Math.max(0, flightHours) + HOLD_TIME_SAFETY_BUFFER_HOURS);
+  return HOLD_TIME_OPTIONS.find((h) => h > netHours) ?? 32;
+}
 
 /**
  * Universal metadata map for all potential enemy wave units
@@ -584,6 +618,87 @@ export async function openAnomalyWaveSimModal(
   let activeSimWaveNumber = -1;
   let simulatedResults: WaveSimResult[] = [];
   let latestSummary: MultiWaveSimulationSummary | null = null;
+  const computeActiveFlightSeconds = (): number => {
+    const activeOrigin = planetsList.find((p) => p.id === activePlanetId) || planetsList[0];
+    const originMatch = activeOrigin?.coords?.match(/(\d+):(\d+):(\d+)/);
+    if (!originMatch || !missionData.galaxy || !missionData.system || !missionData.position) return 0;
+
+    const originCoords = {
+      galaxy: parseInt(originMatch[1], 10),
+      system: parseInt(originMatch[2], 10),
+      position: parseInt(originMatch[3], 10),
+    };
+    const targetCoords = {
+      galaxy: missionData.galaxy,
+      system: missionData.system,
+      position: missionData.position,
+    };
+
+    const perShipSpeed: Record<number, number> = {};
+    for (const [sid, details] of Object.entries(lfBonuses.byShipId)) {
+      if (details && details.speed > 0) {
+        perShipSpeed[Number(sid)] = details.speed;
+      }
+    }
+
+    const flightServerSettings: ServerSettings = {
+      universeSpeedWar: 1,
+      debrisFactor: 0.3,
+      debrisFactorDef: 0,
+      deuteriumInDebris: true,
+      repairFactor: 0.7,
+      lifeforms: true,
+      rapidFire: true,
+      galaxies: profile.galaxies || 9,
+      systems: profile.systems || 499,
+      donutGalaxy: profile.donutGalaxy,
+      donutSystem: profile.donutSystem,
+      combatDebrisFieldLimit: 0.25,
+      speedFleetHolding: profile.speedFleetHolding || 1,
+    };
+
+    const flightParty: FleetParty = {
+      id: 0,
+      name: 'Player',
+      coords: originCoords,
+      units: { ...activeWarships },
+      playerClass: profile.playerClass,
+      allianceClass: profile.allianceClass || 0,
+      techs: {
+        weapons: profile.weapons,
+        shielding: profile.shielding,
+        armour: profile.armour,
+        combustion: profile.combustion,
+        impulse: profile.impulse,
+        hyperspace: profile.hyperspaceDrive,
+        hyperspaceTech: profile.hyperspaceTech,
+      },
+      spaceDock: 0,
+      nanoRepairBots: 0,
+      engineer: false,
+      lifeformBonuses: {
+        globalWeapon: 0,
+        globalShield: 0,
+        globalArmour: 0,
+        perShipWeapon: {},
+        perShipShield: {},
+        perShipArmour: {},
+        perShipSpeed,
+      },
+    };
+
+    const distance = NexuSimEngine.calculateDistance(originCoords, targetCoords, flightServerSettings);
+    const slowestSpeed = NexuSimEngine.calculateSlowestSpeed(flightParty, flightServerSettings);
+    if (!distance || slowestSpeed <= 0) return 0;
+
+    return NexuSimEngine.calculateFlightDuration(
+      distance,
+      slowestSpeed,
+      100,
+      profile.speedFleetHolding || 1
+    );
+  };
+
   // All waves selected by default when opening the modal
   const selectedWaveNumbers = new Set<number>(waves.map((w) => w.waveNumber));
 
@@ -1534,7 +1649,8 @@ export async function openAnomalyWaveSimModal(
         position: missionData.position
       };
 
-      dispatchMultiFleetToAnomaly(targetCoords, selectedShips);
+      const chosenHoldTime = computeRecommendedHoldTime(waves, selectedWaveNumbers, computeActiveFlightSeconds() / 3600);
+      dispatchMultiFleetToAnomaly(targetCoords, selectedShips, chosenHoldTime);
     });
   };
 

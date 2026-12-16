@@ -450,6 +450,7 @@ const CostsPlanner: React.FC = () => {
         [strPid]
     ) || [];
 
+    const activeUniverse = activeAccount?.universe;
     const combatReports = useLiveQuery(
         async () => {
             if (!strPid) return [];
@@ -457,14 +458,14 @@ const CostsPlanner: React.FC = () => {
             const pidVariants: any[] = [strPid];
             if (!isNaN(numPid) && String(numPid) === strPid) pidVariants.push(numPid);
             const userCR = await db.combatReports.where('playerId').anyOf(pidVariants).toArray();
-            if (userCR.length > 0) return userCR;
-            const all = await db.combatReports.toArray();
-            return all.filter(c => String(c.playerId) === strPid);
+            const rows = userCR.length > 0
+                ? userCR
+                : (await db.combatReports.toArray()).filter(c => String(c.playerId) === strPid);
+            return activeUniverse ? rows.filter(c => !c.universe || isSameUniverse(c.universe, activeUniverse)) : rows;
         },
-        [strPid]
+        [strPid, activeUniverse]
     ) || [];
 
-    const activeUniverse = activeAccount?.universe;
     const debrisHarvests = useLiveQuery(
         async () => {
             if (!strPid) return await db.debrisHarvests.toArray();

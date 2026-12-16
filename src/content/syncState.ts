@@ -53,10 +53,13 @@ function isStorageAvailable(): boolean {
  * by reading OGame's live `.OGameClock` wall clock (works accurately in any community/timezone).
  * Adds a 30s safety margin past midnight so the server has already rolled over the daily offer.
  */
-export function computeNextServerMidnightMs(nowMs = Date.now(), doc: Document = document): number {
+export function computeNextServerMidnightMs(
+  nowMs = Date.now(),
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined
+): number {
   const SAFETY_BUFFER_SEC = 30;
   try {
-    const clockEl = doc.querySelector('.OGameClock');
+    const clockEl = doc?.querySelector('.OGameClock');
     const clockText = clockEl?.textContent || '';
     const match = clockText.match(/(\d{1,2}):(\d{2}):(\d{2})/);
     if (match) {
@@ -77,6 +80,46 @@ export function computeNextServerMidnightMs(nowMs = Date.now(), doc: Document = 
   const d = new Date(nowMs);
   const nextUtcMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, SAFETY_BUFFER_SEC);
   return nextUtcMidnight;
+}
+
+/**
+ * Computes the next Import/Export reset timestamp (ms).
+ * When an intraday multi-offer window message includes a future server time (e.g. "12:00"),
+ * computes that exact upcoming server time from `.OGameClock`; otherwise falls back to next server midnight.
+ */
+export function computeNextImportExportResetMs(
+  resetHintText?: string | null,
+  nowMs = Date.now(),
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined
+): number {
+  const SAFETY_BUFFER_SEC = 30;
+  try {
+    if (resetHintText) {
+      const hintMatch = resetHintText.match(/\b(\d{1,2})[:h](\d{2})\b/i);
+      const clockText = doc?.querySelector('.OGameClock')?.textContent || '';
+      const clockMatch = clockText.match(/(\d{1,2}):(\d{2}):(\d{2})/);
+      if (hintMatch && clockMatch) {
+        const targetH = parseInt(hintMatch[1], 10);
+        const targetM = parseInt(hintMatch[2], 10);
+        const curH = parseInt(clockMatch[1], 10);
+        const curM = parseInt(clockMatch[2], 10);
+        const curS = parseInt(clockMatch[3], 10);
+        if (
+          targetH >= 0 && targetH < 24 && targetM >= 0 && targetM < 60 &&
+          curH >= 0 && curH < 24 && curM >= 0 && curM < 60 && curS >= 0 && curS < 60
+        ) {
+          const elapsedSec = curH * 3600 + curM * 60 + curS;
+          const targetSec = targetH * 3600 + targetM * 60;
+          if (targetSec > elapsedSec + 60) {
+            return nowMs + (targetSec - elapsedSec + SAFETY_BUFFER_SEC) * 1000;
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall back to server midnight
+  }
+  return computeNextServerMidnightMs(nowMs, doc);
 }
 
 export async function getLoginSyncState(universe: string, playerId: string): Promise<NexusLoginSyncState> {

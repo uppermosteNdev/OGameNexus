@@ -275,7 +275,7 @@ export const nl: LocaleTranslations = {
     },
     "changelog": {
         "title": "Systeem geüpdatet",
-        "versionBadge": "v1.3.4",
+        "versionBadge": "v1.3.5",
         "telemetryReport": "OGAME NEXUS COMMANDODEK TELEMETRIERAPPORT",
         "dataPreservedNotice": "Je planeetconfiguraties, verzamelde telemetrie en trackinggeschiedenis zijn veilig bewaard tijdens deze update.",
         "acknowledge": "Begrepen",

@@ -292,8 +292,12 @@ function fetchAssistantData(playerId: string, retries = 2): Promise<{
 }> {
   return new Promise((resolve) => {
     if (typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime.sendMessage) {
+      const universe =
+        typeof document !== 'undefined'
+          ? document.querySelector("meta[name='ogame-universe']")?.getAttribute('content') || window.location.hostname
+          : '';
       try {
-        chrome.runtime.sendMessage({ type: "GET_ASSISTANT_DATA", playerId }, (res) => {
+        chrome.runtime.sendMessage({ type: "GET_ASSISTANT_DATA", playerId, universe }, (res) => {
           if (chrome.runtime.lastError) {
             const err = chrome.runtime.lastError;
             const msg = err?.message || '';
@@ -989,15 +993,49 @@ function isSameDay(t1: number, t2: number): boolean {
          d1.getDate() === d2.getDate();
 }
 
-async function evaluateImportExport(account: Account, settings: AssistantSettings): Promise<AssistantNotification[]> {
+export async function evaluateImportExport(
+  account: Account,
+  _settings?: AssistantSettings,
+  explicitStorageInfo?: ImportExportInfo | null
+): Promise<AssistantNotification[]> {
   const results: AssistantNotification[] = [];
-  let info = account.importExport;
+  const activePid = String(
+    account.playerId && account.playerId !== 'unknown'
+      ? account.playerId
+      : (typeof document !== 'undefined'
+          ? document.querySelector("meta[name='ogame-player-id']")?.getAttribute('content') || ''
+          : '')
+  ).trim();
+  const rawUni =
+    account.universe ||
+    (typeof document !== 'undefined'
+      ? document.querySelector("meta[name='ogame-universe']")?.getAttribute('content') || window.location.hostname
+      : '');
+  const activeUni = rawUni ? cleanUniverseId(rawUni) : '';
 
-  if (!info) {
-    info = (await getStoredImportExportInfo(account.playerId, account.universe)) || undefined;
+  const isScopedToActive = (candidate: ImportExportInfo | null | undefined): candidate is ImportExportInfo => {
+    if (!candidate) return false;
+    if (activeUni && candidate.universe && cleanUniverseId(candidate.universe) !== activeUni) return false;
+    if (activePid && candidate.playerId && String(candidate.playerId).trim() !== activePid) return false;
+    return true;
+  };
+
+  // Only accept account.importExport when the account itself matches the active universe
+  const accountMatchesUni = !activeUni || !account.universe || cleanUniverseId(account.universe) === activeUni;
+  const accInfo = accountMatchesUni && isScopedToActive(account.importExport) ? account.importExport : undefined;
+  const rawStoredInfo =
+    explicitStorageInfo !== undefined
+      ? explicitStorageInfo
+      : await getStoredImportExportInfo(activePid || undefined, activeUni || undefined);
+  const storedInfo = isScopedToActive(rawStoredInfo) ? rawStoredInfo : undefined;
+
+  // Prefer whichever valid snapshot has the newer lastUpdated timestamp so stale DB data never shadows a live claim
+  let info: ImportExportInfo | undefined = storedInfo;
+  if (accInfo && (!storedInfo || (accInfo.lastUpdated || 0) > (storedInfo.lastUpdated || 0))) {
+    info = accInfo;
   }
 
-  // Prefer server-midnight nextResetAt when recorded; fallback to local same-day check for legacy entries
+  // Prefer server-midnight / intraday nextResetAt when recorded; fallback to local same-day check for legacy entries
   const now = Date.now();
   let isAvailable = true;
   const isCurrentResetWindow = info
@@ -1005,15 +1043,16 @@ async function evaluateImportExport(account: Account, settings: AssistantSetting
     : false;
 
   if (info && isCurrentResetWindow) {
-    // If recorded for the current server day: available if not bought or if more offers remain
-    isAvailable = (!info.hasBought && !info.gotItem) || (info.offersLeft !== undefined && info.offersLeft > 0);
+    // Available unless already both bought AND taken (offersLeft is remaining DM swaps, not unclaimed containers)
+    isAvailable = !(Boolean(info.hasBought) && Boolean(info.gotItem));
   }
 
   if (isAvailable) {
     const id = 'import_export_daily';
-    const priceFormatted = info?.price ? formatNumber(info.price) : '';
+    const awaitingClaim = Boolean(isCurrentResetWindow && info?.hasBought && !info?.gotItem);
+    const priceFormatted = !awaitingClaim && isCurrentResetWindow && info?.price ? formatNumber(info.price) : '';
     const priceText = priceFormatted ? ` (Price: ${priceFormatted} resources)` : '';
-    const itemTitle = info?.name && info.name.trim() !== '' ? ` [${info.name}]` : '';
+    const itemTitle = isCurrentResetWindow && info?.name && info.name.trim() !== '' ? ` [${info.name}]` : '';
 
     results.push({
       id,
@@ -1025,13 +1064,19 @@ async function evaluateImportExport(account: Account, settings: AssistantSetting
       icon: '📦',
       iconTooltip: 'Import / Export Mystery Container',
       badgeText: 'INTEL',
-      title: `Import/Export Container Ready${itemTitle}`,
-      message: `Today's mystery container is ready at the Import/Export Trader${itemTitle}${priceText}. Claim today's booster item now!`,
-      shortMessage: priceFormatted ? `Mystery Container (${priceFormatted})!` : 'Mystery Container ready!',
+      title: awaitingClaim ? `Import/Export Item Unclaimed${itemTitle}` : `Import/Export Container Ready${itemTitle}`,
+      message: awaitingClaim
+        ? `You already paid for today's Import/Export item${itemTitle} — open the Trader to click Take item!`
+        : `Today's mystery container is ready at the Import/Export Trader${itemTitle}${priceText}. Claim today's booster item now!`,
+      shortMessage: awaitingClaim
+        ? 'Claim Import/Export item!'
+        : priceFormatted
+        ? `Mystery Container (${priceFormatted})!`
+        : 'Mystery Container ready!',
       timestamp: Date.now(),
       actionLabel: 'Open Import/Export',
       actionUrl: `/game/index.php?page=ingame&component=trader&action=importexport`,
-      meta: info
+      meta: isCurrentResetWindow ? info : undefined
     });
   }
 
@@ -1780,7 +1825,10 @@ function evaluateCrawlerDeficit(planets: Planet[], account: Account, settings: A
     const mineCapacity = Math.floor(totalMineLevels * crawlerFactor);
     const capCrawlers = bonusPerCrawler > 0 ? Math.ceil(0.50 / bonusPerCrawler) : mineCapacity;
     const maxCrawlers = Math.min(mineCapacity, capCrawlers);
-    const currentCrawlers = Number(p.ships?.[217] ?? (p.ships as any)?.[`217`] ?? p.crawlers ?? 0);
+    const currentCrawlers = Math.max(
+      Number(p.ships?.[217] ?? (p.ships as any)?.['217'] ?? 0),
+      Number(p.crawlers ?? 0)
+    );
 
     if (currentCrawlers < maxCrawlers) {
       const missing = maxCrawlers - currentCrawlers;

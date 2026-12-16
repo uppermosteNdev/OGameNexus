@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { SHIP_DATA } from '../db/staticData';
 import { calculateEmpireProduction } from './amortizationCalc';
+import { evaluatePlayerCombatOutcome } from './anomalyCombat';
+import { stripLegacyBakedShipCosts } from './orionShipResolver';
 
 export interface EmpireYieldConfig {
     includeMines: boolean;
@@ -192,6 +194,9 @@ export function calculateTotalEmpireDailyYield(params: {
     const mMultiplier = 1;
     const cMultiplier = rates.metal / rates.crystal;
     const dMultiplier = rates.metal / rates.deuterium;
+    const ownedPlanetCoords = (planets || [])
+        .map((p: any) => String(p?.coords || '').replace(/[\[\]]/g, '').trim())
+        .filter(Boolean);
 
     // 1. Mine production (24h)
     let totalMetalHourly = 0;
@@ -272,13 +277,29 @@ export function calculateTotalEmpireDailyYield(params: {
                 }
             }
         });
+
+        combatReports.forEach(c => {
+            if (!c?.isAnomaly && !c?.anomalyId && (c?.isExpedition || String(c?.coords || '').trim().endsWith(':16')) && c.timestamp >= last7Days) {
+                const ev = evaluatePlayerCombatOutcome(
+                    c,
+                    activeAccount?.playerId,
+                    activeAccount?.playerName,
+                    ownedPlanetCoords,
+                    rates
+                );
+                expRes7dMetal -= ev.playerLossesMetal;
+                expRes7dCrystal -= ev.playerLossesCrystal;
+                expRes7dDeut -= ev.playerLossesDeuterium;
+                expRes7dMSU -= ev.playerLossesMsu;
+            }
+        });
     }
 
-    const expResDailyMSU = expRes7dMSU / expDaysTracked;
-    const expShipDailyMSU = expShip7dMSU / expDaysTracked;
-    const expDailyMetal = expRes7dMetal / expDaysTracked;
-    const expDailyCrystal = expRes7dCrystal / expDaysTracked;
-    const expDailyDeut = expRes7dDeut / expDaysTracked;
+    const expResDailyMSU = Math.max(0, expRes7dMSU / expDaysTracked);
+    const expShipDailyMSU = Math.max(0, expShip7dMSU / expDaysTracked);
+    const expDailyMetal = Math.max(0, expRes7dMetal / expDaysTracked);
+    const expDailyCrystal = Math.max(0, expRes7dCrystal / expDaysTracked);
+    const expDailyDeut = Math.max(0, expRes7dDeut / expDaysTracked);
 
     // 3. Anomaly Resources & Missions (Last 7 Days)
     let anomaly7dMSU = 0;
@@ -315,13 +336,18 @@ export function calculateTotalEmpireDailyYield(params: {
                 uniqueWaves.forEach(w => {
                     const waveTs = w.claimedAt ? (w.claimedAt > 1e11 ? w.claimedAt / 1000 : w.claimedAt) : mTs;
                     if (waveTs >= last7Days) {
-                        const met = Number(w.metal) || 0;
-                        const cry = Number(w.crystal) || 0;
-                        const deut = Number(w.deuterium) || 0;
-                        anomaly7dMetal += met;
-                        anomaly7dCrystal += cry;
-                        anomaly7dDeut += deut;
-                        anomaly7dMSU += (met * mMultiplier) + (cry * cMultiplier) + (deut * dMultiplier);
+                        const cleanRes = stripLegacyBakedShipCosts(
+                            Number(w.metal) || 0,
+                            Number(w.crystal) || 0,
+                            Number(w.deuterium) || 0,
+                            Number(w.msuValue) || 0,
+                            w.ships,
+                            w.claimMethod === 'server_reconciliation'
+                        );
+                        anomaly7dMetal += cleanRes.metal;
+                        anomaly7dCrystal += cleanRes.crystal;
+                        anomaly7dDeut += cleanRes.deuterium;
+                        anomaly7dMSU += (cleanRes.metal * mMultiplier) + (cleanRes.crystal * cMultiplier) + (cleanRes.deuterium * dMultiplier);
 
                         if (w.ships && typeof w.ships === 'object') {
                             Object.entries(w.ships).forEach(([shipKey, count]: [string, any]) => {
@@ -343,13 +369,18 @@ export function calculateTotalEmpireDailyYield(params: {
                     }
                 });
             } else if (m.cumulativeRewards && mTs >= last7Days) {
-                const met = Number(m.cumulativeRewards.metal) || 0;
-                const cry = Number(m.cumulativeRewards.crystal) || 0;
-                const deut = Number(m.cumulativeRewards.deuterium) || 0;
-                anomaly7dMetal += met;
-                anomaly7dCrystal += cry;
-                anomaly7dDeut += deut;
-                anomaly7dMSU += (met * mMultiplier) + (cry * cMultiplier) + (deut * dMultiplier);
+                const cleanRes = stripLegacyBakedShipCosts(
+                    Number(m.cumulativeRewards.metal) || 0,
+                    Number(m.cumulativeRewards.crystal) || 0,
+                    Number(m.cumulativeRewards.deuterium) || 0,
+                    Number(m.cumulativeRewards.msu) || Number(m.totalClaimedMsu) || 0,
+                    m.cumulativeRewards.ships,
+                    true
+                );
+                anomaly7dMetal += cleanRes.metal;
+                anomaly7dCrystal += cleanRes.crystal;
+                anomaly7dDeut += cleanRes.deuterium;
+                anomaly7dMSU += (cleanRes.metal * mMultiplier) + (cleanRes.crystal * cMultiplier) + (cleanRes.deuterium * dMultiplier);
 
                 if (m.cumulativeRewards.ships && typeof m.cumulativeRewards.ships === 'object') {
                     Object.entries(m.cumulativeRewards.ships).forEach(([shipKey, count]: [string, any]) => {
@@ -386,41 +417,64 @@ export function calculateTotalEmpireDailyYield(params: {
                 });
             }
         });
+
+        combatReports.forEach(c => {
+            if ((c?.isAnomaly || c?.anomalyId) && c.timestamp >= last7Days) {
+                const ev = evaluatePlayerCombatOutcome(
+                    c,
+                    activeAccount?.playerId,
+                    activeAccount?.playerName,
+                    ownedPlanetCoords,
+                    rates
+                );
+                anomaly7dMetal -= ev.playerLossesMetal;
+                anomaly7dCrystal -= ev.playerLossesCrystal;
+                anomaly7dDeut -= ev.playerLossesDeuterium;
+                anomaly7dMSU -= ev.playerLossesMsu;
+            }
+        });
     }
 
-    const anomalyDailyMSU = anomaly7dMSU / anomalyDaysTracked;
-    const anomalyDailyMetal = anomaly7dMetal / anomalyDaysTracked;
-    const anomalyDailyCrystal = anomaly7dCrystal / anomalyDaysTracked;
-    const anomalyDailyDeut = anomaly7dDeut / anomalyDaysTracked;
+    const anomalyDailyMSU = Math.max(0, anomaly7dMSU / anomalyDaysTracked);
+    const anomalyDailyMetal = Math.max(0, anomaly7dMetal / anomalyDaysTracked);
+    const anomalyDailyCrystal = Math.max(0, anomaly7dCrystal / anomalyDaysTracked);
+    const anomalyDailyDeut = Math.max(0, anomaly7dDeut / anomalyDaysTracked);
 
-    // 4. Combat Loot (Last 7 Days)
+    // 4. Combat Profits (Last 7 Days - won player attacks only, net of attacker losses, floored at 0)
     let combat7dMSU = 0;
     let combat7dMetal = 0;
     let combat7dCrystal = 0;
     let combat7dDeut = 0;
     let combatDaysTracked = 7;
-    if (combatReports.length > 0) {
-        const validTimestamps = combatReports.map(c => c.timestamp).filter(t => typeof t === 'number' && !isNaN(t) && t > 0);
+    const regularCombats = combatReports.filter(
+        c => c && !c.isAnomaly && !c.anomalyId && !c.isExpedition && !String(c.coords || '').trim().endsWith(':16')
+    );
+    if (regularCombats.length > 0) {
+        const validTimestamps = regularCombats.map(c => c.timestamp).filter(t => typeof t === 'number' && !isNaN(t) && t > 0);
         const minTimestamp = validTimestamps.length > 0 ? Math.min(...validTimestamps) : nowSec;
         combatDaysTracked = Math.min(7, Math.max(1, Math.ceil((nowSec - minTimestamp) / 86400)));
 
-        const recentCombats = combatReports.filter(c => c.timestamp >= last7Days && c.winner === 'attacker');
+        const recentCombats = regularCombats.filter(c => c.timestamp >= last7Days);
         recentCombats.forEach(c => {
-            if (c.loot) {
-                const m = c.loot.metal || 0;
-                const cr = c.loot.crystal || 0;
-                const d = c.loot.deuterium || 0;
-                combat7dMetal += m;
-                combat7dCrystal += cr;
-                combat7dDeut += d;
-                combat7dMSU += (m * mMultiplier) + (cr * cMultiplier) + (d * dMultiplier);
+            const ev = evaluatePlayerCombatOutcome(
+                c,
+                activeAccount?.playerId,
+                activeAccount?.playerName,
+                ownedPlanetCoords,
+                rates
+            );
+            if (ev.playerSide === 'attacker' && ev.playerOutcome === 'win' && ev.netMsu > 0) {
+                combat7dMetal += ev.netMetal;
+                combat7dCrystal += ev.netCrystal;
+                combat7dDeut += ev.netDeuterium;
+                combat7dMSU += ev.netMsu;
             }
         });
     }
-    const combatDailyMSU = combat7dMSU / combatDaysTracked;
-    const combatDailyMetal = combat7dMetal / combatDaysTracked;
-    const combatDailyCrystal = combat7dCrystal / combatDaysTracked;
-    const combatDailyDeut = combat7dDeut / combatDaysTracked;
+    const combatDailyMSU = Math.max(0, combat7dMSU / combatDaysTracked);
+    const combatDailyMetal = Math.max(0, combat7dMetal / combatDaysTracked);
+    const combatDailyCrystal = Math.max(0, combat7dCrystal / combatDaysTracked);
+    const combatDailyDeut = Math.max(0, combat7dDeut / combatDaysTracked);
 
     // 5. Debris Harvests (Last 7 Days)
     let debris7dMSU = 0;

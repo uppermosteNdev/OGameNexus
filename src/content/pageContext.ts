@@ -22,6 +22,46 @@ window.addEventListener('ogame-nexus-settings-updated', (e: any) => {
     } catch (err) {}
 });
 
+window.addEventListener('ogame-nexus-set-hold-time', (e: any) => {
+    try {
+        const requested = Number(e?.detail?.holdTime || 0);
+        if (!(requested > 0)) return;
+
+        const select = document.querySelector<HTMLSelectElement>(
+            '#fleet2 #holdingtime, #fleet2 select[name="holdingtime"], #holdtimeline select'
+        );
+        if (!select) return;
+
+        const options = Array.from(select.options)
+            .map((o) => parseInt(o.value, 10))
+            .filter((n) => !isNaN(n) && n > 0)
+            .sort((a, b) => a - b);
+
+        let chosen = requested;
+        if (options.length > 0) {
+            chosen = options.find((n) => n >= requested) ?? options[options.length - 1];
+        }
+
+        select.value = String(chosen);
+
+        const dropdownLabel =
+            select.closest('#holdtimeline, .selectWrapper, td, li')?.querySelector<HTMLElement>('.dropdown a') ||
+            document.querySelector<HTMLElement>('#fleet2 #holdtimeline .dropdown a');
+        if (dropdownLabel) {
+            dropdownLabel.textContent = String(chosen);
+        }
+
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+
+        const fd = (window as any).fleetDispatcher;
+        if (fd) {
+            fd.holdingTime = chosen;
+            if (typeof fd.updateHoldingTime === 'function') fd.updateHoldingTime();
+            if (typeof fd.refresh === 'function') fd.refresh();
+        }
+    } catch (err) {}
+});
+
 function getActiveSubtabId(msgMgr?: any): string {
     const activeSubtabEl = document.querySelector('div.innerTabItem.active[data-subtab-id]');
     if (activeSubtabEl) {
@@ -256,6 +296,12 @@ const ORION_LOCA_KEYS = [
     'LOCA_ALL_LEVEL',
     'LOCA_ALL_LITHIUM',
     'LOCA_ALL_COST',
+    'LOCA_ALL_SHIPS',
+    'LOCA_ALL_FLEETS',
+    'LOCA_ALL_ARRIVAL',
+    'LOCA_ORION_ARRIVAL_TIME',
+    'LOCA_ORION_FLEET',
+    'LOCA_ORION_WORK_COL_FLEET',
     'LOCA_ORION_WAVE',
     'LOCA_ORION_NO_REWARDS',
     'LOCA_ORION_NO_REWARDS_AVAILABLE',
@@ -264,6 +310,9 @@ const ORION_LOCA_KEYS = [
     'LOCA_ORION_COLLECT_REWARDS',
     'LOCA_ORION_REWARD_TYPE_SPECIES_EXPERIENCE',
     'LOCA_ALL_LIFEFORM_ARTIFACTS',
+    'LOCA_TECH_WEAPONSTECHNOLOGY_NAME',
+    'LOCA_TECH_SHIELDINGTECHNOLOGY_NAME',
+    'LOCA_TECH_ARMOURTECHNOLOGY_NAME',
 ];
 
 function publishGameLocaleBridge() {

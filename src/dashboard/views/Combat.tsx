@@ -42,6 +42,26 @@ import {
     ZoomOut
 } from 'lucide-react';
 import { SHIP_DATA, RESEARCH_DATA, DEFENCE_DATA } from '../../db/staticData';
+import { evaluatePlayerCombatOutcome, type PlayerCombatEvaluation } from '../../utils/anomalyCombat';
+import { isSameUniverse } from '../../utils/universe';
+
+interface EvaluatedCombatEntry {
+    ev: PlayerCombatEvaluation;
+    harvestedDebrisMetal: number;
+    harvestedDebrisCrystal: number;
+    harvestedDebrisDeuterium: number;
+    harvestedDebrisMsu: number;
+    profitMsu: number;
+}
+
+const normalizeCombatCoords = (coords?: string): string =>
+    String(coords || '').replace(/[\[\]]/g, '').trim();
+
+const toSecTimestamp = (ts: any): number => {
+    const n = Number(ts) || 0;
+    if (n <= 0) return 0;
+    return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
+};
 
 // --- Constants ---
 const THEME_CRIMSON = '#ef4444';
@@ -106,7 +126,61 @@ export const getDefenderName = (cr: any): string => {
 const Combat: React.FC = () => {
     const account = useLiveQuery(() => db.accounts.orderBy('lastSeen').reverse().first());
     const combatReports = useLiveQuery(
-        () => account ? db.combatReports.where('playerId').equals(account.playerId).toArray() : [],
+        async () => {
+            if (!account) return [];
+            const rows = await db.combatReports.where('playerId').equals(account.playerId).toArray();
+            return rows.filter(c => !c.universe || isSameUniverse(c.universe, account.universe));
+        },
+        [account]
+    ) || [];
+
+    const planets = useLiveQuery(
+        () => account ? db.planets.where('playerId').equals(account.playerId).toArray() : [],
+        [account]
+    ) || [];
+
+    const anomalyMissions = useLiveQuery(
+        () => account ? db.anomalyMissions.where('playerId').equals(account.playerId).toArray() : [],
+        [account]
+    ) || [];
+
+    const anomalyEnvById = useMemo(() => {
+        const envMap = new Map<string, string>();
+        anomalyMissions.forEach((m: any) => {
+            if (m?.id && m?.environment) {
+                envMap.set(String(m.id), String(m.environment).toLowerCase());
+            }
+        });
+        return envMap;
+    }, [anomalyMissions]);
+
+    const debrisHarvests = useLiveQuery(
+        async () => {
+            if (!account) return [];
+            const strPid = String(account.playerId || '').trim();
+            const numPid = Number(strPid);
+            const pidVariants: any[] = [strPid];
+            if (!isNaN(numPid) && String(numPid) === strPid) {
+                pidVariants.push(numPid);
+            }
+
+            let harvests = await db.debrisHarvests
+                .where('playerId')
+                .anyOf(pidVariants)
+                .toArray();
+
+            if (harvests.length === 0) {
+                const all = await db.debrisHarvests.toArray();
+                harvests = all.filter(d => !d.playerId || String(d.playerId).trim() === strPid);
+            }
+
+            const cleanAccUni = account.universe
+                ? String(account.universe).replace(/^https?:\/\//i, '').split('/')[0].toLowerCase()
+                : '';
+            return cleanAccUni
+                ? harvests.filter(d => !d.universe || String(d.universe).replace(/^https?:\/\//i, '').split('/')[0].toLowerCase() === cleanAccUni)
+                : harvests;
+        },
         [account]
     ) || [];
 
@@ -159,15 +233,25 @@ const Combat: React.FC = () => {
         loadFromChrome();
     }, []);
 
-    // Filter reports based on active mode
+    // Filter reports based on active mode (PvE includes :16 expeditions + PvE Orion anomaly battles)
     const filteredReports = useMemo(() => {
         return combatReports.filter(cr => {
-            const isExp = cr.isExpedition || (cr.coords ? cr.coords.trim().endsWith(':16') : false);
-            if (filterMode === 'pvp') return !isExp;
-            if (filterMode === 'pve') return isExp;
+            const isExp = Boolean(cr.isExpedition || (cr.coords ? cr.coords.trim().endsWith(':16') : false));
+            let isPveAnomaly = false;
+            if (cr.isAnomaly || cr.anomalyId) {
+                const env = cr.anomalyId ? anomalyEnvById.get(String(cr.anomalyId)) : undefined;
+                if (env === 'pvp') {
+                    isPveAnomaly = false;
+                } else {
+                    isPveAnomaly = true;
+                }
+            }
+            const isPve = isExp || isPveAnomaly;
+            if (filterMode === 'pvp') return !isPve;
+            if (filterMode === 'pve') return isPve;
             return true;
         });
-    }, [combatReports, filterMode]);
+    }, [combatReports, anomalyEnvById, filterMode]);
 
 
 
@@ -180,6 +264,89 @@ const Combat: React.FC = () => {
     const dMultiplier = rates.metal / rates.deuterium;
 
     const playerName = account?.playerName || 'YOU';
+    const ownedPlanetCoords = useMemo(
+        () => Array.from(new Set(planets.map((p: any) => normalizeCombatCoords(p?.coords)).filter(Boolean))),
+        [planets]
+    );
+
+    // Evaluate all combat reports from active player's perspective + attribute attested debris harvests once
+    const evalByReport = useMemo(() => {
+        const map = new Map<any, EvaluatedCombatEntry>();
+        if (combatReports.length === 0) return map;
+
+        const sortedReports = [...combatReports].sort((a, b) => toSecTimestamp(a.timestamp) - toSecTimestamp(b.timestamp));
+        const reportsByCoords = new Map<string, any[]>();
+
+        sortedReports.forEach(cr => {
+            const ev = evaluatePlayerCombatOutcome(
+                cr,
+                account?.playerId,
+                playerName,
+                ownedPlanetCoords,
+                rates
+            );
+            const entry: EvaluatedCombatEntry = {
+                ev,
+                harvestedDebrisMetal: 0,
+                harvestedDebrisCrystal: 0,
+                harvestedDebrisDeuterium: 0,
+                harvestedDebrisMsu: 0,
+                profitMsu: ev.netMsu
+            };
+            map.set(cr, entry);
+
+            const key = normalizeCombatCoords(cr.coords);
+            if (key) {
+                const list = reportsByCoords.get(key) || [];
+                list.push(cr);
+                reportsByCoords.set(key, list);
+            }
+        });
+
+        const sortedHarvests = [...debrisHarvests].sort((a, b) => toSecTimestamp(a.timestamp) - toSecTimestamp(b.timestamp));
+        sortedHarvests.forEach(dh => {
+            const key = normalizeCombatCoords(dh.coords);
+            const candidates = key ? reportsByCoords.get(key) : undefined;
+            if (!candidates || candidates.length === 0) return;
+
+            const dhTs = toSecTimestamp(dh.timestamp);
+            if (dhTs <= 0) return;
+
+            let matchedReport: any = null;
+            let fallbackReport: any = null;
+            for (let i = candidates.length - 1; i >= 0; i--) {
+                const cr = candidates[i];
+                const crTs = toSecTimestamp(cr.timestamp);
+                if (crTs <= dhTs + 5 && dhTs - crTs <= 7 * 86400) {
+                    if (!fallbackReport) fallbackReport = cr;
+                    const gen = cr.debris || {};
+                    if ((gen.metal || 0) + (gen.crystal || 0) + (gen.deuterium || 0) > 0) {
+                        matchedReport = cr;
+                        break;
+                    }
+                }
+            }
+            const targetReport = matchedReport || fallbackReport;
+            if (!targetReport) return;
+
+            const entry = map.get(targetReport);
+            if (!entry) return;
+            const res: any = dh.recycledResources || {};
+            entry.harvestedDebrisMetal += res.metal || 0;
+            entry.harvestedDebrisCrystal += res.crystal || 0;
+            entry.harvestedDebrisDeuterium += res.deuterium || 0;
+        });
+
+        map.forEach(entry => {
+            entry.harvestedDebrisMsu =
+                (entry.harvestedDebrisMetal * mMultiplier) +
+                (entry.harvestedDebrisCrystal * cMultiplier) +
+                (entry.harvestedDebrisDeuterium * dMultiplier);
+            entry.profitMsu = entry.ev.netMsu + entry.harvestedDebrisMsu;
+        });
+
+        return map;
+    }, [combatReports, debrisHarvests, account?.playerId, playerName, ownedPlanetCoords, rates, mMultiplier, cMultiplier, dMultiplier]);
 
     const getWinnerName = (cr: any) => {
         if (cr.winner === 'none') return 'NONE';
@@ -326,12 +493,9 @@ const Combat: React.FC = () => {
         combatReports.forEach(cr => {
             const parsed = parseCoords(cr.coords);
             if (!parsed) return;
-            const loot = cr.loot || { metal: 0, crystal: 0, deuterium: 0 };
-            const lMSU = (loot.metal * mMultiplier) + (loot.crystal * cMultiplier) + (loot.deuterium * dMultiplier);
-            const debris = cr.debris || { metal: 0, crystal: 0, deuterium: 0 };
-            const dMSU = (debris.metal * mMultiplier) + (debris.crystal * cMultiplier) + (debris.deuterium * dMultiplier);
-            const profit = lMSU + dMSU - (cr.attackerLosses || 0);
-            
+            const entry = evalByReport.get(cr);
+            const profit = entry ? entry.profitMsu : 0;
+
             galaxyProfits[parsed.galaxy] = (galaxyProfits[parsed.galaxy] || 0) + profit;
         });
 
@@ -346,7 +510,7 @@ const Combat: React.FC = () => {
         });
         
         setActiveGalaxy(bestGalaxy);
-    }, [combatReports, activeGalaxy, mMultiplier, cMultiplier, dMultiplier]);
+    }, [combatReports, evalByReport, activeGalaxy]);
 
     // Reset zoom when galaxy or systemsCount changes
     useEffect(() => {
@@ -377,20 +541,17 @@ const Combat: React.FC = () => {
             if (parsed.system < 1 || parsed.system > systemsCount) return;
 
             const sysIdx = parsed.system - 1;
-            const loot = cr.loot || { metal: 0, crystal: 0, deuterium: 0 };
-            const lMSU = (loot.metal * mMultiplier) + (loot.crystal * cMultiplier) + (loot.deuterium * dMultiplier);
-            const debris = cr.debris || { metal: 0, crystal: 0, deuterium: 0 };
-            const dMSU = (debris.metal * mMultiplier) + (debris.crystal * cMultiplier) + (debris.deuterium * dMultiplier);
-            const profit = lMSU + dMSU - (cr.attackerLosses || 0);
+            const entry = evalByReport.get(cr);
+            if (!entry) return;
 
-            systems[sysIdx].profit += profit;
+            systems[sysIdx].profit += entry.profitMsu;
             systems[sysIdx].battlesCount += 1;
-            systems[sysIdx].loot += lMSU + dMSU;
-            systems[sysIdx].losses += cr.attackerLosses || 0;
+            systems[sysIdx].loot += entry.ev.signedLootMsu + entry.harvestedDebrisMsu;
+            systems[sysIdx].losses += entry.ev.playerLossesMsu;
         });
 
         return systems;
-    }, [filteredReports, activeGalaxy, systemsCount, mMultiplier, cMultiplier, dMultiplier]);
+    }, [filteredReports, evalByReport, activeGalaxy, systemsCount]);
 
     const { maxProfit, maxLoss } = useMemo(() => {
         let maxP = 0;
@@ -823,28 +984,35 @@ const Combat: React.FC = () => {
         let wins = 0;
         let losses = 0;
         let draws = 0;
+        let totalLootMetal = 0;
+        let totalLootCrystal = 0;
+        let totalLootDeuterium = 0;
         let totalLootMSU = 0;
         let totalDebrisMSU = 0;
+        let totalHarvestedDebrisMSU = 0;
         let totalAttackerLosses = 0;
         let totalDefenderLosses = 0;
         let totalHonor = 0;
-        let moons = 0;
 
         filteredReports.forEach(cr => {
-            if (cr.winner === 'attacker') wins++;
-            else if (cr.winner === 'defender') losses++;
+            const entry = evalByReport.get(cr);
+            const ev = entry?.ev;
+            if (ev?.playerOutcome === 'win') wins++;
+            else if (ev?.playerOutcome === 'loss') losses++;
             else draws++;
 
-            const loot = cr.loot || { metal: 0, crystal: 0, deuterium: 0 };
-            const lMSU = (loot.metal * mMultiplier) + (loot.crystal * cMultiplier) + (loot.deuterium * dMultiplier);
-            totalLootMSU += lMSU;
+            totalLootMetal += ev ? ev.signedLootMetal : 0;
+            totalLootCrystal += ev ? ev.signedLootCrystal : 0;
+            totalLootDeuterium += ev ? ev.signedLootDeuterium : 0;
+            totalLootMSU += ev ? ev.signedLootMsu : 0;
 
             const debris = cr.debris || { metal: 0, crystal: 0, deuterium: 0 };
             const dMSU = (debris.metal * mMultiplier) + (debris.crystal * cMultiplier) + (debris.deuterium * dMultiplier);
             totalDebrisMSU += dMSU;
+            totalHarvestedDebrisMSU += entry ? entry.harvestedDebrisMsu : 0;
 
-            totalAttackerLosses += cr.attackerLosses || 0;
-            totalDefenderLosses += cr.defenderLosses || 0;
+            totalAttackerLosses += ev ? ev.playerLossesMsu : 0;
+            totalDefenderLosses += ev ? ev.enemyDestroyedMsu : 0;
             totalHonor += cr.honor || 0;
             if (cr.moonChance && cr.moonChance > 0) {
                 // We don't necessarily know if it was created from the scraper yet, but we have the chance
@@ -852,14 +1020,16 @@ const Combat: React.FC = () => {
         });
 
         const winRate = ((wins / total) * 100).toFixed(1);
-        const profit = totalLootMSU + totalDebrisMSU - totalAttackerLosses;
+        const profit = totalLootMSU + totalHarvestedDebrisMSU - totalAttackerLosses;
 
         return {
             total, wins, losses, draws, winRate,
-            totalLootMSU, totalDebrisMSU, totalAttackerLosses, totalDefenderLosses,
+            totalLootMetal, totalLootCrystal, totalLootDeuterium,
+            totalLootMSU, totalDebrisMSU, totalHarvestedDebrisMSU,
+            totalAttackerLosses, totalDefenderLosses,
             totalHonor, profit
         };
-    }, [filteredReports, mMultiplier, cMultiplier, dMultiplier]);
+    }, [filteredReports, evalByReport, mMultiplier, cMultiplier, dMultiplier]);
 
     // --- Chart Data ---
     const outcomesPieData = useMemo(() => {
@@ -876,16 +1046,11 @@ const Combat: React.FC = () => {
         filteredReports.forEach(cr => {
             const dateKey = toLocaleDateKey(new Date(cr.timestamp * 1000));
             if (!dataMap[dateKey]) dataMap[dateKey] = { attacker: 0, defender: 0, profit: 0 };
-            
-            dataMap[dateKey].attacker += cr.attackerLosses || 0;
-            dataMap[dateKey].defender += cr.defenderLosses || 0;
-            
-            const loot = cr.loot || { metal: 0, crystal: 0, deuterium: 0 };
-            const lMSU = (loot.metal * mMultiplier) + (loot.crystal * cMultiplier) + (loot.deuterium * dMultiplier);
-            const debris = cr.debris || { metal: 0, crystal: 0, deuterium: 0 };
-            const dMSU = (debris.metal * mMultiplier) + (debris.crystal * cMultiplier) + (debris.deuterium * dMultiplier);
-            
-            dataMap[dateKey].profit += (lMSU + dMSU - (cr.attackerLosses || 0));
+
+            const entry = evalByReport.get(cr);
+            dataMap[dateKey].attacker += entry ? entry.ev.playerLossesMsu : 0;
+            dataMap[dateKey].defender += entry ? entry.ev.enemyDestroyedMsu : 0;
+            dataMap[dateKey].profit += entry ? entry.profitMsu : 0;
         });
 
         const results = [];
@@ -901,7 +1066,7 @@ const Combat: React.FC = () => {
             });
         }
         return results;
-    }, [filteredReports, mMultiplier, cMultiplier, dMultiplier]);
+    }, [filteredReports, evalByReport]);
 
     const zoneActivity = useMemo(() => {
         const zones: Record<string, number> = {};
@@ -1117,7 +1282,7 @@ const Combat: React.FC = () => {
                                     {stats.profit >= 0 ? '+' : ''}{formatYAxis(stats.profit)}
                                 </div>
                                 <div style={{ marginTop: '12px', fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)' }}>
-                                    Revenue - Attacker Losses
+                                    Net Loot + Harvested Debris - Your Losses
                                 </div>
                             </div>
 
@@ -1557,22 +1722,22 @@ const Combat: React.FC = () => {
                                         </thead>
                                         <tbody>
                                             {recentCombats.map((cr, idx) => {
-                                                const loot = cr.loot || { metal: 0, crystal: 0, deuterium: 0 };
+                                                const entry = evalByReport.get(cr);
                                                 const debris = cr.debris || { metal: 0, crystal: 0, deuterium: 0 };
                                                 const dMSU = (debris.metal * mMultiplier) + (debris.crystal * cMultiplier) + (debris.deuterium * dMultiplier);
 
-                                                const winnerName = getWinnerName(cr);
                                                 const aName = getAttackerName(cr);
                                                 const dName = getDefenderName(cr);
-                                                const isAccountWin = (cr.winner === 'attacker' && aName === playerName) ||
-                                                                    (cr.winner === 'defender' && dName === playerName);
-                                                const isTie = cr.winner === 'none';
-                                                
-                                                const statusColor = isAccountWin ? '#22c55e' : (isTie ? '#eab308' : '#ef4444');
-                                                const rowBg = isAccountWin ? 'rgba(34, 197, 94, 0.03)' : (isTie ? 'rgba(234, 179, 8, 0.03)' : 'rgba(239, 68, 68, 0.03)');
-                                                const prefix = isAccountWin ? '+' : (isTie ? '' : '-');
+                                                const outcome = entry?.ev.playerOutcome;
+                                                const isAccountWin = outcome === 'win';
+                                                const isAccountLoss = outcome === 'loss';
 
-                                                const lMSU = (loot.metal * mMultiplier) + (loot.crystal * cMultiplier) + (loot.deuterium * dMultiplier);
+                                                const statusColor = isAccountWin ? '#22c55e' : (isAccountLoss ? '#ef4444' : '#eab308');
+                                                const rowBg = isAccountWin ? 'rgba(34, 197, 94, 0.03)' : (isAccountLoss ? 'rgba(239, 68, 68, 0.03)' : 'rgba(234, 179, 8, 0.03)');
+                                                const signedLootMsu = entry ? entry.ev.signedLootMsu : 0;
+                                                const lootDisplay = Math.round(signedLootMsu) === 0
+                                                    ? '0'
+                                                    : `${signedLootMsu > 0 ? '+' : ''}${formatYAxis(signedLootMsu)}`;
 
                                                 return (
                                                     <tr key={idx} 
@@ -1609,7 +1774,7 @@ const Combat: React.FC = () => {
                                                         </td>
                                                         <td style={{ padding: '10px 8px', textAlign: 'right' }}>
                                                             <div style={{ color: statusColor, fontWeight: 700 }}>
-                                                                {prefix}{formatYAxis(lMSU)}
+                                                                {lootDisplay}
                                                             </div>
                                                         </td>
                                                         <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 700, opacity: 0.8 }}>
@@ -1744,10 +1909,13 @@ const Combat: React.FC = () => {
 
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '40px' }}>
                             <div>
-                                <h3 style={{ fontSize: '0.9rem', color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '24px' }}>Direct Loot Seized</h3>
+                                <h3 style={{ fontSize: '0.9rem', color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '24px' }}>Net Direct Loot</h3>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                                    {['metal', 'crystal', 'deuterium'].map(r => {
-                                        const val = filteredReports.reduce((sum, cr) => sum + (cr.loot?.[r as keyof typeof cr.loot] || 0), 0);
+                                    {[
+                                        { key: 'metal', val: stats.totalLootMetal, mult: mMultiplier },
+                                        { key: 'crystal', val: stats.totalLootCrystal, mult: cMultiplier },
+                                        { key: 'deuterium', val: stats.totalLootDeuterium, mult: dMultiplier }
+                                    ].map(({ key: r, val, mult }) => {
                                         return (
                                             <div key={r} style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                                                 <div style={{ width: '40px', height: '40px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1756,10 +1924,12 @@ const Combat: React.FC = () => {
                                                 <div style={{ flexGrow: 1 }}>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
                                                         <span style={{ fontSize: '0.85rem', fontWeight: 700, textTransform: 'capitalize' }}>{r}</span>
-                                                        <span style={{ fontSize: '1rem', fontWeight: 800 }}>{val.toLocaleString()}</span>
+                                                        <span style={{ fontSize: '1rem', fontWeight: 800, color: val < 0 ? '#ef4444' : '#fff' }}>{val > 0 ? '+' : ''}{val.toLocaleString()}</span>
                                                     </div>
                                                     <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)' }}>
-                                                        Contribution to total payload: {((val * (r === 'metal' ? mMultiplier : r === 'crystal' ? cMultiplier : dMultiplier)) / stats.totalLootMSU * 100 || 0).toFixed(1)}%
+                                                        {stats.totalLootMSU > 0 && val >= 0
+                                                            ? `Contribution to total payload: ${((val * mult) / stats.totalLootMSU * 100).toFixed(1)}%`
+                                                            : `Net MSU impact: ${val > 0 ? '+' : ''}${formatYAxis(val * mult)} MSU`}
                                                     </div>
                                                 </div>
                                             </div>
@@ -1784,7 +1954,7 @@ const Combat: React.FC = () => {
                                                         <span style={{ fontSize: '1rem', fontWeight: 800 }}>{val.toLocaleString()}</span>
                                                     </div>
                                                     <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)' }}>
-                                                        Theoretical maximum recovery
+                                                        Generated (attested harvested: +{formatYAxis(stats.totalHarvestedDebrisMSU)} MSU)
                                                     </div>
                                                 </div>
                                             </div>
@@ -1795,15 +1965,15 @@ const Combat: React.FC = () => {
                         </div>
 
                         <div style={{ marginTop: '40px', display: 'flex', gap: '24px' }}>
-                             <div style={{ flexGrow: 1, padding: '24px', background: 'rgba(34, 197, 94, 0.05)', borderRadius: '16px', border: '1px solid rgba(34, 197, 94, 0.1)' }}>
-                                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#22c55e', textTransform: 'uppercase', marginBottom: '12px' }}>Revenue Yield</div>
-                                <div style={{ fontSize: '1.8rem', fontWeight: 900 }}>{formatYAxis(stats.totalLootMSU + stats.totalDebrisMSU)} MSU</div>
-                                <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.5)', marginTop: '8px' }}>Combined Loot and Debris</div>
+                             <div style={{ flexGrow: 1, padding: '24px', background: (stats.totalLootMSU + stats.totalHarvestedDebrisMSU) >= 0 ? 'rgba(34, 197, 94, 0.05)' : 'rgba(239, 68, 68, 0.05)', borderRadius: '16px', border: `1px solid ${(stats.totalLootMSU + stats.totalHarvestedDebrisMSU) >= 0 ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)'}` }}>
+                                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: (stats.totalLootMSU + stats.totalHarvestedDebrisMSU) >= 0 ? '#22c55e' : '#ef4444', textTransform: 'uppercase', marginBottom: '12px' }}>Revenue Yield</div>
+                                <div style={{ fontSize: '1.8rem', fontWeight: 900 }}>{(stats.totalLootMSU + stats.totalHarvestedDebrisMSU) > 0 ? '+' : ''}{formatYAxis(stats.totalLootMSU + stats.totalHarvestedDebrisMSU)} MSU</div>
+                                <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.5)', marginTop: '8px' }}>Net Loot + Harvested Debris</div>
                              </div>
                              <div style={{ flexGrow: 1, padding: '24px', background: 'rgba(239, 68, 68, 0.05)', borderRadius: '16px', border: '1px solid rgba(239, 68, 68, 0.1)' }}>
                                 <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#ef4444', textTransform: 'uppercase', marginBottom: '12px' }}>Operation Costs</div>
                                 <div style={{ fontSize: '1.8rem', fontWeight: 900 }}>{formatYAxis(stats.totalAttackerLosses)} MSU</div>
-                                <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.5)', marginTop: '8px' }}>Total Fleet Losses (Attacker)</div>
+                                <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.5)', marginTop: '8px' }}>Your Fleet & 30% Defense Losses</div>
                              </div>
                         </div>
                     </motion.div>
@@ -2119,8 +2289,8 @@ const Combat: React.FC = () => {
                                                     </div>
                                                 </div>
                                                 <div style={{ textAlign: 'right' }}>
-                                                    <span style={{ color: '#22c55e', fontWeight: 900, fontSize: '0.9rem' }}>
-                                                        +{formatYAxis(hs.profit)}
+                                                    <span style={{ color: hs.profit >= 0 ? '#22c55e' : THEME_CRIMSON, fontWeight: 900, fontSize: '0.9rem' }}>
+                                                        {hs.profit > 0 ? '+' : ''}{formatYAxis(hs.profit)}
                                                     </span>
                                                     <div style={{ fontSize: '0.65rem', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
                                                         MSU Yield
@@ -2155,9 +2325,9 @@ const Combat: React.FC = () => {
                                     </div>
 
                                     <div style={{ padding: '16px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '12px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                                        <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>Attacker Fleet Losses</span>
+                                        <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>Your Operation Losses</span>
                                         <div style={{ fontSize: '1.6rem', fontWeight: 900, color: THEME_CRIMSON }}>{formatYAxis(galaxyStats.totalLosses)}</div>
-                                        <span style={{ fontSize: '0.65rem', color: 'rgba(255,255,255,0.3)', marginTop: '4px' }}>Total MSU losses in operations</span>
+                                        <span style={{ fontSize: '0.65rem', color: 'rgba(255,255,255,0.3)', marginTop: '4px' }}>Fleet & 30% defense losses</span>
                                     </div>
 
                                     <div style={{ padding: '16px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '12px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
@@ -2203,22 +2373,24 @@ const Combat: React.FC = () => {
                                 </thead>
                                 <tbody>
                                     {paginatedHistory.map((cr, idx) => {
-                                        const loot = cr.loot || { metal: 0, crystal: 0, deuterium: 0 };
+                                        const entry = evalByReport.get(cr);
                                         const debris = cr.debris || { metal: 0, crystal: 0, deuterium: 0 };
-                                        
-                                        const winnerName = getWinnerName(cr);
+
                                         const aName = getAttackerName(cr);
                                         const dName = getDefenderName(cr);
-                                        const isAccountWin = (cr.winner === 'attacker' && aName === playerName) ||
-                                                            (cr.winner === 'defender' && dName === playerName);
-                                        const isTie = cr.winner === 'none';
+                                        const outcome = entry?.ev.playerOutcome;
+                                        const isAccountWin = outcome === 'win';
+                                        const isAccountLoss = outcome === 'loss';
 
-                                        const rowBg = isAccountWin ? 'rgba(34, 197, 94, 0.05)' : (isTie ? 'rgba(234, 179, 8, 0.05)' : 'rgba(239, 68, 68, 0.05)');
-                                        const statusColor = isAccountWin ? '#22c55e' : (isTie ? '#eab308' : '#ef4444');
-                                        const prefix = isAccountWin ? '+' : (isTie ? '' : '-');
+                                        const rowBg = isAccountWin ? 'rgba(34, 197, 94, 0.05)' : (isAccountLoss ? 'rgba(239, 68, 68, 0.05)' : 'rgba(234, 179, 8, 0.05)');
+                                        const statusColor = isAccountWin ? '#22c55e' : (isAccountLoss ? '#ef4444' : '#eab308');
 
-                                        const lMSU = (loot.metal * mMultiplier) + (loot.crystal * cMultiplier) + (loot.deuterium * dMultiplier);
+                                        const signedLootMsu = entry ? entry.ev.signedLootMsu : 0;
+                                        const lootDisplay = Math.round(signedLootMsu) === 0
+                                            ? '0'
+                                            : `${signedLootMsu > 0 ? '+' : ''}${formatYAxis(signedLootMsu)}`;
                                         const dMSU = (debris.metal * mMultiplier) + (debris.crystal * cMultiplier) + (debris.deuterium * dMultiplier);
+                                        const playerLossesMsu = entry ? entry.ev.playerLossesMsu : (cr.attackerLosses || 0);
 
                                         return (
                                             <tr key={idx} 
@@ -2250,12 +2422,12 @@ const Combat: React.FC = () => {
                                                     </span>
                                                 </td>
                                                 <td style={{ padding: '16px', textAlign: 'right', color: statusColor, fontWeight: 700 }}>
-                                                    {prefix}{formatYAxis(lMSU)}
+                                                    {lootDisplay}
                                                 </td>
                                                 <td style={{ padding: '16px', textAlign: 'right', fontWeight: 700, opacity: 0.8 }}>
                                                     {formatYAxis(dMSU)}
                                                 </td>
-                                                <td style={{ padding: '16px', textAlign: 'right', color: '#ef4444', opacity: 0.8 }}>{formatYAxis(cr.attackerLosses)}</td>
+                                                <td style={{ padding: '16px', textAlign: 'right', color: '#ef4444', opacity: 0.8 }}>{formatYAxis(playerLossesMsu)}</td>
                                             </tr>
                                         );
                                     })}
@@ -2321,6 +2493,8 @@ const Combat: React.FC = () => {
                 {selectedReport && (
                     <CombatDetailModal 
                         report={selectedReport} 
+                        evaluation={evalByReport.get(selectedReport)}
+                        ownedPlanetCoords={ownedPlanetCoords}
                         onClose={() => setSelectedReport(null)} 
                         rates={rates} 
                         mMultiplier={mMultiplier}
@@ -2336,6 +2510,7 @@ const Combat: React.FC = () => {
                         system={selectedSystemForCombats}
                         galaxy={activeGalaxy || 1}
                         combats={systemCombats}
+                        evalByReport={evalByReport}
                         onClose={() => setSelectedSystemForCombats(null)}
                         onSelectReport={(report) => {
                             setSelectedReport(report);
@@ -2368,18 +2543,37 @@ const Combat: React.FC = () => {
     );
 };
 
-const CombatDetailModal = ({ report, onClose, rates, mMultiplier, cMultiplier, dMultiplier }: { report: any, onClose: () => void, rates: any, mMultiplier: number, cMultiplier: number, dMultiplier: number }) => {
+const CombatDetailModal = ({ report, evaluation, ownedPlanetCoords, onClose, rates, mMultiplier, cMultiplier, dMultiplier }: { report: any, evaluation?: EvaluatedCombatEntry, ownedPlanetCoords?: string[], onClose: () => void, rates: any, mMultiplier: number, cMultiplier: number, dMultiplier: number }) => {
     const account = useLiveQuery(() => db.accounts.orderBy('lastSeen').reverse().first());
     const accountPlayerName = account?.playerName || 'YOU';
     
     const aName = getAttackerName(report);
     const dName = getDefenderName(report);
 
-    const isAccountWin = (report.winner === 'attacker' && aName === accountPlayerName) ||
-                        (report.winner === 'defender' && dName === accountPlayerName);
-    const isTie = report.winner === 'none';
+    const evalOutcome = useMemo<EvaluatedCombatEntry>(() => {
+        if (evaluation) return evaluation;
+        const ev = evaluatePlayerCombatOutcome(
+            report,
+            account?.playerId,
+            accountPlayerName,
+            ownedPlanetCoords,
+            rates
+        );
+        return {
+            ev,
+            harvestedDebrisMetal: 0,
+            harvestedDebrisCrystal: 0,
+            harvestedDebrisDeuterium: 0,
+            harvestedDebrisMsu: 0,
+            profitMsu: ev.netMsu
+        };
+    }, [evaluation, report, account?.playerId, accountPlayerName, ownedPlanetCoords, rates]);
+
+    const isAccountWin = evalOutcome.ev.playerOutcome === 'win';
+    const isAccountLoss = evalOutcome.ev.playerOutcome === 'loss';
+    const isTie = !isAccountWin && !isAccountLoss;
                         
-    const themeColor = isAccountWin ? '#22c55e' : (isTie ? '#eab308' : '#ef4444');
+    const themeColor = isAccountWin ? '#22c55e' : (isAccountLoss ? '#ef4444' : '#eab308');
 
     // Extract fleet and tech data from rawResult/rawFleets
     const participants = Array.isArray(report.rawFleets) ? report.rawFleets : [];
@@ -2571,15 +2765,21 @@ const CombatDetailModal = ({ report, onClose, rates, mMultiplier, cMultiplier, d
                         
                          {/* Loot Card */}
                          <div className="glass-card" style={{ padding: '32px', position: 'relative', overflow: 'hidden' }}>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 900, opacity: 0.5, marginBottom: '24px', letterSpacing: '1px' }}>RESOURCES SEIZED</div>
+                            <div style={{ fontSize: '0.8rem', fontWeight: 900, opacity: 0.5, marginBottom: '24px', letterSpacing: '1px' }}>
+                                {evalOutcome.ev.signedLootMsu < 0 ? 'RESOURCES LOST TO RAIDER' : 'RESOURCES SEIZED'}
+                            </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                {['metal', 'crystal', 'deuterium'].map(res => (
+                                {([
+                                    { key: 'metal', val: evalOutcome.ev.signedLootMetal },
+                                    { key: 'crystal', val: evalOutcome.ev.signedLootCrystal },
+                                    { key: 'deuterium', val: evalOutcome.ev.signedLootDeuterium }
+                                ] as const).map(({ key: res, val }) => (
                                     <div key={res} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                             <div style={{ width: '12px', height: '12px', borderRadius: '2px', background: RESOURCE_COLORS[res as keyof typeof RESOURCE_COLORS] }} />
                                             <span style={{ fontSize: '1rem', fontWeight: 700, textTransform: 'capitalize' }}>{res}</span>
                                         </div>
-                                        <span style={{ fontSize: '1.1rem', fontWeight: 900 }}>{formatYAxis(report.loot?.[res] || 0)}</span>
+                                        <span style={{ fontSize: '1.1rem', fontWeight: 900, color: val < 0 ? '#ef4444' : '#fff' }}>{val > 0 ? '+' : ''}{formatYAxis(val)}</span>
                                     </div>
                                 ))}
                             </div>
@@ -2591,28 +2791,30 @@ const CombatDetailModal = ({ report, onClose, rates, mMultiplier, cMultiplier, d
                             <div style={{ fontSize: '0.8rem', fontWeight: 900, opacity: 0.5, marginBottom: '24px', letterSpacing: '1px' }}>DEBRIS FIELD GENERATION</div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <span style={{ fontSize: '1rem', fontWeight: 700, opacity: 0.6 }}>Metal Recovery</span>
+                                    <span style={{ fontSize: '1rem', fontWeight: 700, opacity: 0.6 }}>Metal Generated</span>
                                     <span style={{ fontSize: '1.1rem', fontWeight: 900 }}>{formatYAxis(report.debris?.metal || 0)}</span>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <span style={{ fontSize: '1rem', fontWeight: 700, opacity: 0.6 }}>Crystal Recovery</span>
+                                    <span style={{ fontSize: '1rem', fontWeight: 700, opacity: 0.6 }}>Crystal Generated</span>
                                     <span style={{ fontSize: '1.1rem', fontWeight: 900 }}>{formatYAxis(report.debris?.crystal || 0)}</span>
                                 </div>
                                 <div style={{ marginTop: '12px', paddingTop: '16px', borderTop: '1px solid rgba(255,255,255,0.05)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                                    <span style={{ fontSize: '0.8rem', fontWeight: 900, color: THEME_AMBER }}>EQUIVALENT YIELD</span>
-                                    <span style={{ fontSize: '1.6rem', fontWeight: 950, color: THEME_AMBER }}>{formatYAxis((report.debris?.metal || 0) * mMultiplier + (report.debris?.crystal || 0) * cMultiplier)} MSU</span>
+                                    <span style={{ fontSize: '0.8rem', fontWeight: 900, color: THEME_AMBER }}>ATTESTED HARVESTED</span>
+                                    <span style={{ fontSize: '1.6rem', fontWeight: 950, color: THEME_AMBER }}>{evalOutcome.harvestedDebrisMsu > 0 ? '+' : ''}{formatYAxis(evalOutcome.harvestedDebrisMsu)} MSU</span>
                                 </div>
                             </div>
                             <Zap size={80} style={{ position: 'absolute', bottom: '-20px', right: '-20px', opacity: 0.03, transform: 'rotate(-15deg)' }} />
                          </div>
 
                          {/* Net Result Card */}
-                         <div className="glass-card" style={{ padding: '32px', background: `${themeColor}08`, border: `1px solid ${themeColor}20`, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', position: 'relative' }}>
-                            <div style={{ fontSize: '0.9rem', fontWeight: 900, color: themeColor, marginBottom: '12px', letterSpacing: '2px' }}>NET OPERATIONAL PROFIT</div>
-                            <div style={{ fontSize: '3.2rem', fontWeight: 1000, color: themeColor, textShadow: `0 0 30px ${themeColor}40` }}>
-                                {isAccountWin ? '+' : ''}{formatYAxis((report.loot?.metal || 0) * mMultiplier + (report.loot?.crystal || 0) * cMultiplier + (report.loot?.deuterium || 0) * dMultiplier + (report.debris?.metal || 0) * mMultiplier + (report.debris?.crystal || 0) * cMultiplier - report.attackerLosses)}
+                         <div className="glass-card" style={{ padding: '32px', background: `${evalOutcome.profitMsu > 0 ? '#22c55e' : evalOutcome.profitMsu < 0 ? '#ef4444' : '#eab308'}08`, border: `1px solid ${evalOutcome.profitMsu > 0 ? '#22c55e' : evalOutcome.profitMsu < 0 ? '#ef4444' : '#eab308'}20`, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', position: 'relative' }}>
+                            <div style={{ fontSize: '0.9rem', fontWeight: 900, color: evalOutcome.profitMsu > 0 ? '#22c55e' : evalOutcome.profitMsu < 0 ? '#ef4444' : '#eab308', marginBottom: '12px', letterSpacing: '2px' }}>NET OPERATIONAL PROFIT</div>
+                            <div style={{ fontSize: '3.2rem', fontWeight: 1000, color: evalOutcome.profitMsu > 0 ? '#22c55e' : evalOutcome.profitMsu < 0 ? '#ef4444' : '#eab308', textShadow: `0 0 30px ${evalOutcome.profitMsu > 0 ? '#22c55e' : evalOutcome.profitMsu < 0 ? '#ef4444' : '#eab308'}40` }}>
+                                {evalOutcome.profitMsu > 0 ? '+' : ''}{formatYAxis(evalOutcome.profitMsu)}
                             </div>
-                            <div style={{ fontSize: '1.1rem', fontWeight: 800, opacity: 0.4, marginTop: '8px' }}>TOTAL MSU IMPACT</div>
+                            <div style={{ fontSize: '0.85rem', fontWeight: 700, opacity: 0.55, marginTop: '8px' }}>
+                                Your Losses: {evalOutcome.ev.playerLossesMsu > 0 ? `-${formatYAxis(evalOutcome.ev.playerLossesMsu)}` : '0'} MSU
+                            </div>
                             <TrendingUp size={100} style={{ position: 'absolute', opacity: 0.05, bottom: '10px' }} />
                          </div>
                     </div>
@@ -2649,6 +2851,7 @@ const SystemCombatsModal = ({
     system,
     galaxy,
     combats,
+    evalByReport,
     onClose,
     onSelectReport,
     rates,
@@ -2659,6 +2862,7 @@ const SystemCombatsModal = ({
     system: number;
     galaxy: number;
     combats: any[];
+    evalByReport?: Map<any, EvaluatedCombatEntry>;
     onClose: () => void;
     onSelectReport: (report: any) => void;
     rates: any;
@@ -2798,22 +3002,24 @@ const SystemCombatsModal = ({
                                 </thead>
                                 <tbody>
                                     {paginatedCombats.map((cr, idx) => {
-                                        const loot = cr.loot || { metal: 0, crystal: 0, deuterium: 0 };
+                                        const entry = evalByReport?.get(cr);
                                         const debris = cr.debris || { metal: 0, crystal: 0, deuterium: 0 };
-                                        
-                                        const winnerName = getWinnerName(cr);
+
                                         const aName = getAttackerName(cr);
                                         const dName = getDefenderName(cr);
-                                        const isAccountWin = (cr.winner === 'attacker' && aName === accountPlayerName) ||
-                                                            (cr.winner === 'defender' && dName === accountPlayerName);
-                                        const isTie = cr.winner === 'none';
+                                        const outcome = entry?.ev.playerOutcome;
+                                        const isAccountWin = outcome === 'win';
+                                        const isAccountLoss = outcome === 'loss';
 
-                                        const rowBg = isAccountWin ? 'rgba(34, 197, 94, 0.03)' : (isTie ? 'rgba(234, 179, 8, 0.03)' : 'rgba(239, 68, 68, 0.03)');
-                                        const statusColor = isAccountWin ? '#22c55e' : (isTie ? '#eab308' : '#ef4444');
-                                        const prefix = isAccountWin ? '+' : (isTie ? '' : '-');
+                                        const rowBg = isAccountWin ? 'rgba(34, 197, 94, 0.03)' : (isAccountLoss ? 'rgba(239, 68, 68, 0.03)' : 'rgba(234, 179, 8, 0.03)');
+                                        const statusColor = isAccountWin ? '#22c55e' : (isAccountLoss ? '#ef4444' : '#eab308');
 
-                                        const lMSU = (loot.metal * mMultiplier) + (loot.crystal * cMultiplier) + (loot.deuterium * dMultiplier);
+                                        const signedLootMsu = entry ? entry.ev.signedLootMsu : 0;
+                                        const lootDisplay = Math.round(signedLootMsu) === 0
+                                            ? '0'
+                                            : `${signedLootMsu > 0 ? '+' : ''}${formatYAxis(signedLootMsu)}`;
                                         const dMSU = (debris.metal * mMultiplier) + (debris.crystal * cMultiplier) + (debris.deuterium * dMultiplier);
+                                        const playerLossesMsu = entry ? entry.ev.playerLossesMsu : (cr.attackerLosses || 0);
 
                                         return (
                                             <tr key={idx} 
@@ -2852,13 +3058,13 @@ const SystemCombatsModal = ({
                                                     </span>
                                                 </td>
                                                 <td style={{ padding: '16px 8px', textAlign: 'right', color: statusColor, fontWeight: 700 }}>
-                                                    {prefix}{formatYAxis(lMSU)}
+                                                    {lootDisplay}
                                                 </td>
                                                 <td style={{ padding: '16px 8px', textAlign: 'right', fontWeight: 700, opacity: 0.8 }}>
                                                     {formatYAxis(dMSU)}
                                                 </td>
                                                 <td style={{ padding: '16px 8px', textAlign: 'right', color: '#ef4444', opacity: 0.8 }}>
-                                                    {formatYAxis(cr.attackerLosses || 0)}
+                                                    {formatYAxis(playerLossesMsu)}
                                                 </td>
                                             </tr>
                                         );

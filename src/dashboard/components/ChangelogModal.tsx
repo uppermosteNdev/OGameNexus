@@ -29,29 +29,29 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
 
     const changes = [
         {
-            icon: <Zap size={22} color="#10b981" />,
-            title: t('changelog.features.v134AmortizationFreezeTitle', "Amortization Tab Freeze Fix"),
-            desc: t('changelog.features.v134AmortizationFreezeDesc', "Fixed an infinite recalculation loop that could freeze the Amortization page while anomaly history was loading on Firefox, Opera, and Brave.")
-        },
-        {
-            icon: <Ship size={22} color="#00f2ff" />,
-            title: t('changelog.features.v134CargoAccuracyTitle', "Accurate Delivery & Raid Radar Cargo Capacity"),
-            desc: t('changelog.features.v134CargoAccuracyDesc', "Fixed Collector's +25% cargo bonus to stack additively (matching OGame), isolated cargo lookups by universe & player, and added a +1 LC / +5 SC safety buffer to Orion Delivery buttons.")
-        },
-        {
-            icon: <Database size={22} color="#38bdf8" />,
-            title: t('changelog.features.v134AnomalyBackupsTitle', "Orion Anomalies in Local JSON Backups"),
-            desc: t('changelog.features.v134AnomalyBackupsDesc', "Local JSON exports, restores, and universe merger transfers now include all Orion anomaly missions, scanned anomalies, and scan spend logs with automatic deduplication.")
+            icon: <RefreshCw size={22} color="#00f2ff" />,
+            title: t('changelog.features.v135CloudSyncTitle', "Nexus Cloud Sync (Multi-Device)"),
+            desc: t('changelog.features.v135CloudSyncDesc', "Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and pick which accounts to sync — completely free and opt-in.")
         },
         {
             icon: <Orbit size={22} color="#a855f7" />,
-            title: t('changelog.features.v134ReaperUtilityTitle', "Orion Reaper Debris & Mixed Reward Accuracy"),
-            desc: t('changelog.features.v134ReaperUtilityDesc', "Fixed Reaper debris harvests not linking to Orion missions on non-English servers or with 1,000+ Reapers, and hid speculative ship MSU/type breakdowns on missions that also drop Artifacts or Lifeform XP.")
+            title: t('changelog.features.v135OrionCashbackHoldTitle', "Orion Lithium Cashback & Smart Hold Time"),
+            desc: t('changelog.features.v135OrionCashbackHoldDesc', "Lithium cashback rewards from claiming anomaly waves are now tracked automatically. Sending a fleet from the Orion Combat Simulator also picks the right holding time for you based on your ship speed and selected waves.")
         },
         {
-            icon: <Globe size={22} color="#f59e0b" />,
-            title: t('changelog.features.v134RankLangEncodingTitle', "Rank, UI Language & Umlaut/Accent Fixes"),
-            desc: t('changelog.features.v134RankLangEncodingDesc', "Fixed missing player ranks on 1,000+ player universes, prioritized the active game UI language over server domain, and repaired garbled umlauts and accents across all 10 affected languages.")
+            icon: <LayoutGrid size={22} color="#38bdf8" />,
+            title: t('changelog.features.v135TerminalAtAGlanceTitle', "Nexus Terminal & At-A-Glance Improvements"),
+            desc: t('changelog.features.v135TerminalAtAGlanceDesc', "Polished the Nexus Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.")
+        },
+        {
+            icon: <SlidersHorizontal size={22} color="#f59e0b" />,
+            title: t('changelog.features.v135OverseerFixesTitle', "Overseer Crawlers & Import/Export Fixes"),
+            desc: t('changelog.features.v135OverseerFixesDesc', "Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.")
+        },
+        {
+            icon: <ShieldCheck size={22} color="#10b981" />,
+            title: t('changelog.features.v135CommunityFixesTitle', "Community-Reported Bugfixes"),
+            desc: t('changelog.features.v135CommunityFixesDesc', "Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly instead of failing, and fixed sidebar hover jitter in Low Animation mode.")
         }
     ];
 
@@ -155,7 +155,7 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
                                     letterSpacing: '1px',
                                     display: 'inline-block'
                                 }}>
-                                    {t('changelog.versionBadge', 'v1.3.4')}
+                                    {t('changelog.versionBadge', 'v1.3.5')}
                                 </span>
                             </div>
                             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', letterSpacing: '0.5px', marginTop: '2px' }}>

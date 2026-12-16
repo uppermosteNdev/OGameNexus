@@ -275,7 +275,7 @@ export const tr: LocaleTranslations = {
     },
     "changelog": {
         "title": "Sistem Güncellendi",
-        "versionBadge": "v1.3.4",
+        "versionBadge": "v1.3.5",
         "telemetryReport": "OGAME NEXUS KOMUTA MERKEZİ TELEMETRİ RAPORU",
         "dataPreservedNotice": "Gezegen yapılandırmalarınız, toplanan telemetri ve geçmişiniz bu güncelleme sırasında güvenle korunmuştur.",
         "acknowledge": "Anlaşıldı",

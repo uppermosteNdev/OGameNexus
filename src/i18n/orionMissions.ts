@@ -527,6 +527,31 @@ export interface OrionMissionResolveContext {
  *    resolves to 'Fighter Armada' (26.0x S+).
  * Returns null otherwise so callers fall back cleanly to CSS-class defaults (13.0 Delivery / 12.0 Combat).
  */
+const GENERIC_ORION_MISSION_NAMES = new Set([
+  'anomaly',
+  'anomaly mission',
+  'unknown mission',
+  'collected anomaly mission',
+  'anomalie',
+  'anomalia',
+  'anomali',
+  'ανωμαλια',
+  'αποστολη ανωμαλιας',
+  'аномалия',
+]);
+
+/**
+ * Returns true if the mission title is missing or just a generic OGame placeholder
+ * (e.g. "Anomaly", "Anomaly Mission", "Unknown Mission", or localized equivalents).
+ */
+export function isGenericOrionMissionName(rawName: string | null | undefined): boolean {
+  const norm = normalizeOrionMissionKey(rawName);
+  if (!norm) return true;
+  if (GENERIC_ORION_MISSION_NAMES.has(norm)) return true;
+  const locaAnomaly = normalizeOrionMissionKey(getOrionLoca('LOCA_ORION_ANOMALY'));
+  return Boolean(locaAnomaly && norm === locaAnomaly);
+}
+
 export function resolveCanonicalOrionMissionName(
   rawName: string | null | undefined,
   ctx?: OrionMissionResolveContext
