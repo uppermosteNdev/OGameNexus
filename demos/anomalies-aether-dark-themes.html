@@ -1,0 +1,2997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OGame Nexus — Aether Editorial Dark · 8 Theme Options</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-family: 'Figtree', system-ui, sans-serif;
+  }
+  button, input, select { font-family: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--focus-ring, #38bdf8);
+    outline-offset: 2px;
+  }
+  .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+
+  /* ==================== DEMO SHELL & THEME BAR ==================== */
+  .demo-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+    background: #04070d;
+  }
+  .theme-bar {
+    min-height: 52px;
+    flex-shrink: 0;
+    background: #080c14;
+    border-bottom: 1px solid rgba(255,255,255,0.09);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 14px;
+    gap: 10px;
+    z-index: 200;
+  }
+  .bar-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: #f1f5f9;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .bar-brand-badge {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: rgba(56,189,248,0.12);
+    border: 1px solid rgba(56,189,248,0.36);
+    display: grid;
+    place-items: center;
+    color: #38bdf8;
+  }
+  .theme-pills {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 9px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .theme-pills::-webkit-scrollbar { display: none; }
+  .theme-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #a3b1c4;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .theme-pill:hover { color: #f8fafc; background: rgba(255,255,255,0.05); }
+  .theme-pill.active {
+    background: #172030;
+    color: #f8fafc;
+    border-color: rgba(255,255,255,0.18);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+  }
+  .swatch-pair {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 99px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.22);
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+  .swatch-pair span { width: 50%; height: 100%; display: block; }
+  .t-key {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: #94a3b8;
+    background: rgba(255,255,255,0.06);
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+  .theme-pill.active .t-key { color: #e2e8f0; background: rgba(255,255,255,0.12); }
+
+  .bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .chrome-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.11);
+    background: rgba(255,255,255,0.04);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .chrome-btn:hover { background: rgba(255,255,255,0.09); color: #fff; }
+  .chrome-btn.active {
+    background: rgba(56,189,248,0.14);
+    border-color: rgba(56,189,248,0.42);
+    color: #7dd3fc;
+  }
+
+  /* ==================== THEME INFO BANNER / NOTES POPOVER ==================== */
+  .notes-popover {
+    position: fixed;
+    top: 60px;
+    right: 16px;
+    width: 380px;
+    max-width: calc(100vw - 32px);
+    background: #0d131f;
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.72);
+    padding: 18px 20px;
+    z-index: 300;
+    color: #e2e8f0;
+    display: none;
+  }
+  .notes-popover.open { display: block; }
+  .notes-popover h3 { margin: 0 0 6px; font-size: 15px; font-weight: 700; color: #f8fafc; }
+  .notes-popover p { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: #a3b1c4; }
+  .palette-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .palette-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 8px; border-radius: 6px;
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #e2e8f0;
+  }
+  .palette-chip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; border: 1px solid rgba(255,255,255,0.2); }
+  .notes-close {
+    position: absolute; top: 12px; right: 12px;
+    background: transparent; border: none; color: #94a3b8; cursor: pointer; padding: 4px; border-radius: 6px;
+  }
+  .notes-close:hover { background: rgba(255,255,255,0.08); color: #fff; }
+
+  /* ==================== STAGE + NEXUS SIDEBAR ==================== */
+  .stage-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  .nexus-sidebar {
+    width: 212px;
+    flex-shrink: 0;
+    background: var(--sidebar-bg, #040811);
+    border-right: 1px solid var(--border, rgba(255,255,255,0.08));
+    display: flex;
+    flex-direction: column;
+    padding: 14px 10px;
+    overflow: hidden;
+  }
+  .nexus-sidebar.hidden { display: none; }
+  .ns-logo {
+    display: flex; align-items: center; gap: 9px; padding: 4px 8px 16px;
+    color: #f8fafc; font-weight: 800; font-size: 13px; letter-spacing: 0.04em;
+  }
+  .ns-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+  .ns-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 7px;
+    font-size: 12px; font-weight: 600; color: #8c9bb0; letter-spacing: 0.04em; text-transform: uppercase;
+  }
+  .ns-item.active {
+    background: var(--accent-soft);
+    color: #f8fafc;
+    border: 1px solid var(--accent-border);
+  }
+  .ns-footer {
+    border-top: 1px solid rgba(255,255,255,0.08);
+    padding-top: 12px;
+    display: flex; align-items: center; gap: 10px; padding-left: 6px;
+  }
+  .ns-avatar {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: #141e30; border: 1px solid rgba(52,211,153,0.45);
+    display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #34d399;
+  }
+
+  .viewport-canvas {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    position: relative;
+    background: var(--bg);
+    color: var(--text);
+  }
+  .viewport-canvas::-webkit-scrollbar,
+  .scroll-pane::-webkit-scrollbar { width: 7px; height: 7px; }
+  .viewport-canvas::-webkit-scrollbar-track,
+  .scroll-pane::-webkit-scrollbar-track { background: transparent; }
+  .viewport-canvas::-webkit-scrollbar-thumb,
+  .scroll-pane::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 99px;
+  }
+
+  /* ==================== 8 DARK EDITORIAL THEMES ==================== */
+  /* 1. Nexus Midnight (Signature OGame Nexus Slate & Cyan) */
+  .t-nexus-midnight {
+    --bg: radial-gradient(circle at 18% 0%, rgba(0,242,255,0.055), transparent 42%), radial-gradient(circle at 86% 18%, rgba(56,189,248,0.045), transparent 36%), #03070e;
+    --sidebar-bg: #040912;
+    --surface: #0a111e;
+    --surface-glass: rgba(11, 18, 32, 0.78);
+    --surface-2: #10192b;
+    --surface-3: #17233b;
+    --surface-accordion: #070d17;
+    --border: rgba(148,163,184,0.13);
+    --border-strong: rgba(56,189,248,0.28);
+    --text: #f1f5f9;
+    --text-2: #9fb1c7;
+    --text-3: #8093ab;
+    --accent: #38bdf8;
+    --accent-ink: #7dd3fc;
+    --accent-soft: rgba(56,189,248,0.13);
+    --accent-border: rgba(56,189,248,0.36);
+    --pos: #34d399;
+    --pos-soft: rgba(52,211,153,0.12);
+    --neg: #fb7185;
+    --neg-soft: rgba(251,113,133,0.12);
+    --info: #00e5ff;
+    --info-soft: rgba(0,229,255,0.11);
+    --gold: #facc15;
+    --purple: #c084fc;
+    --focus-ring: #38bdf8;
+  }
+
+  /* 2. Orion Ember (Project Orion Solar Amber & Obsidian) */
+  .t-orion-ember {
+    --bg: radial-gradient(circle at 84% 4%, rgba(245,158,11,0.055), transparent 38%), #090a0e;
+    --sidebar-bg: #07080c;
+    --surface: #111319;
+    --surface-glass: rgba(17, 19, 25, 0.84);
+    --surface-2: #171a22;
+    --surface-3: #202530;
+    --surface-accordion: #0c0e13;
+    --border: rgba(255,255,255,0.09);
+    --border-strong: rgba(245,158,11,0.32);
+    --text: #f4f5f7;
+    --text-2: #a5adbb;
+    --text-3: #8790a0;
+    --accent: #f59e0b;
+    --accent-ink: #fbbf24;
+    --accent-soft: rgba(245,158,11,0.13);
+    --accent-border: rgba(245,158,11,0.38);
+    --pos: #34d399;
+    --pos-soft: rgba(52,211,153,0.12);
+    --neg: #fb7185;
+    --neg-soft: rgba(251,113,133,0.12);
+    --info: #38bdf8;
+    --info-soft: rgba(56,189,248,0.11);
+    --gold: #fbbf24;
+    --purple: #c084fc;
+    --focus-ring: #f59e0b;
+  }
+
+  /* 3. Velvet Copper (Aether's Original International Orange Transposed to Dark Ink) */
+  .t-velvet-copper {
+    --bg: radial-gradient(circle at 12% 10%, rgba(234,106,58,0.05), transparent 40%), #100f14;
+    --sidebar-bg: #0b0a0e;
+    --surface: #17161d;
+    --surface-glass: rgba(24, 22, 30, 0.84);
+    --surface-2: #1f1d27;
+    --surface-3: #292734;
+    --surface-accordion: #121117;
+    --border: rgba(242,235,226,0.095);
+    --border-strong: rgba(234,106,58,0.34);
+    --text: #f6f3ee;
+    --text-2: #b4ada4;
+    --text-3: #908980;
+    --accent: #ea6a3a;
+    --accent-ink: #fb923c;
+    --accent-soft: rgba(234,106,58,0.14);
+    --accent-border: rgba(234,106,58,0.40);
+    --pos: #2dd4bf;
+    --pos-soft: rgba(45,212,191,0.12);
+    --neg: #fb7185;
+    --neg-soft: rgba(251,113,133,0.12);
+    --info: #60a5fa;
+    --info-soft: rgba(96,165,250,0.12);
+    --gold: #f59e0b;
+    --purple: #c084fc;
+    --focus-ring: #ea6a3a;
+  }
+
+  /* 4. Obsidian Carbon (Neutral Matte Graphite — Linear Craft) */
+  .t-obsidian-carbon {
+    --bg: #0a0b0e;
+    --sidebar-bg: #07080a;
+    --surface: #121418;
+    --surface-glass: rgba(18, 20, 24, 0.86);
+    --surface-2: #191c22;
+    --surface-3: #22262e;
+    --surface-accordion: #0e1014;
+    --border: rgba(255,255,255,0.085);
+    --border-strong: rgba(255,255,255,0.20);
+    --text: #f4f5f7;
+    --text-2: #a0a7b4;
+    --text-3: #848c9a;
+    --accent: #e2e8f0;
+    --accent-ink: #ffffff;
+    --accent-soft: rgba(255,255,255,0.09);
+    --accent-border: rgba(255,255,255,0.25);
+    --pos: #34d399;
+    --pos-soft: rgba(52,211,153,0.12);
+    --neg: #f87171;
+    --neg-soft: rgba(248,113,113,0.12);
+    --info: #60a5fa;
+    --info-soft: rgba(96,165,250,0.12);
+    --gold: #fbbf24;
+    --purple: #a78bfa;
+    --focus-ring: #e2e8f0;
+  }
+
+  /* 5. Abyssal Cobalt (Deep Sapphire Quant Desk) */
+  .t-abyssal-cobalt {
+    --bg: radial-gradient(circle at 75% 8%, rgba(59,130,246,0.07), transparent 40%), #050a14;
+    --sidebar-bg: #040811;
+    --surface: #0c1424;
+    --surface-glass: rgba(12, 20, 36, 0.80);
+    --surface-2: #131f35;
+    --surface-3: #1b2b47;
+    --surface-accordion: #09101d;
+    --border: rgba(147,197,253,0.12);
+    --border-strong: rgba(96,165,250,0.34);
+    --text: #eff6ff;
+    --text-2: #9db4d4;
+    --text-3: #7d96b8;
+    --accent: #60a5fa;
+    --accent-ink: #93c5fd;
+    --accent-soft: rgba(96,165,250,0.14);
+    --accent-border: rgba(96,165,250,0.38);
+    --pos: #2dd4bf;
+    --pos-soft: rgba(45,212,191,0.12);
+    --neg: #fb7185;
+    --neg-soft: rgba(251,113,133,0.12);
+    --info: #38bdf8;
+    --info-soft: rgba(56,189,248,0.12);
+    --gold: #fbbf24;
+    --purple: #a78bfa;
+    --focus-ring: #60a5fa;
+  }
+
+  /* 6. Aurora Pine (Institutional Jade & Charcoal) */
+  .t-aurora-pine {
+    --bg: radial-gradient(circle at 22% 5%, rgba(16,185,129,0.055), transparent 38%), #060b0a;
+    --sidebar-bg: #050908;
+    --surface: #0c1413;
+    --surface-glass: rgba(12, 20, 19, 0.82);
+    --surface-2: #121e1c;
+    --surface-3: #192926;
+    --surface-accordion: #09100f;
+    --border: rgba(167,243,208,0.10);
+    --border-strong: rgba(52,211,153,0.32);
+    --text: #ecfdf5;
+    --text-2: #9ab8b0;
+    --text-3: #7b9991;
+    --accent: #10b981;
+    --accent-ink: #34d399;
+    --accent-soft: rgba(16,185,129,0.13);
+    --accent-border: rgba(52,211,153,0.36);
+    --pos: #34d399;
+    --pos-soft: rgba(52,211,153,0.13);
+    --neg: #fb7185;
+    --neg-soft: rgba(251,113,133,0.12);
+    --info: #38bdf8;
+    --info-soft: rgba(56,189,248,0.11);
+    --gold: #facc15;
+    --purple: #c084fc;
+    --focus-ring: #34d399;
+  }
+
+  /* 7. Solaris Amethyst (Deep Nebula Indigo & Gold) */
+  .t-solaris-amethyst {
+    --bg: radial-gradient(circle at 80% 10%, rgba(167,139,250,0.065), transparent 40%), #080711;
+    --sidebar-bg: #06050d;
+    --surface: #11101d;
+    --surface-glass: rgba(17, 16, 29, 0.82);
+    --surface-2: #181629;
+    --surface-3: #221f38;
+    --surface-accordion: #0d0c16;
+    --border: rgba(216,180,254,0.11);
+    --border-strong: rgba(167,139,250,0.34);
+    --text: #f5f3ff;
+    --text-2: #a8a2c4;
+    --text-3: #8882a6;
+    --accent: #a78bfa;
+    --accent-ink: #c4b5fd;
+    --accent-soft: rgba(167,139,250,0.14);
+    --accent-border: rgba(167,139,250,0.38);
+    --pos: #34d399;
+    --pos-soft: rgba(52,211,153,0.12);
+    --neg: #fb7185;
+    --neg-soft: rgba(251,113,133,0.12);
+    --info: #38bdf8;
+    --info-soft: rgba(56,189,248,0.12);
+    --gold: #fbbf24;
+    --purple: #c084fc;
+    --focus-ring: #a78bfa;
+  }
+
+  /* 8. Astrolabe Swiss (Warm Dark Ash & Crimson Signal) */
+  .t-astrolabe-swiss {
+    --bg: #0c0c0e;
+    --sidebar-bg: #08080a;
+    --surface: #141417;
+    --surface-glass: rgba(20, 20, 23, 0.88);
+    --surface-2: #1c1c20;
+    --surface-3: #26262c;
+    --surface-accordion: #101013;
+    --border: rgba(255,255,255,0.09);
+    --border-strong: rgba(255,255,255,0.22);
+    --text: #fafaf9;
+    --text-2: #a8a8b3;
+    --text-3: #8a8a96;
+    --accent: #f43f5e;
+    --accent-ink: #fda4af;
+    --accent-soft: rgba(244,63,94,0.14);
+    --accent-border: rgba(244,63,94,0.38);
+    --pos: #34d399;
+    --pos-soft: rgba(52,211,153,0.12);
+    --neg: #fb7185;
+    --neg-soft: rgba(251,113,133,0.12);
+    --info: #38bdf8;
+    --info-soft: rgba(56,189,248,0.12);
+    --gold: #facc15;
+    --purple: #c084fc;
+    --focus-ring: #fb7185;
+  }
+
+  .theme-accent-text { color: var(--accent-ink); }
+  .viewport-canvas ::selection { background: var(--accent-soft); color: #fff; }
+
+  /* ==================== AETHER EDITORIAL LAYOUT (POLISHED) ==================== */
+  .page-wrap {
+    max-width: 1480px;
+    margin: 0 auto;
+    padding: 24px 28px 44px;
+  }
+  .aether-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .aether-title {
+    margin: 0;
+    font-family: 'Archivo', 'Figtree', sans-serif;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: var(--text);
+  }
+  .aether-sub {
+    margin: 4px 0 0;
+    font-size: 13.5px;
+    color: var(--text-2);
+  }
+  .meta-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+
+  .sheet {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.28);
+  }
+  .surface-glass .sheet {
+    background: var(--surface-glass);
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+  }
+
+  /* 4-Cell P&L Executive Band */
+  .pnl-band {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr 1fr;
+  }
+  .pnl-cell {
+    padding: 20px 24px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .pnl-cell:last-child { border-right: none; }
+  .pnl-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pnl-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    margin: 7px 0 8px;
+  }
+  .pnl-val.lead { font-size: 34px; }
+  .pnl-bar {
+    display: flex;
+    height: 6px;
+    border-radius: 99px;
+    overflow: hidden;
+    background: var(--surface-3);
+    margin-bottom: 8px;
+  }
+
+  /* Hero Split Row: Left Stack (Ongoing + Bonuses) & Right Chart Sheet */
+  .hero-row {
+    display: grid;
+    grid-template-columns: 410px minmax(0, 1fr);
+    gap: 18px;
+    margin: 18px 0 20px;
+    align-items: stretch;
+  }
+  .hero-left {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .badge-ongoing {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    border: 1px solid var(--accent-border);
+  }
+  .badge-done {
+    background: var(--pos-soft);
+    color: var(--pos);
+    border: 1px solid rgba(52,211,153,0.28);
+  }
+  .badge-pvp { background: var(--neg-soft); color: var(--neg); border: 1px solid rgba(251,113,133,0.28); }
+  .badge-pve { background: var(--info-soft); color: var(--info); border: 1px solid rgba(56,189,248,0.28); }
+  .badge-combat { background: rgba(249,115,22,0.12); color: #fb923c; border: 1px solid rgba(249,115,22,0.28); }
+  .badge-delivery { background: var(--pos-soft); color: var(--pos); border: 1px solid rgba(52,211,153,0.28); }
+
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+  .wave-pips { display: inline-flex; gap: 3px; align-items: center; }
+  .wave-pip { width: 13px; height: 5px; border-radius: 2px; background: var(--surface-3); }
+  .wave-pip.done { background: var(--pos); }
+  .wave-pip.active { background: var(--accent); }
+
+  /* Segmented Controls & Search */
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .seg-btn {
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    border-color: var(--accent-border);
+  }
+
+  .search-wrap { position: relative; display: inline-flex; align-items: center; }
+  .search-wrap svg { position: absolute; left: 9px; color: var(--text-3); pointer-events: none; }
+  .search-input {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 12.5px;
+    padding: 6px 11px 6px 30px;
+    width: 195px;
+    transition: border-color 150ms ease;
+  }
+  .search-input::placeholder { color: var(--text-3); }
+  .search-input:focus { border-color: var(--accent); outline: none; }
+
+  /* Interactive Bonus Cards */
+  .bonus-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .bonus-card:hover { background: var(--surface-3); border-color: var(--border-strong); }
+  .bonus-card.inactive img { opacity: 0.35; filter: grayscale(0.75); }
+
+  /* Ongoing Operation Cards */
+  .op-card {
+    padding: 12px 14px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .op-card:hover { background: var(--surface-3); border-color: var(--accent-border); }
+  .op-card.selected { border-color: var(--accent-border); background: var(--accent-soft); }
+
+  /* Tables & Inline Accordion */
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .data-table th {
+    text-align: left;
+    padding: 10px 10px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--text-3);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+  .data-table th.r, .data-table td.r { text-align: right; }
+  .data-table th.c, .data-table td.c { text-align: center; }
+  .data-table td {
+    padding: 10px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  .data-table tbody tr.mission-row {
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+  .data-table tbody tr.mission-row:hover { background: var(--surface-2); }
+  .data-table tbody tr.mission-row.is-ongoing { background: rgba(255,255,255,0.02); }
+  .data-table tbody tr.mission-row.is-expanded { background: var(--accent-soft); }
+
+  .accordion-cell {
+    padding: 0 !important;
+    white-space: normal !important;
+    background: var(--surface-accordion);
+    border-bottom: 1px solid var(--border-strong);
+  }
+  /* ==================== MISSION LEDGER & INLINE DOSSIER POLISH ==================== */
+  .ledger-summary-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+  .reset-filter-btn {
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .reset-filter-btn:hover { background: var(--surface-2); color: var(--text); }
+
+  .yield-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    justify-content: flex-end;
+  }
+  .estar-tag {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 3px;
+    letter-spacing: 0.02em;
+  }
+  .estar-pass {
+    color: var(--pos);
+    background: var(--pos-soft);
+    border: 1px solid rgba(52,211,153,0.28);
+  }
+  .estar-low {
+    color: var(--text-3);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .accordion-inner {
+    padding: 18px 22px 22px;
+  }
+  .dossier-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .dossier-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dossier-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .dossier-nav-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+  .dossier-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  .dossier-ledger-band {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .dossier-bay {
+    padding: 14px 18px;
+  }
+  .dossier-bay + .dossier-bay {
+    border-left: 1px solid var(--border);
+  }
+  .eq-row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-top: 8px;
+  }
+  .eq-term { display: flex; flex-direction: column; gap: 1px; }
+  .eq-term .lbl { font-size: 10.5px; color: var(--text-3); font-weight: 600; }
+  .eq-term .val { font-family: 'JetBrains Mono', monospace; font-size: 14.5px; font-weight: 700; }
+  .eq-op { color: var(--text-3); font-family: 'JetBrains Mono', monospace; font-size: 13px; align-self: center; }
+
+  .accordion-split {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 16px;
+    margin-top: 14px;
+    align-items: start;
+  }
+  .dossier-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .dossier-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-2);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .wave-timeline-row {
+    display: grid;
+    grid-template-columns: 118px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .wave-timeline-row:last-child { border-bottom: none; }
+  .wave-node {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .wave-badge-dot {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .battle-row {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .battle-row:last-child { border-bottom: none; }
+  .exchange-bar {
+    height: 5px;
+    border-radius: 99px;
+    background: var(--surface-3);
+    overflow: hidden;
+    display: flex;
+    margin: 8px 0 6px;
+  }
+
+  .expand-chev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    color: var(--text-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    transition: transform 150ms ease, color 150ms ease, border-color 150ms ease;
+  }
+  .is-expanded .expand-chev {
+    transform: rotate(90deg);
+    color: var(--accent-ink);
+    border-color: var(--accent-border);
+  }
+
+  /* Facility Tiles & Planet Orbs */
+  .planet-orb {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    border: 1.5px solid rgba(255,255,255,0.22);
+    box-shadow: inset -6px -6px 12px rgba(0,0,0,0.55);
+  }
+  .fac-tile {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: 7px;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    margin: 0 auto;
+    cursor: pointer;
+  }
+  .fac-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .fac-tile.zero img { opacity: 0.28; filter: grayscale(0.85); }
+  .fac-lvl {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    background: rgba(6,10,16,0.94);
+    color: #ffffff;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 0 4px;
+    line-height: 15px;
+    border-radius: 3px;
+    border: 1px solid rgba(255,255,255,0.22);
+  }
+  .fac-tile.zero .fac-lvl { color: #cbd5e1; border-color: rgba(255,255,255,0.16); }
+
+  /* Loot Pills */
+  .loot-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .loot-pill img { width: 15px; height: 15px; border-radius: 3px; object-fit: cover; display: block; }
+
+  /* Charts */
+  .chart-host { position: relative; width: 100%; height: 278px; }
+  .chart-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .chart-tooltip {
+    position: fixed;
+    pointer-events: none;
+    z-index: 400;
+    background: rgba(7,11,18,0.96);
+    color: #f8fafc;
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 8px;
+    padding: 10px 12px;
+    min-width: 185px;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.62);
+    font-size: 12px;
+    display: none;
+  }
+  .fac-tooltip {
+    position: fixed;
+    pointer-events: none;
+    z-index: 410;
+    width: 300px;
+    background: rgba(7,11,18,0.97);
+    color: #f8fafc;
+    border: 1px solid rgba(255,255,255,0.17);
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.68);
+    display: none;
+  }
+
+  .accordion-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .scan-opt-grid {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  /* Responsive */
+  @media (max-width: 1240px) {
+    .pnl-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hero-row, .accordion-split, .dossier-ledger-band { grid-template-columns: minmax(0, 1fr); }
+    .dossier-bay + .dossier-bay { border-left: none; border-top: 1px solid var(--border); }
+  }
+  @media (max-width: 960px) {
+    .nexus-sidebar { display: none; }
+    .nexus-sidebar.mobile-open {
+      display: flex;
+      position: fixed;
+      top: 52px;
+      left: 0;
+      bottom: 0;
+      z-index: 250;
+      box-shadow: 16px 0 40px rgba(0,0,0,0.65);
+    }
+  }
+  @media (max-width: 780px) {
+    .page-wrap { padding: 14px; }
+    .pnl-band { grid-template-columns: 1fr; }
+    .pnl-cell { border-right: none; border-bottom: 1px solid var(--border); padding: 14px 16px; }
+    .pnl-cell:last-child { border-bottom: none; }
+    .accordion-inner {
+      padding: 12px;
+      position: sticky;
+      left: 0;
+      width: calc(100vw - 30px);
+      max-width: 100%;
+    }
+    .wave-timeline-row { grid-template-columns: 1fr; gap: 8px; }
+    .accordion-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .scan-opt-grid { grid-template-columns: 1fr; }
+    .bar-brand span { display: none; }
+  }
+
+  /* ==================== CLEAN TABLE MISSION LEDGER ==================== */
+  :root {
+    --metal: #e6953c;
+    --crystal: #4caee6;
+    --deut: #43d159;
+    --ships: #e5c04b;
+    --xp: #c084fc;
+    --live: #fbbf24;
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .status-dot.live { background: var(--live); }
+  .status-dot.done { background: var(--pos); opacity: 0.85; }
+  .status-dot.loss { background: var(--neg); }
+  .anom-ico { width: 34px; height: 34px; display: block; margin: 0 auto; object-fit: contain; }
+  .anom-ico.pvp { filter: sepia(1) hue-rotate(-18deg) saturate(5) brightness(1.08); }
+  .li-ico {
+    width: 14px; height: 14px; object-fit: contain; flex-shrink: 0;
+    filter: brightness(0) saturate(100%) invert(78%) sepia(54%) saturate(1100%) hue-rotate(162deg) brightness(102%) contrast(98%);
+  }
+  .receipt-line .li-ico { width: 15px; height: 15px; }
+  .micro-meta {
+    font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 6px; margin-top: 2px;
+    white-space: nowrap;
+  }
+  .dot-sep { color: var(--text-3); }
+  .chip-toggle {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--surface-accordion);
+    color: var(--text-2); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .chip-toggle:hover { color: var(--text); border-color: var(--border-strong); }
+  .chip-toggle.active { background: var(--pos-soft); color: var(--pos); border-color: rgba(52,211,153,0.34); }
+  .comp-bar {
+    height: 4px; border-radius: 99px; background: var(--surface-3); overflow: hidden; display: flex;
+  }
+  .comp-bar i { display: block; height: 100%; }
+
+  table.clean-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.clean-table th {
+    padding: 9px 14px; font-size: 10.5px; font-weight: 700; color: var(--text-3);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    background: var(--surface-accordion); border-bottom: 1px solid var(--border);
+    text-align: left; white-space: nowrap; user-select: none;
+  }
+  table.clean-table th.r, table.clean-table td.r { text-align: right; }
+  table.clean-table th.sortable { cursor: pointer; }
+  table.clean-table th.sortable:hover { color: var(--text); }
+  table.clean-table td {
+    padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap;
+  }
+  table.clean-table tbody tr.mrow { cursor: pointer; transition: background 110ms ease; }
+  table.clean-table tbody tr.mrow:hover { background: rgba(255,255,255,0.025); }
+  table.clean-table tbody tr.mrow.open { background: var(--surface-2); }
+  table.clean-table .chev { color: var(--text-3); transition: transform 140ms ease; display: inline-flex; }
+  table.clean-table tr.mrow.open .chev { transform: rotate(90deg); color: var(--text); }
+
+  .o1-tear {
+    background: var(--surface-accordion);
+    border-bottom: 1px solid var(--border-strong);
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+  .o1-zone { padding: 16px 18px; min-width: 0; }
+  .o1-zone + .o1-zone { border-left: 1px solid var(--border); }
+  .o1-wave-zone { padding: 14px 16px 12px; min-width: 0; overflow-x: auto; }
+  .zone-kicker {
+    font-size: 10.5px; font-weight: 700; color: var(--text-3);
+    text-transform: uppercase; letter-spacing: 0.07em;
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 11px;
+  }
+  .receipt-line {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4.5px 0; font-size: 12px; border-bottom: 1px dashed rgba(255,255,255,0.06);
+  }
+  .receipt-line:last-child { border-bottom: none; }
+  .receipt-line .name { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); }
+  .receipt-line img, .receipt-line svg { width: 15px; height: 15px; border-radius: 3px; object-fit: cover; flex-shrink: 0; }
+
+  table.clean-table table.wave-grid-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.clean-table table.wave-grid-tbl th {
+    padding: 0 8px 9px; font-size: 10px; font-weight: 700; color: var(--text-3);
+    text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--border);
+    text-align: right; background: transparent; white-space: nowrap; vertical-align: middle;
+  }
+  table.clean-table table.wave-grid-tbl th .th-ico {
+    display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; vertical-align: middle;
+  }
+  table.clean-table table.wave-grid-tbl th .th-ico img,
+  table.clean-table table.wave-grid-tbl th .th-ico svg {
+    width: 14px; height: 14px; border-radius: 3px; object-fit: cover; display: block; flex-shrink: 0;
+  }
+  table.clean-table table.wave-grid-tbl th.l,
+  table.clean-table table.wave-grid-tbl td.l { text-align: left; }
+  table.clean-table table.wave-grid-tbl th:first-child,
+  table.clean-table table.wave-grid-tbl td:first-child { text-align: left; padding-left: 2px; }
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > th:nth-child(7),
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > td:nth-child(7) {
+    padding-right: 16px;
+  }
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > th:last-child,
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > td:last-child {
+    border-left: 1px solid rgba(255, 255, 255, 0.11);
+    padding-left: 16px;
+    padding-right: 2px;
+  }
+  table.clean-table table.wave-grid-tbl td {
+    padding: 9px 8px; border-bottom: 1px solid var(--border); text-align: right;
+    vertical-align: middle; white-space: nowrap;
+  }
+  table.clean-table table.wave-grid-tbl tr:last-child td { border-bottom: none; }
+  table.clean-table table.wave-grid-tbl tr.df-row td { background: rgba(125, 211, 252, 0.03); }
+  table.clean-table table.wave-grid-tbl tr.sigma-sub td {
+    border-top: 1px solid var(--border-strong); border-bottom: none;
+    padding-top: 10px; padding-bottom: 4px; font-weight: 700; color: var(--text-2);
+  }
+  table.clean-table table.wave-grid-tbl tr.ship-tray-row td {
+    background: var(--surface); padding: 10px 12px 12px 44px; text-align: left;
+    white-space: normal; border-bottom: 1px solid var(--border);
+  }
+  .ship-cluster { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; flex-wrap: nowrap; }
+  .ship-pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border-radius: 4px;
+    background: var(--surface-2); border: 1px solid rgba(229,192,75,0.22);
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; color: var(--ships);
+    white-space: nowrap; line-height: 1.3;
+  }
+  .ship-pill img { width: 14px; height: 14px; border-radius: 2px; object-fit: cover; display: block; }
+  .ship-more-btn {
+    display: inline-flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 4px; cursor: pointer;
+    background: var(--surface-3); border: 1px solid var(--border-strong);
+    color: var(--text); font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 700;
+    line-height: 1.3; transition: background 120ms ease, border-color 120ms ease;
+  }
+  .ship-more-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.28); }
+  .ship-more-btn.open { background: rgba(229,192,75,0.16); color: var(--ships); border-color: rgba(229,192,75,0.42); }
+  .ship-tray-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 6px; }
+  .ship-tray-item {
+    display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; font-size: 11.5px;
+  }
+  .ship-tray-item img { width: 20px; height: 20px; border-radius: 3px; object-fit: cover; flex-shrink: 0; }
+
+  .btl-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    min-width: 248px; padding: 6px 10px; border-radius: 5px; text-align: left;
+    border-left: 2px solid transparent; transition: background 120ms ease;
+  }
+  .btl-card.flawless { border-left-color: var(--pos); background: rgba(52, 211, 153, 0.045); }
+  .btl-card.flawless:hover { background: rgba(52, 211, 153, 0.08); }
+  .btl-card.losses { border-left-color: var(--live); background: rgba(251, 191, 36, 0.055); }
+  .btl-card.losses:hover { background: rgba(251, 191, 36, 0.095); }
+  .btl-card.defeat { border-left-color: var(--neg); background: rgba(248, 113, 113, 0.065); }
+  .btl-card.defeat:hover { background: rgba(248, 113, 113, 0.11); }
+  .btl-name {
+    font-size: 12px; font-weight: 600; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .btl-state { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+
+  .pager-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 10px; padding: 11px 16px;
+    background: var(--surface-accordion); border-top: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-2);
+  }
+  .pager-btns { display: inline-flex; align-items: center; gap: 4px; }
+  .pager-btn {
+    min-width: 28px; height: 26px; padding: 0 8px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .pager-btn:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
+  .pager-btn.active { background: var(--surface-3); color: var(--text); border-color: rgba(255,255,255,0.28); font-weight: 700; }
+  .pager-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .lab-tooltip {
+    position: fixed; pointer-events: none; z-index: 420;
+    background: rgba(11, 14, 21, 0.97); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 9px;
+    padding: 11px 13px; min-width: 230px; max-width: 310px;
+    font-size: 11.5px; display: none;
+  }
+  @media (max-width: 960px) {
+    .o1-tear { grid-template-columns: 1fr; }
+    .o1-zone + .o1-zone { border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <!-- TOP THEME SWITCHER BAR -->
+  <header class="theme-bar">
+    <div class="bar-brand">
+      <div class="bar-brand-badge" aria-hidden="true">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+      </div>
+      <span>Themes</span>
+    </div>
+
+    <nav class="theme-pills" id="themeSwitcher" aria-label="Dark theme options"></nav>
+
+    <div class="bar-actions">
+      <button class="chrome-btn" id="surfaceModeBtn" type="button" title="Toggle between Crisp Matte cards and Nexus Frosted Glass">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m3 15 12-12M9 21l12-12"/></svg>
+        <span id="surfaceModeLabel">Matte</span>
+      </button>
+      <button class="chrome-btn active" id="toggleSidebarBtn" type="button" title="Toggle OGame Nexus left sidebar">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+        <span>Sidebar</span>
+      </button>
+      <button class="chrome-btn" id="toggleNotesBtn" type="button" title="Inspect active theme color tokens">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+        <span>Palette</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- PALETTE INSPECTOR POPOVER -->
+  <aside class="notes-popover" id="notesPopover" aria-live="polite">
+    <button class="notes-close" id="closeNotesBtn" aria-label="Close palette details">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+    <h3 id="notesTitle"></h3>
+    <p id="notesSummary"></p>
+    <div class="palette-chips" id="notesChips"></div>
+  </aside>
+
+  <!-- MAIN SHELL -->
+  <div class="stage-body">
+    <aside class="nexus-sidebar" id="nexusSidebar" aria-label="OGame Nexus Navigation">
+      <div class="ns-logo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/><circle cx="12" cy="12" r="3"/></svg>
+        <div>OGAME <span class="theme-accent-text">NEXUS</span></div>
+      </div>
+      <div class="ns-nav">
+        <div class="ns-item">Overview</div>
+        <div class="ns-item">Expeditions</div>
+        <div class="ns-item active">Anomalies</div>
+        <div class="ns-item">Lifeforms</div>
+        <div class="ns-item">Combats</div>
+        <div class="ns-item">Raid Radar</div>
+        <div class="ns-item">Debris Fields</div>
+        <div class="ns-item">Empire</div>
+        <div class="ns-item">Costs Planner</div>
+        <div class="ns-item">Tools</div>
+        <div class="ns-item">Settings</div>
+      </div>
+      <div class="ns-footer">
+        <div class="ns-avatar">Z</div>
+        <div style="min-width:0;">
+          <div style="font-size:12.5px;font-weight:700;color:#f8fafc;">Zenith</div>
+          <div style="font-size:11px;color:#8c9bb0;">Buzz · s283-en</div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="viewport-canvas t-obsidian-carbon" id="stageViewport"></main>
+  </div>
+</div>
+
+<!-- Shared Floating Tooltips -->
+<div class="chart-tooltip" id="chartTooltip"></div>
+<div class="lab-tooltip" id="labTip"></div>
+<div class="fac-tooltip" id="facTooltip"></div>
+
+<script>
+const ICON_BASE = '../public/icons';
+
+const THEMES = [
+  {
+    id: 't-nexus-midnight', key: '1', name: 'Nexus Midnight',
+    sw1: '#03070e', sw2: '#38bdf8',
+    desc: 'Harmonizes directly with the rest of OGame Nexus (#03070e deep-space abyss + #0a111e slate cards + #38bdf8 cyan command ink).',
+    tokens: [['Canvas','#03070e'],['Surface','#0a111e'],['Elevated','#10192b'],['Accent','#38bdf8'],['Profit','#34d399']]
+  },
+  {
+    id: 't-orion-ember', key: '2', name: 'Orion Ember',
+    sw1: '#090a0e', sw2: '#f59e0b',
+    desc: 'Deep charcoal obsidian paired with Project Orion’s signature solar amber (#f59e0b) for active ops and focus states.',
+    tokens: [['Canvas','#090a0e'],['Surface','#111319'],['Elevated','#171a22'],['Accent','#f59e0b'],['Profit','#34d399']]
+  },
+  {
+    id: 't-velvet-copper', key: '3', name: 'Velvet Copper',
+    sw1: '#100f14', sw2: '#ea6a3a',
+    desc: 'Warm charcoal editorial ink that transposes Aether’s original International Orange (#ea6a3a) & warm paper contrast into dark mode.',
+    tokens: [['Canvas','#100f14'],['Surface','#17161d'],['Elevated','#1f1d27'],['Accent','#ea6a3a'],['Profit','#2dd4bf']]
+  },
+  {
+    id: 't-obsidian-carbon', key: '4', name: 'Obsidian Carbon',
+    sw1: '#0a0b0e', sw2: '#e2e8f0',
+    desc: 'Ultra-clean neutral graphite with zero background hue tint — pure monochrome chrome lets chart and resource colors do all the talking.',
+    tokens: [['Canvas','#0a0b0e'],['Surface','#121418'],['Elevated','#191c22'],['Accent','#e2e8f0'],['Profit','#34d399']]
+  },
+  {
+    id: 't-abyssal-cobalt', key: '5', name: 'Abyssal Cobalt',
+    sw1: '#050a14', sw2: '#60a5fa',
+    desc: 'Institutional deep navy-sapphire quant desk with icy steel hairlines and crisp cobalt highlights.',
+    tokens: [['Canvas','#050a14'],['Surface','#0c1424'],['Elevated','#131f35'],['Accent','#60a5fa'],['Profit','#2dd4bf']]
+  },
+  {
+    id: 't-aurora-pine', key: '6', name: 'Aurora Pine',
+    sw1: '#060b0a', sw2: '#10b981',
+    desc: 'Calm dark pine-slate surfaces paired with emerald telemetry — low eye strain with sharp positive ROI readability.',
+    tokens: [['Canvas','#060b0a'],['Surface','#0c1413'],['Elevated','#121e1c'],['Accent','#10b981'],['Profit','#34d399']]
+  },
+  {
+    id: 't-solaris-amethyst', key: '7', name: 'Solaris Amethyst',
+    sw1: '#080711', sw2: '#a78bfa',
+    desc: 'Deep cosmic indigo paired with soft violet accents, echoing Lifeform/Artifact lore while staying sharp and disciplined.',
+    tokens: [['Canvas','#080711'],['Surface','#11101d'],['Elevated','#181629'],['Accent','#a78bfa'],['Profit','#34d399']]
+  },
+  {
+    id: 't-astrolabe-swiss', key: '8', name: 'Astrolabe Swiss',
+    sw1: '#0c0c0e', sw2: '#f43f5e',
+    desc: 'Crisp matte charcoal with alabaster ink and Swiss crimson signal markers — editorial precision after dark.',
+    tokens: [['Canvas','#0c0c0e'],['Surface','#141417'],['Elevated','#1c1c20'],['Accent','#f43f5e'],['Profit','#34d399']]
+  }
+];
+
+const BUILDINGS = [
+  { id: 45,   short: 'Scanner',   name: 'Interstellar Anomaly Scanner', icon: `${ICON_BASE}/facilities/interstellar_anomaly_scanner_large.jpg`, color: '#38bdf8', type: 'facility', total: 514, effect: l => `Level ${l} (Produces Lithium)`, desc: 'Discovers deep-space anomalies and generates Lithium hourly on this colony.' },
+  { id: 4003, short: 'Metal',     name: 'Metal Recycling Unit',         icon: `${ICON_BASE}/facilities/metal_recycling_unit_large.jpg`,         color: '#f97316', type: 'bonus',    total: 208, effect: l => `+${(l*0.2).toFixed(1)}% Metal found`, desc: 'Boosts Metal loot obtained from anomaly waves (+0.2% per level).' },
+  { id: 4004, short: 'Crystal',   name: 'Crystal Finishing Station',    icon: `${ICON_BASE}/facilities/crystal_finishing_station_large.jpg`,    color: '#38bdf8', type: 'bonus',    total: 190, effect: l => `+${(l*0.2).toFixed(1)}% Crystal found`, desc: 'Boosts Crystal loot obtained from anomaly waves (+0.2% per level).' },
+  { id: 4006, short: 'Deuterium', name: 'High-Pressure Deut Tanks',     icon: `${ICON_BASE}/facilities/high-pressure_deuterium_tanks_large.jpg`,color: '#22c55e', type: 'bonus',    total: 197, effect: l => `+${(l*0.2).toFixed(1)}% Deut found`, desc: 'Boosts Deuterium loot obtained from anomaly waves (+0.2% per level).' },
+  { id: 4002, short: 'Lithium',   name: 'Lithium Electrolysis Lab',     icon: `${ICON_BASE}/facilities/lithium_electrolysis_lab_large.jpg`,     color: '#06b6d4', type: 'bonus',    total: 0,   effect: l => `+${(l*0.2).toFixed(1)}% Lithium gathered`, desc: 'Increases Lithium harvested during anomaly operations (+0.2% per level).' },
+  { id: 4001, short: 'Ships',     name: 'Intergalactic Recovery Centre',icon: `${ICON_BASE}/facilities/intergalactic_recovery_centre_large.jpg`,color: '#facc15', type: 'bonus',    total: 80,  effect: l => `+${(l*0.2).toFixed(1)}% Ships found`, desc: 'Increases ship fleets recovered from anomaly waves (+0.2% per level).' },
+  { id: 4005, short: 'XP & Art',  name: 'Anomaly Analysis Centre',      icon: `${ICON_BASE}/facilities/anomaly_analysis_centre_large.jpg`,      color: '#a855f7', type: 'bonus',    total: 0,   effect: l => `+${(l*0.2).toFixed(1)}% XP & Artifacts`, desc: 'Increases Lifeform XP and Ancient Artifacts found (+0.2% per level).' },
+  { id: 4007, short: 'Convert',   name: 'Catalytic Convertor',          icon: `${ICON_BASE}/facilities/catalytic_convertor_large.jpg`,          color: '#f59e0b', type: 'bonus',    total: 0,   effect: l => `-${(l*0.05).toFixed(2)}% Conversion cost`, desc: 'Reduces resource transformation cost when converting Lithium (-0.05% per level).' }
+];
+
+const PLANETS = [
+  { name: 'Quiereme', coords: '1:415:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #7dd3fc, #0e7490 65%, #082f49)', lvls: {45:39, 4003:16, 4004:16, 4006:16, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'ton',      coords: '1:416:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #6ee7b7, #047857 65%, #064e3b)', lvls: {45:37, 4003:15, 4004:15, 4006:15, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Rumble',   coords: '2:418:8', lf: 'Mechas',    lfColor: '#c084fc', orb: 'radial-gradient(circle at 30% 30%, #93c5fd, #1d4ed8 65%, #172554)', lvls: {45:37, 4003:16, 4004:16, 4006:16, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'ICEY',     coords: '3:418:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #a5f3fc, #0284c7 65%, #0c4a6e)', lvls: {45:39, 4003:16, 4004:15, 4006:15, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Winny',    coords: '4:418:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #bef264, #3f6212 65%, #1a2e05)', lvls: {45:38, 4003:15, 4004:14, 4006:14, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Kettama',  coords: '5:416:8', lf: 'Kaelesh',   lfColor: '#22d3ee', orb: 'radial-gradient(circle at 30% 30%, #fde68a, #b45309 65%, #451a03)', lvls: {45:38, 4003:15, 4004:14, 4006:15, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Valkyrie', coords: '5:417:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #c4b5fd, #5b21b6 65%, #2e1065)', lvls: {45:37, 4003:15, 4004:14, 4006:14, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Nyx',      coords: '5:419:8', lf: 'Rock\'tal', lfColor: '#facc15', orb: 'radial-gradient(circle at 30% 30%, #fca5a5, #991b1b 65%, #450a0a)', lvls: {45:36, 4003:14, 4004:13, 4006:14, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Hyperion', coords: '5:420:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #fdba74, #c2410c 65%, #431407)', lvls: {45:36, 4003:15, 4004:13, 4006:14, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Aurelia',  coords: '6:112:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #99f6e4, #0f766e 65%, #134e4a)', lvls: {45:36, 4003:14, 4004:13, 4006:13, 4002:0, 4001:5, 4005:0, 4007:0} },
+  { name: 'Boreal',   coords: '6:114:8', lf: 'Mechas',    lfColor: '#c084fc', orb: 'radial-gradient(circle at 30% 30%, #bae6fd, #0369a1 65%, #082f49)', lvls: {45:36, 4003:14, 4004:12, 4006:13, 4002:0, 4001:5, 4005:0, 4007:0} },
+  { name: 'Solstice', coords: '7:204:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #fef08a, #a16207 65%, #422006)', lvls: {45:35, 4003:14, 4004:12, 4006:13, 4002:0, 4001:5, 4005:0, 4007:0} },
+  { name: 'Vespera',  coords: '8:310:8', lf: 'Kaelesh',   lfColor: '#22d3ee', orb: 'radial-gradient(circle at 30% 30%, #e9d5ff, #6b21a8 65%, #3b0764)', lvls: {45:35, 4003:15, 4004:12, 4006:13, 4002:0, 4001:6, 4005:0, 4007:0} },
+  { name: 'Outpost X',coords: '9:044:8', lf: 'Humans',    lfColor: '#60a5fa', orb: 'radial-gradient(circle at 30% 30%, #cbd5e1, #475569 65%, #0f172a)', lvls: {45:35, 4003:14, 4004:11, 4006:12, 4002:0, 4001:5, 4005:0, 4007:0} }
+];
+
+const MISSIONS = [
+  {
+    id: 'm1', date: 'Dec 17, 12:20', ts: 1797502800, name: 'Medium Alien Encounter', coords: '5:411:9',
+    level: 413, env: 'pvp', cat: 'combat', status: 'in_progress', endsIn: '24m 18s', curWave: 1, totalWaves: 2,
+    gross: 0, losses: 0, net: 0, lithium: 0, cashback: 0, yield: 0, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 0, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, status: 'En route · 11m left', msu: 0, metal: 0, crystal: 0, deut: 0, li: 0, ships: {} }],
+    battles: []
+  },
+  {
+    id: 'm2', date: 'Dec 17, 11:02', ts: 1797498120, name: 'Alien Encounter', coords: '5:468:15',
+    level: 536, env: 'pvp', cat: 'combat', status: 'in_progress', endsIn: '48m 05s', curWave: 4, totalWaves: 4,
+    gross: 95400000, losses: 2400000, net: 93000000, lithium: 5700000, cashback: 0, yield: 16.3, debris: 4100000, xp: 14200, artifacts: 240,
+    totM: 52000000, totC: 19050000, totD: 3580000, shipMsu: 16670000,
+    waves: [
+      { n: 1, status: 'Claimed', msu: 22100000, metal: 12400000, crystal: 4800000, deut: 840000, li: 1425000, ships: { 'Cruiser': 112 }, combat: { outcome: 'VICTORY', vs: 'Alien Scout Pack', enemy: 21400000, lost: 0, lostShips: {} } },
+      { n: 2, status: 'Claimed', msu: 24500000, metal: 14200000, crystal: 5100000, deut: 900000, li: 1425000, ships: { 'Light Fighter': 842, 'Heavy Fighter': 215, 'Cruiser': 112, 'Battleship': 64, 'Battlecruiser': 48, 'Bomber': 22, 'Destroyer': 18, 'Pathfinder': 85 }, combat: { outcome: 'VICTORY', vs: 'Alien Vanguard', enemy: 26800000, lost: 0, lostShips: {} } },
+      { n: 3, status: 'Claimed', msu: 23800000, metal: 13600000, crystal: 4950000, deut: 910000, li: 1425000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Alien Destroyer Escort', enemy: 33200000, lost: 1100000, lostShips: { 'Light Fighter': 240, 'Cruiser': 5 } } },
+      { n: 4, status: 'Claimed', msu: 20900000, metal: 11800000, crystal: 4200000, deut: 930000, li: 1425000, ships: { 'Small Cargo': 340, 'Large Cargo': 180, 'Pathfinder': 62, 'Reaper': 14, 'Espionage Probe': 120 }, combat: { outcome: 'VICTORY', vs: 'Alien Dreadnought', enemy: 38700000, lost: 1300000, lostShips: { 'Light Fighter': 300, 'Heavy Fighter': 45, 'Cruiser': 7, 'Pathfinder': 4 } } }
+    ],
+    battles: [
+      { outcome: 'VICTORY', vs: 'Alien Vanguard (W1–W2)', enemy: 48200000, lost: 0, lostShips: {} },
+      { outcome: 'VICTORY', vs: 'Alien Dreadnought (W3–W4)', enemy: 71900000, lost: 2400000, lostShips: { 'Light Fighter': 540, 'Cruiser': 12 } }
+    ]
+  },
+  {
+    id: 'm3', date: 'Dec 16, 22:11', ts: 1797451860, name: 'Delivery: Crystal', coords: '5:486:10',
+    level: 504, env: 'pvp', cat: 'delivery', status: 'completed', curWave: 1, totalWaves: 1,
+    gross: 9800000, losses: 0, net: 9800000, lithium: 895600, cashback: 0, yield: 10.9, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 6533000, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, status: 'Claimed', msu: 9800000, metal: 0, crystal: 6533000, deut: 0, li: 895600, ships: {} }],
+    battles: []
+  },
+  {
+    id: 'm4', date: 'Dec 16, 22:05', ts: 1797451500, name: 'Rescue', coords: '5:424:10',
+    level: 490, env: 'pve', cat: 'combat', status: 'completed', curWave: 1, totalWaves: 1,
+    gross: 8400000, losses: 0, net: 8400000, lithium: 868700, cashback: 515900, yield: 24.2, debris: 0, xp: 6800, artifacts: 115,
+    totM: 4200000, totC: 1800000, totD: 500000, shipMsu: 1680000,
+    waves: [{ n: 1, status: 'Claimed', msu: 8400000, metal: 4200000, crystal: 1800000, deut: 500000, li: 868700, ships: { 'Large Cargo': 140 }, combat: { outcome: 'VICTORY', vs: 'Pirate Ambush', enemy: 19400000, lost: 0, lostShips: {} } }],
+    battles: [{ outcome: 'VICTORY', vs: 'Pirate Ambush', enemy: 19400000, lost: 0, lostShips: {} }]
+  },
+  {
+    id: 'm5', date: 'Dec 16, 20:32', ts: 1797445920, name: 'Delivery: Metal', coords: '5:451:1',
+    level: 445, env: 'pvp', cat: 'delivery', status: 'completed', curWave: 2, totalWaves: 2,
+    gross: 18800000, losses: 0, net: 18800000, lithium: 1600000, cashback: 0, yield: 11.4, debris: 0, xp: 0, artifacts: 0,
+    totM: 18800000, totC: 0, totD: 0, shipMsu: 0,
+    waves: [
+      { n: 1, status: 'Claimed', msu: 9100000, metal: 9100000, crystal: 0, deut: 0, li: 800000, ships: {} },
+      { n: 2, status: 'Claimed', msu: 9700000, metal: 9700000, crystal: 0, deut: 0, li: 800000, ships: {} }
+    ],
+    battles: []
+  },
+  {
+    id: 'm6', date: 'Dec 16, 17:31', ts: 1797435060, name: 'Chaos Mission', coords: '5:425:1',
+    level: 549, env: 'pvp', cat: 'combat', status: 'completed', curWave: 2, totalWaves: 2,
+    gross: 0, losses: 6600000, net: -6600000, lithium: 0, cashback: 0, yield: 0, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 0, totD: 0, shipMsu: 0,
+    waves: [],
+    battles: [{ outcome: 'DEFEAT', vs: 'Chaos Fleet (Intercepted)', enemy: 2100000, lost: 6600000, lostShips: { 'Battlecruiser': 42, 'Pathfinder': 96 } }]
+  },
+  {
+    id: 'm7', date: 'Dec 16, 15:09', ts: 1797426540, name: 'Alien Encounter', coords: '5:431:6',
+    level: 590, env: 'pvp', cat: 'combat', status: 'completed', curWave: 8, totalWaves: 8,
+    gross: 369200000, losses: 11200000, net: 358000000, lithium: 20700000, cashback: 0, yield: 17.6, debris: 14600000, xp: 42600, artifacts: 690,
+    totM: 194000000, totC: 74000000, totD: 16560000, shipMsu: 49400000,
+    waves: [
+      { n: 1, status: 'Claimed', msu: 41200000, metal: 22100000, crystal: 8400000, deut: 2160000, li: 2587500, ships: { 'Reaper': 28, 'Light Fighter': 410 }, combat: { outcome: 'VICTORY', vs: 'Alien Escort', enemy: 26400000, lost: 900000, lostShips: { 'Light Fighter': 210 } } },
+      { n: 2, status: 'Claimed', msu: 44800000, metal: 24500000, crystal: 9200000, deut: 2160000, li: 2587500, ships: { 'Destroyer': 34, 'Cruiser': 90, 'Heavy Fighter': 160, 'Pathfinder': 40, 'Small Cargo': 220 }, combat: { outcome: 'VICTORY', vs: 'Alien Strike Group', enemy: 31200000, lost: 1200000, lostShips: { 'Light Fighter': 260, 'Cruiser': 8 } } },
+      { n: 3, status: 'Claimed', msu: 46100000, metal: 25900000, crystal: 9800000, deut: 1830000, li: 2587500, ships: {}, combat: { outcome: 'VICTORY', vs: 'Alien Cruiser Wing', enemy: 29800000, lost: 1700000, lostShips: { 'Light Fighter': 350, 'Cruiser': 16 } } },
+      { n: 4, status: 'Claimed', msu: 45200000, metal: 24400000, crystal: 9600000, deut: 2130000, li: 2587500, ships: { 'Battlecruiser': 95 }, combat: { outcome: 'VICTORY', vs: 'Alien Mothership', enemy: 162000000, lost: 7400000, lostShips: { 'Light Fighter': 1520, 'Battleship': 22 } } }
+    ],
+    battles: [
+      { outcome: 'VICTORY', vs: 'Alien Armada (W1–W4)', enemy: 114000000, lost: 3800000, lostShips: { 'Light Fighter': 820, 'Cruiser': 24 } },
+      { outcome: 'VICTORY', vs: 'Alien Mothership (W5–W8)', enemy: 162000000, lost: 7400000, lostShips: { 'Light Fighter': 1520, 'Battleship': 22 } }
+    ]
+  },
+  {
+    id: 'm8', date: 'Dec 16, 13:00', ts: 1797418800, name: 'Delivery: Crystal', coords: '5:453:1',
+    level: 556, env: 'pvp', cat: 'delivery', status: 'completed', curWave: 5, totalWaves: 5,
+    gross: 111800000, losses: 0, net: 111800000, lithium: 8700000, cashback: 1200000, yield: 14.1, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 74530000, totD: 0, shipMsu: 0,
+    waves: [
+      { n: 1, status: 'Claimed', msu: 22400000, metal: 0, crystal: 14933000, deut: 0, li: 1740000, ships: {} },
+      { n: 2, status: 'Claimed', msu: 22350000, metal: 0, crystal: 14900000, deut: 0, li: 1740000, ships: {} }
+    ],
+    battles: []
+  },
+  {
+    id: 'm9', date: 'Dec 16, 11:49', ts: 1797414540, name: 'Resource: Crystal', coords: '5:408:6',
+    level: 505, env: 'pvp', cat: 'combat', status: 'completed', curWave: 9, totalWaves: 9,
+    gross: 114200000, losses: 7700000, net: 106500000, lithium: 8700000, cashback: 0, yield: 12.4, debris: 5800000, xp: 18400, artifacts: 310,
+    totM: 12800000, totC: 63400000, totD: 0, shipMsu: 0,
+    waves: [
+      { n: 1, status: 'Claimed', msu: 12600000, metal: 1200000, crystal: 7600000, deut: 0, li: 966000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Crystal Guardians', enemy: 42100000, lost: 3800000, lostShips: { 'Light Fighter': 850, 'Cruiser': 16 } } },
+      { n: 2, status: 'Claimed', msu: 12900000, metal: 1400000, crystal: 7660000, deut: 0, li: 966000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Crystal Guardians', enemy: 42100000, lost: 3900000, lostShips: { 'Light Fighter': 850, 'Cruiser': 16 } } }
+    ],
+    battles: [{ outcome: 'VICTORY', vs: 'Crystal Guardians', enemy: 84200000, lost: 7700000, lostShips: { 'Light Fighter': 1700, 'Cruiser': 32 } }]
+  },
+  {
+    id: 'm10', date: 'Dec 16, 11:19', ts: 1797412740, name: 'Resource: Metal', coords: '5:486:1',
+    level: 424, env: 'pvp', cat: 'combat', status: 'completed', curWave: 1, totalWaves: 1,
+    gross: 8200000, losses: 0, net: 8200000, lithium: 743700, cashback: 0, yield: 11.0, debris: 0, xp: 0, artifacts: 0,
+    totM: 8200000, totC: 0, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, status: 'Claimed', msu: 8200000, metal: 8200000, crystal: 0, deut: 0, li: 743700, ships: {}, combat: { outcome: 'VICTORY', vs: 'Drone Swarm', enemy: 14000000, lost: 0, lostShips: {} } }],
+    battles: [{ outcome: 'VICTORY', vs: 'Drone Swarm', enemy: 14000000, lost: 0, lostShips: {} }]
+  },
+  {
+    id: 'm11', date: 'Dec 16, 10:09', ts: 1797408540, name: 'Delivery: Crystal', coords: '5:415:1',
+    level: 524, env: 'pvp', cat: 'delivery', status: 'completed', curWave: 4, totalWaves: 4,
+    gross: 21500000, losses: 0, net: 21500000, lithium: 1900000, cashback: 0, yield: 11.1, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 14330000, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, status: 'Claimed', msu: 5375000, metal: 0, crystal: 3583000, deut: 0, li: 475000, ships: {} }],
+    battles: []
+  },
+  {
+    id: 'm12', date: 'Dec 16, 10:06', ts: 1797408360, name: 'Resource: Metal', coords: '5:433:10',
+    level: 542, env: 'pvp', cat: 'combat', status: 'completed', curWave: 6, totalWaves: 6,
+    gross: 102400000, losses: 7900000, net: 94500000, lithium: 8400000, cashback: 384100, yield: 12.8, debris: 6200000, xp: 11500, artifacts: 180,
+    totM: 96200000, totC: 0, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, status: 'Claimed', msu: 17060000, metal: 17060000, crystal: 0, deut: 0, li: 1400000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Hostile Wave', enemy: 91000000, lost: 7900000, lostShips: { 'Light Fighter': 1850 } } }],
+    battles: [{ outcome: 'VICTORY', vs: 'Hostile Wave', enemy: 91000000, lost: 7900000, lostShips: { 'Light Fighter': 1850 } }]
+  }
+];
+
+const SERIES_DAYS = ['Dec 4','Dec 5','Dec 6','Dec 7','Dec 8','Dec 9','Dec 10','Dec 11','Dec 12','Dec 13','Dec 14','Dec 15','Dec 16','Dec 17'];
+const CHART_DATA = {
+  overview: {
+    title: 'Anomaly Types Breakdown',
+    subtitle: 'Daily mission volume by mode & type (14d)',
+    series: [
+      { id: 'pvp_combat',   label: 'PvP Combat',   color: '#f43f5e', vals: [1,2,1,3,2,1,2,3,2,4,2,3,5,2] },
+      { id: 'pve_combat',   label: 'PvE Combat',   color: '#38bdf8', vals: [0,1,1,0,1,1,0,1,1,0,1,1,1,0] },
+      { id: 'pvp_delivery', label: 'PvP Delivery', color: '#f97316', vals: [1,1,2,1,1,2,1,2,1,2,2,1,4,1] },
+      { id: 'pve_delivery', label: 'PvE Delivery', color: '#10b981', vals: [0,0,1,0,0,1,0,0,1,0,0,1,0,0] }
+    ],
+    kpis: [
+      { label: 'PvP Combat', val: '15', color: '#fb7185' },
+      { label: 'PvE Combat', val: '3', color: '#38bdf8' },
+      { label: 'PvP Delivery', val: '9', color: '#fb923c' },
+      { label: 'PvE Delivery', val: '1', color: '#34d399' }
+    ]
+  },
+  resources: {
+    title: 'Resource Finds & MSU Yield',
+    subtitle: 'Daily loot + harvested debris across all waves',
+    series: [
+      { id: 'metal',     label: 'Metal',     color: '#E6953C', vals: [32,48,41,62,55,38,71,89,64,104,78,92,168,52] },
+      { id: 'crystal',   label: 'Crystal',   color: '#4CAEE6', vals: [21,29,34,42,36,28,46,52,44,68,54,61,118,34] },
+      { id: 'deuterium', label: 'Deuterium', color: '#43D159', vals: [8,11,9,15,13,9,18,21,16,24,19,22,38,11] },
+      { id: 'msu',       label: 'Total MSU', color: '#38bdf8', dashed: true, vals: [88,125,119,170,148,107,194,230,178,278,216,250,459,136] }
+    ],
+    unit: 'M',
+    kpis: [
+      { label: 'Metal', val: '+642M', color: '#E6953C' },
+      { label: 'Crystal', val: '+318M', color: '#4CAEE6' },
+      { label: 'Deuterium', val: '+64M', color: '#43D159' },
+      { label: 'Total MSU', val: '+1.2B', color: '#38bdf8' }
+    ]
+  },
+  ships: {
+    title: 'Ship Findings',
+    subtitle: 'Recovered ships from combat & rescue waves',
+    series: [
+      { id: 'Cruiser',       label: 'Cruiser',       color: '#818cf8', vals: [45,82,30,110,64,40,95,120,78,140,88,105,180,112] },
+      { id: 'Battlecruiser', label: 'Battlecruiser', color: '#a855f7', vals: [18,24,12,42,26,15,38,54,32,68,41,49,95,48] },
+      { id: 'Pathfinder',    label: 'Pathfinder',    color: '#facc15', vals: [30,45,28,62,48,32,54,75,58,92,64,71,118,85] },
+      { id: 'Reaper',        label: 'Reaper',        color: '#fb923c', vals: [6,11,4,15,9,6,14,19,11,22,15,18,28,12] }
+    ],
+    kpis: [
+      { label: 'Total Ships', val: '2,846', color: '#c084fc' },
+      { label: 'Ships Value', val: '+168M MSU', color: '#facc15' },
+      { label: 'Top Class', val: 'Cruiser', color: '#38bdf8' }
+    ]
+  },
+  lifeform_xp: {
+    title: 'Lifeform Experience',
+    subtitle: 'Daily Lifeform XP won from anomaly waves',
+    series: [
+      { id: 'xp', label: 'Lifeform XP', color: '#a855f7', vals: [4.2,8.5,6.1,12.4,9.8,5.5,14.2,18.6,11.4,24.8,16.2,19.4,42.6,14.2] }
+    ],
+    unit: 'K',
+    kpis: [
+      { label: 'Total Experience', val: '+207.9K XP', color: '#c084fc' },
+      { label: 'Daily Average', val: '14,850 / day', color: '#38bdf8' }
+    ]
+  },
+  artifacts: {
+    title: 'Ancient Artifacts',
+    subtitle: 'Daily Artifact drops for Lifeform tech trees',
+    series: [
+      { id: 'art', label: 'Artifacts', color: '#facc15', vals: [85,140,95,210,165,110,240,295,185,380,260,310,690,240] }
+    ],
+    kpis: [
+      { label: 'Total Artifacts', val: '+3,405', color: '#facc15' },
+      { label: 'Daily Average', val: '243.2 / day', color: '#38bdf8' }
+    ]
+  },
+  lithium: {
+    title: 'Lithium Spent on Missions',
+    subtitle: 'Net fuel invested after cashback refunds',
+    series: [
+      { id: 'spent',    label: 'Lithium Invested', color: '#06b6d4', vals: [3.2,4.8,4.1,6.4,5.2,3.9,7.1,8.8,6.2,10.5,7.9,9.4,20.7,5.7] },
+      { id: 'cashback', label: 'Cashback Saved',   color: '#34d399', vals: [0.1,0.2,0.0,0.3,0.1,0.0,0.4,0.2,0.1,0.5,0.2,0.4,1.7,0.0] }
+    ],
+    unit: 'M',
+    kpis: [
+      { label: 'Gross Lithium', val: '95.1M', color: '#22d3ee' },
+      { label: 'Cashback Saved', val: '-2.1M (2.5%)', color: '#34d399' },
+      { label: 'Weighted Yield', val: '13.1x', color: '#38bdf8' }
+    ]
+  },
+  lithium_yield: {
+    title: 'Lithium Yield Efficiency',
+    subtitle: 'MSU returned per 1 Lithium invested',
+    series: [
+      { id: 'yield', label: 'Avg Yield (x)', color: '#34d399', vals: [11.2,12.4,11.8,13.1,12.6,10.9,13.8,14.2,12.9,15.1,13.4,14.6,17.6,16.3] }
+    ],
+    unit: 'x',
+    kpis: [
+      { label: 'Avg 30d Yield', val: '13.1x', color: '#34d399' },
+      { label: 'Peak Day Yield', val: '17.6x (Dec 16)', color: '#facc15' },
+      { label: 'Effective w/ Scans', val: '12.4x', color: '#38bdf8' }
+    ]
+  },
+  scan_costs: {
+    title: 'Scan Costs & Effective Yield (E*)',
+    subtitle: 'Optimal cutoff E*, scanner ROI curve & 1-wave normalized ranking',
+    series: [
+      { id: 'scan_li', label: 'Scan Lithium', color: '#a78bfa', vals: [0.42,0.68,0.51,0.84,0.62,0.45,0.92,1.10,0.78,1.25,0.88,1.02,1.45,0.64] }
+    ],
+    unit: 'M',
+    kpis: [
+      { label: 'Optimal Cutoff E*', val: '13.4x', color: '#c4b5fd' },
+      { label: 'Scan Share (30d)', val: '5.3%', color: '#38bdf8' },
+      { label: 'Recommended Slots', val: '4 slots', color: '#34d399' }
+    ]
+  }
+};
+
+const SCAN_CURVE = [
+  { res: 3, eStar: 12.14, gain: null,   extra: null,     current: false },
+  { res: 4, eStar: 12.82, gain: '+5.6%',extra: '+14.2M', current: false },
+  { res: 5, eStar: 13.40, gain: '+4.5%',extra: '+11.8M', current: true  },
+  { res: 6, eStar: 13.88, gain: '+3.6%',extra: '+9.4M',  current: false },
+  { res: 7, eStar: 14.24, gain: '+2.6%',extra: '+6.8M',  current: false }
+];
+
+const RANKING_1W = [
+  { name: 'Rescue (PvE)',      norm: '21.8x', raw: '24.2x', waves: '1.4', samples: 12 },
+  { name: 'Alien Encounter',   norm: '16.4x', raw: '17.1x', waves: '6.2', samples: 29 },
+  { name: 'Delivery: Crystal', norm: '13.2x', raw: '13.9x', waves: '3.4', samples: 34 },
+  { name: 'Resource: Crystal', norm: '12.3x', raw: '12.6x', waves: '5.5', samples: 18 },
+  { name: 'Resource: Metal',   norm: '11.9x', raw: '12.4x', waves: '4.1', samples: 22 },
+  { name: 'Delivery: Metal',   norm: '11.1x', raw: '11.4x', waves: '2.3', samples: 19 }
+];
+
+const CHART_TABS = [
+  { id: 'overview',      label: 'Overview' },
+  { id: 'resources',     label: 'Resources' },
+  { id: 'ships',         label: 'Ships' },
+  { id: 'lifeform_xp',   label: 'Lifeform XP' },
+  { id: 'artifacts',     label: 'Artifacts' },
+  { id: 'lithium',       label: 'Lithium' },
+  { id: 'lithium_yield', label: 'Yield' },
+  { id: 'scan_costs',    label: 'Scan Costs & E*' }
+];
+
+const SHIP_ICON_MAP = {
+  'Cruiser': 'cruiser-large.jpg',
+  'Battlecruiser': 'battlecruiser-large.jpg',
+  'Battleship': 'battleship-large.jpg',
+  'Bomber': 'bomber-large.jpg',
+  'Pathfinder': 'pathfinder-large.jpg',
+  'Reaper': 'reaper-large.jpg',
+  'Destroyer': 'destroyer-large.jpg',
+  'Light Fighter': 'light-fighter-large.jpg',
+  'Heavy Fighter': 'heavy-fighter-large.jpg',
+  'Large Cargo': 'large-cargo-large.jpg',
+  'Small Cargo': 'small-cargo-large.jpg',
+  'Espionage Probe': 'espionage-probe-large.jpg',
+  'Recycler': 'recycler-large.jpg'
+};
+function shipIconUrl(name) {
+  const f = SHIP_ICON_MAP[name];
+  return f ? `${ICON_BASE}/ships/${f}` : `${ICON_BASE}/ships/ships-large.jpg`;
+}
+const LITHIUM_ICO = `<img class="li-ico" src="${ICON_BASE}/misc/lithium-large.png" alt="Lithium" onerror="this.style.display='none'"/>`;
+const SHIPS_ICO = `<img src="${ICON_BASE}/ships/ships-large.jpg" alt="Ships" style="width:14px;height:14px;border-radius:3px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'"/>`;
+const METAL_ICO = `<img src="${ICON_BASE}/resources/metal-icon-medium.jpg" alt="Metal" onerror="this.style.display='none'"/>`;
+const CRYSTAL_ICO = `<img src="${ICON_BASE}/resources/crystal-icon-medium.jpg" alt="Crystal" onerror="this.style.display='none'"/>`;
+const DEUT_ICO = `<img src="${ICON_BASE}/resources/deuterium-icon-medium.jpg" alt="Deuterium" onerror="this.style.display='none'"/>`;
+
+const state = {
+  theme: 't-obsidian-carbon',
+  surfaceGlass: false,
+  showSidebar: true,
+  notesOpen: false,
+  filterCat: 'all',
+  filterEnv: 'all',
+  filterStatus: 'all',
+  onlyEStar: false,
+  search: '',
+  sortKey: 'ts',
+  sortDir: 'desc',
+  page: 1,
+  pageSize: 10,
+  expandedMissionId: 'm2',
+  expandedShipWaves: {},
+  chartTab: 'resources',
+  hiddenSeries: {},
+  scanSubTab: 'advisor',
+  scanActiveHours: 4,
+  infraSort: 'coords'
+};
+
+function fmt(n) {
+  if (n === undefined || n === null || isNaN(n)) return '0';
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(1) + 'B';
+  if (a >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (a >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return Math.round(n).toLocaleString();
+}
+
+function levelStyle(lvl) {
+  if (lvl >= 550) return 'color:#fda4af;background:rgba(244,63,94,0.14);border:1px solid rgba(251,113,133,0.34);';
+  if (lvl >= 490) return 'color:#fcd34d;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.34);';
+  return 'color:#7dd3fc;background:rgba(56,189,248,0.13);border:1px solid rgba(56,189,248,0.32);';
+}
+
+function iconSvg(name, size = 14) {
+  const paths = {
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    check: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>',
+    chevron: '<path d="m9 18 6-6-6-6"/>'
+  };
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ''}</svg>`;
+}
+
+function wavePipsHtml(cur, total, isOngoing) {
+  const maxShow = Math.min(total, 9);
+  let html = `<span class="wave-pips" title="Wave ${cur} of ${total}">`;
+  for (let i = 1; i <= maxShow; i++) {
+    const cls = i < cur ? 'done' : (i === cur ? (isOngoing ? 'active' : 'done') : '');
+    html += `<span class="wave-pip ${cls}"></span>`;
+  }
+  html += `<span class="mono" style="font-size:11.5px;margin-left:5px;color:var(--text-2);font-weight:700;">${cur}/${total}</span></span>`;
+  return html;
+}
+
+function getFilteredMissions() {
+  const q = state.search.trim().toLowerCase();
+  const res = MISSIONS.filter(m => {
+    if (state.filterCat !== 'all' && m.cat !== state.filterCat) return false;
+    if (state.filterEnv !== 'all' && m.env !== state.filterEnv) return false;
+    if (state.filterStatus !== 'all' && m.status !== state.filterStatus) return false;
+    if (state.onlyEStar && m.yield < 13.4) return false;
+    if (q && !m.name.toLowerCase().includes(q) && !m.coords.includes(q)) return false;
+    return true;
+  });
+  const k = state.sortKey;
+  const dir = state.sortDir === 'asc' ? 1 : -1;
+  res.sort((a, b) => ((a[k] || 0) - (b[k] || 0)) * dir);
+  return res;
+}
+
+function sortIndicator(k) {
+  if (state.sortKey !== k) return '<span style="opacity:0.28;margin-left:3px;">↕</span>';
+  return `<span style="color:var(--text);margin-left:3px;">${state.sortDir === 'asc' ? '↑' : '↓'}</span>`;
+}
+
+function lootCompositionBar(m, width = 92) {
+  const mMsu = m.totM || 0, cMsu = (m.totC || 0) * 1.5, dMsu = (m.totD || 0) * 3;
+  const sMsu = m.shipMsu || 0, dfMsu = m.debris || 0;
+  const tot = mMsu + cMsu + dMsu + sMsu + dfMsu;
+  if (tot <= 0) return `<div class="comp-bar" style="width:${width}px;"></div>`;
+  const pct = v => (v / tot * 100).toFixed(1) + '%';
+  return `<div class="comp-bar" style="width:${width}px;" title="M ${Math.round(mMsu/tot*100)}% · C ${Math.round(cMsu/tot*100)}% · D ${Math.round(dMsu/tot*100)}% · Ships ${Math.round(sMsu/tot*100)}%">
+    ${mMsu > 0 ? `<i style="width:${pct(mMsu)};background:var(--metal);"></i>` : ''}
+    ${cMsu > 0 ? `<i style="width:${pct(cMsu)};background:var(--crystal);"></i>` : ''}
+    ${dMsu > 0 ? `<i style="width:${pct(dMsu)};background:var(--deut);"></i>` : ''}
+    ${sMsu > 0 ? `<i style="width:${pct(sMsu)};background:var(--ships);"></i>` : ''}
+    ${dfMsu > 0 ? `<i style="width:${pct(dfMsu)};background:var(--info);"></i>` : ''}
+  </div>`;
+}
+
+function renderShipCluster(missionId, wave, shipsObj) {
+  const entries = Object.entries(shipsObj || {});
+  if (!entries.length) return `<span style="color:var(--text-3);">—</span>`;
+  const MAX_INLINE = 2;
+  const shown = entries.length <= 3 ? entries : entries.slice(0, MAX_INLINE);
+  const overflow = entries.length - shown.length;
+  const key = `${missionId}:${wave.n}`;
+  const isTrayOpen = !!state.expandedShipWaves[key];
+  const encoded = encodeURIComponent(JSON.stringify(entries));
+  const waveLabel = wave.n === 'total' ? 'All Waves' : `Wave ${wave.n}`;
+
+  return `<div class="ship-cluster ship-hover" data-ships="${encoded}" data-wave="${waveLabel}">
+    ${shown.map(([sn, sc]) => `
+      <span class="ship-pill" title="${sc.toLocaleString()}× ${sn}">
+        <img src="${shipIconUrl(sn)}" alt="${sn}" onerror="this.style.display='none'"/>
+        ${sc >= 1000 ? (sc/1000).toFixed(1)+'K' : sc}
+      </span>
+    `).join('')}
+    ${overflow > 0 ? `
+      <button type="button" class="ship-more-btn ${isTrayOpen ? 'open' : ''}" data-shipkey="${key}" title="Show all ${entries.length} ship types">
+        ${isTrayOpen ? '−' : '+'}${overflow}
+      </button>
+    ` : ''}
+  </div>`;
+}
+
+function renderWaveCombatCell(b, missionName) {
+  if (!b) return `<span style="color:var(--text-3);font-size:11.5px;">—</span>`;
+  const isDefeat = b.outcome === 'DEFEAT';
+  const lostVal = b.lost ?? b.losses ?? 0;
+  const hasLosses = !isDefeat && lostVal > 0;
+  const cls = isDefeat ? 'defeat' : (hasLosses ? 'losses' : 'flawless');
+  const label = isDefeat
+    ? `Defeat · -${fmt(lostVal)} Losses`
+    : (hasLosses ? `-${fmt(lostVal)} Losses` : 'Flawless');
+  const color = isDefeat ? 'var(--neg)' : (hasLosses ? 'var(--live)' : 'var(--pos)');
+  const payload = { ...b, lost: lostVal, missionName: missionName || b.vs || b.opponent };
+  const encoded = encodeURIComponent(JSON.stringify(payload));
+
+  return `<div class="btl-card ${cls} combat-hover" data-combat="${encoded}">
+    <span class="btl-name">${payload.missionName}</span>
+    <span class="btl-state" style="color:${color};">${label}</span>
+  </div>`;
+}
+
+function renderBattleFooter(m) {
+  const isDefeat = m.battles?.some(b => b.outcome === 'DEFEAT');
+  if (isDefeat) return `<span style="color:var(--neg);">Defeat · -${fmt(m.losses)} Losses</span>`;
+  if (m.losses > 0) return `<span style="color:var(--live);">-${fmt(m.losses)} Losses</span>`;
+  return m.cat === 'combat'
+    ? `<span style="color:var(--pos);">Flawless</span>`
+    : `<span style="color:var(--text-3);font-weight:500;">No battle</span>`;
+}
+
+function getSortedPlanets() {
+  const arr = [...PLANETS];
+  if (state.infraSort === 'coords') return arr;
+  const bid = Number(state.infraSort);
+  return arr.sort((a, b) => (b.lvls[bid] || 0) - (a.lvls[bid] || 0));
+}
+
+function renderChart(tabId) {
+  const cfg = CHART_DATA[tabId] || CHART_DATA.resources;
+  const visible = cfg.series.filter(s => !state.hiddenSeries[`${tabId}:${s.id}`]);
+  const W = 720, H = 278;
+  const pad = { top: 14, right: 14, bottom: 28, left: 46 };
+  const iw = W - pad.left - pad.right;
+  const ih = H - pad.top - pad.bottom;
+
+  let maxVal = 1;
+  visible.forEach(s => s.vals.forEach(v => { if (v > maxVal) maxVal = v; }));
+  maxVal *= 1.15;
+
+  const xAt = i => pad.left + (i / (SERIES_DAYS.length - 1)) * iw;
+  const yAt = v => pad.top + ih - (v / maxVal) * ih;
+
+  function smoothPath(vals) {
+    const pts = vals.map((v, i) => [xAt(i), yAt(v)]);
+    let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+      const cx = (x0 + x1) / 2;
+      d += ` C ${cx.toFixed(1)} ${y0.toFixed(1)}, ${cx.toFixed(1)} ${y1.toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + (ih / 4) * i;
+    const val = maxVal * (1 - i / 4);
+    const lbl = cfg.unit === 'x' ? `${val.toFixed(1)}x` : `${val >= 10 ? Math.round(val) : val.toFixed(1)}${cfg.unit || ''}`;
+    grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-dasharray="3 3"/>`;
+    grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#8fa0b5" font-size="10.5" font-family="JetBrains Mono, monospace">${lbl}</text>`;
+  }
+
+  let xLabels = '';
+  SERIES_DAYS.forEach((d, i) => {
+    if (i % 2 === 0 || i === SERIES_DAYS.length - 1) {
+      xLabels += `<text x="${xAt(i)}" y="${H - 6}" text-anchor="middle" fill="#8fa0b5" font-size="10.5" font-family="JetBrains Mono, monospace">${d}</text>`;
+    }
+  });
+
+  let defs = '', areas = '';
+  visible.forEach(s => {
+    const gid = `g_${tabId}_${s.id}`;
+    defs += `<linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${s.color}" stop-opacity="${s.dashed ? 0.14 : 0.34}"/>
+      <stop offset="100%" stop-color="${s.color}" stop-opacity="0.01"/>
+    </linearGradient>`;
+    const line = smoothPath(s.vals);
+    const area = `${line} L ${xAt(s.vals.length - 1).toFixed(1)} ${(pad.top + ih).toFixed(1)} L ${xAt(0).toFixed(1)} ${(pad.top + ih).toFixed(1)} Z`;
+    areas += `<path d="${area}" fill="url(#${gid})"/><path d="${line}" fill="none" stroke="${s.color}" stroke-width="${s.dashed ? 2 : 2.4}" ${s.dashed ? 'stroke-dasharray="5 4"' : ''} stroke-linecap="round"/>`;
+  });
+
+  let hits = '';
+  const colW = iw / (SERIES_DAYS.length - 1);
+  SERIES_DAYS.forEach((d, i) => {
+    const cx = xAt(i);
+    hits += `<line class="crosshair-line" data-idx="${i}" x1="${cx.toFixed(1)}" y1="${pad.top}" x2="${cx.toFixed(1)}" y2="${(pad.top + ih).toFixed(1)}" stroke="rgba(255,255,255,0)" stroke-width="1" stroke-dasharray="3 3"/>`;
+    hits += `<rect class="chart-hit" data-tab="${tabId}" data-idx="${i}" x="${(cx - colW / 2).toFixed(1)}" y="0" width="${colW.toFixed(1)}" height="${H}" fill="rgba(0,0,0,0)" style="cursor:crosshair;"/>`;
+  });
+
+  const legend = cfg.series.length > 1 ? `
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;">
+      ${cfg.series.map(s => {
+        const hidden = !!state.hiddenSeries[`${tabId}:${s.id}`];
+        return `<button type="button" class="legend-toggle" data-key="${tabId}:${s.id}" style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:6px;border:1px solid var(--border);background:${hidden ? 'transparent' : 'var(--surface-2)'};color:${hidden ? 'var(--text-3)' : 'var(--text)'};font-size:11.5px;font-weight:600;cursor:pointer;opacity:${hidden ? 0.55 : 1};">
+          <span style="width:9px;height:9px;border-radius:2px;background:${s.color};display:inline-block;"></span>
+          <span>${s.label}</span>
+        </button>`;
+      }).join('')}
+    </div>` : '';
+
+  const kpis = `
+    <div style="display:grid;grid-template-columns:repeat(${cfg.kpis.length}, minmax(0,1fr));gap:8px;margin-top:12px;">
+      ${cfg.kpis.map(k => `
+        <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:9px 11px;">
+          <div style="font-size:11px;color:var(--text-2);font-weight:600;">${k.label}</div>
+          <div class="mono" style="font-size:14.5px;font-weight:700;color:${k.color};margin-top:2px;">${k.val}</div>
+        </div>
+      `).join('')}
+    </div>`;
+
+  return `
+    <div class="chart-host">
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <defs>${defs}</defs>
+        ${grid}
+        ${areas}
+        ${xLabels}
+        ${hits}
+      </svg>
+    </div>
+    ${legend}
+    ${kpis}`;
+}
+
+function renderScanOptimizer() {
+  const recSlots = Math.max(2, Math.min(8, Math.round(16 / Math.max(2, state.scanActiveHours))));
+  let body = '';
+  if (state.scanSubTab === 'graph') {
+    body = renderChart('scan_costs');
+  } else if (state.scanSubTab === 'advisor') {
+    body = `
+      <div class="scan-opt-grid">
+        <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:9px;padding:12px;">
+          <div style="font-size:12px;font-weight:700;margin-bottom:8px;display:flex;justify-content:space-between;">
+            <span>Max Results Upgrade Curve</span>
+            <span class="mono" style="font-size:11px;color:var(--text-2);">118 scans logged</span>
+          </div>
+          <table class="data-table" style="font-size:12px;">
+            <thead><tr><th style="padding:6px;">Results</th><th class="r" style="padding:6px;">Cutoff E*</th><th class="r" style="padding:6px;">Gain</th><th class="r" style="padding:6px;">Extra MSU/d</th></tr></thead>
+            <tbody>
+              ${SCAN_CURVE.map(r => `
+                <tr style="${r.current ? 'background:var(--accent-soft);' : ''}">
+                  <td style="padding:7px 6px;font-weight:700;">${r.res}${r.current ? ' <span class="theme-accent-text">(now)</span>' : ''}</td>
+                  <td class="r mono" style="padding:7px 6px;font-weight:700;">${r.eStar.toFixed(2)}x</td>
+                  <td class="r mono" style="padding:7px 6px;font-weight:700;color:var(--pos);">${r.gain || '—'}</td>
+                  <td class="r mono" style="padding:7px 6px;font-weight:700;color:var(--gold);">${r.extra || '—'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:9px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+          <div>
+            <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Concurrent Discovery Slots</div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <span class="mono" style="font-size:32px;font-weight:800;line-height:1;color:var(--pos);">${recSlots}</span>
+              <span style="font-size:12px;color:var(--text-2);">recommended for <strong style="color:var(--text);">${state.scanActiveHours}h/day</strong></span>
+            </div>
+            <div style="margin-top:12px;">
+              <label for="scanHoursSlider" style="font-size:11px;color:var(--text-2);display:flex;justify-content:space-between;margin-bottom:4px;">
+                <span>Active play window</span>
+                <span class="mono" style="color:var(--text);font-weight:700;">${state.scanActiveHours}h / day</span>
+              </label>
+              <input type="range" min="2" max="16" value="${state.scanActiveHours}" id="scanHoursSlider" style="width:100%;accent-color:var(--accent);cursor:pointer;" />
+            </div>
+            <div style="margin-top:10px;font-size:12px;color:var(--text-2);display:flex;flex-direction:column;gap:4px;">
+              <div>Avg taken mission: <strong class="mono" style="color:var(--text);">6.4h Li · 2.8h</strong></div>
+              <div>Expected taken / scan: <strong class="mono" style="color:var(--info);">1.35</strong> (27.0% of cards)</div>
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--text-3);border-top:1px solid var(--border);padding-top:8px;">
+            Extra slots beyond ${recSlots} add 0 MSU/day unless Lithium hits the 168h cap.
+          </div>
+        </div>
+      </div>`;
+  } else {
+    body = `
+      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:9px;padding:12px;margin-top:12px;overflow-x:auto;">
+        <div style="font-size:12px;color:var(--text-2);margin-bottom:8px;">
+          Normalized to 1-wave equivalent via <code class="mono" style="color:var(--info);">(waves + 50) / 51</code> so multi-wave missions don’t skew comparisons.
+        </div>
+        <table class="data-table" style="font-size:12px;">
+          <thead><tr><th style="padding:6px;">Mission Type</th><th class="r" style="padding:6px;">1-Wave MSU/Li</th><th class="r" style="padding:6px;">Raw MSU/Li</th><th class="r" style="padding:6px;">Avg Waves</th><th class="r" style="padding:6px;">Samples</th></tr></thead>
+          <tbody>
+            ${RANKING_1W.map(r => `
+              <tr>
+                <td style="padding:7px 6px;font-weight:700;">${r.name}</td>
+                <td class="r mono" style="padding:7px 6px;font-weight:800;color:var(--info);">${r.norm}</td>
+                <td class="r mono" style="padding:7px 6px;">${r.raw}</td>
+                <td class="r mono" style="padding:7px 6px;color:var(--text-2);">${r.waves}</td>
+                <td class="r mono" style="padding:7px 6px;font-weight:600;color:var(--pos);">${r.samples}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <span style="font-size:12px;color:var(--text-2);">Cutoff E* = <strong class="mono theme-accent-text">13.4x</strong> · 5.3% of fuel spent scanning</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn ${state.scanSubTab==='graph'?'active':''}" data-scansub="graph">Scan Graph</button>
+        <button type="button" class="seg-btn ${state.scanSubTab==='advisor'?'active':''}" data-scansub="advisor">Upgrade Advisor & E*</button>
+        <button type="button" class="seg-btn ${state.scanSubTab==='ranking'?'active':''}" data-scansub="ranking">1-Wave Ranking</button>
+      </div>
+    </div>
+    ${body}`;
+}
+
+function renderMissionAccordion(m, filteredList) {
+  const waveSum = Math.max(0, m.gross - m.debris);
+  const netLi = Math.max(0, (m.lithium || 0) - (m.cashback || 0));
+  const retainedPct = m.gross > 0 ? Math.max(0, Math.min(100, ((m.gross - m.losses) / m.gross) * 100)) : (m.losses > 0 ? 0 : 100);
+  const eStarDelta = m.yield > 0 ? (m.yield - 13.4) : null;
+  const idx = filteredList.findIndex(x => x.id === m.id);
+  const prevMission = idx > 0 ? filteredList[idx - 1] : null;
+  const nextMission = idx >= 0 && idx < filteredList.length - 1 ? filteredList[idx + 1] : null;
+
+  const topbar = `
+    <div class="dossier-topbar">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-2);">
+        <span class="mono" style="color:var(--text);font-weight:700;">Mission Dossier</span>
+        <span>·</span>
+        <span>Target <strong class="mono" style="color:var(--info);">[${m.coords}]</strong></span>
+        <span>·</span>
+        <span>${m.date}</span>
+        ${m.status === 'in_progress'
+          ? `<span class="badge badge-ongoing"><span class="status-dot"></span>Active · ${m.endsIn} remaining</span>`
+          : `<span class="badge badge-done">Completed</span>`}
+        ${m.xp > 0 ? `<span class="loot-pill" style="color:var(--purple);border-color:rgba(192,132,252,0.3);"><img src="${ICON_BASE}/resources/lifeform-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>+${m.xp.toLocaleString()} XP</span>` : ''}
+        ${m.artifacts > 0 ? `<span class="loot-pill" style="color:var(--gold);border-color:rgba(250,204,21,0.3);"><img src="${ICON_BASE}/lifeforms/artifact-icon-large.png" alt="" onerror="this.style.display='none'"/>+${m.artifacts.toLocaleString()} Artifacts</span>` : ''}
+      </div>
+      <div class="dossier-nav">
+        <button type="button" class="dossier-nav-btn" ${prevMission ? `data-jump="${prevMission.id}"` : 'disabled'} title="Previous mission">↑ Prev</button>
+        <button type="button" class="dossier-nav-btn" ${nextMission ? `data-jump="${nextMission.id}"` : 'disabled'} title="Next mission">↓ Next</button>
+        <button type="button" class="dossier-nav-btn" data-jump="" title="Collapse mission details">Collapse</button>
+      </div>
+    </div>`;
+
+  const ledgerBand = `
+    <div class="dossier-ledger-band">
+      <!-- Bay 1: P&L Equation -->
+      <div class="dossier-bay">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-3);">Profit & Loss Breakdown</span>
+          <span class="mono" style="font-size:11px;color:${m.losses > 0 ? 'var(--text-2)' : 'var(--pos)'};">
+            ${m.losses > 0 ? `${retainedPct.toFixed(1)}% loot retained` : '100% flawless'}
+          </span>
+        </div>
+        <div class="eq-row">
+          <div class="eq-term">
+            <span class="lbl">Wave Loot</span>
+            <span class="val" style="color:var(--gold);">+${fmt(waveSum)}</span>
+          </div>
+          ${m.debris > 0 ? `
+            <span class="eq-op">+</span>
+            <div class="eq-term">
+              <span class="lbl">Debris</span>
+              <span class="val" style="color:var(--info);">+${fmt(m.debris)}</span>
+            </div>` : ''}
+          <span class="eq-op">−</span>
+          <div class="eq-term">
+            <span class="lbl">Casualties</span>
+            <span class="val" style="color:${m.losses > 0 ? 'var(--neg)' : 'var(--text-3)'};">${m.losses > 0 ? '-' + fmt(m.losses) : '0'}</span>
+          </div>
+          <span class="eq-op">=</span>
+          <div class="eq-term">
+            <span class="lbl">Net Profit (MSU)</span>
+            <span class="val" style="font-size:18px;color:${m.net >= 0 ? 'var(--pos)' : 'var(--neg)'};">${m.net >= 0 ? '+' : ''}${fmt(m.net)}</span>
+          </div>
+        </div>
+        <div style="height:4px;border-radius:99px;overflow:hidden;background:var(--surface-3);display:flex;margin-top:10px;">
+          <div style="width:${retainedPct.toFixed(1)}%;background:var(--pos);"></div>
+          <div style="width:${(100 - retainedPct).toFixed(1)}%;background:var(--neg);"></div>
+        </div>
+      </div>
+
+      <!-- Bay 2: Fuel Efficiency Ledger -->
+      <div class="dossier-bay">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-3);">Fuel Efficiency & E*</span>
+          ${eStarDelta !== null
+            ? `<span class="estar-tag ${eStarDelta >= 0 ? 'estar-pass' : 'estar-low'} mono">${eStarDelta >= 0 ? '+' : ''}${eStarDelta.toFixed(1)}x vs 13.4x E*</span>`
+            : `<span class="mono" style="font-size:11px;color:var(--text-3);">No fuel spent</span>`}
+        </div>
+        <div class="eq-row">
+          <div class="eq-term">
+            <span class="lbl">Gross Li</span>
+            <span class="val" style="color:var(--text);">${m.lithium > 0 ? fmt(m.lithium) : '0'}</span>
+          </div>
+          ${m.cashback > 0 ? `
+            <span class="eq-op">−</span>
+            <div class="eq-term">
+              <span class="lbl">Cashback</span>
+              <span class="val" style="color:var(--pos);">-${fmt(m.cashback)}</span>
+            </div>` : ''}
+          <span class="eq-op">=</span>
+          <div class="eq-term">
+            <span class="lbl">Net Li</span>
+            <span class="val" style="color:var(--text-2);">${netLi > 0 ? fmt(netLi) : '0'}</span>
+          </div>
+          <span class="eq-op">→</span>
+          <div class="eq-term">
+            <span class="lbl">Fuel Yield</span>
+            <span class="val" style="font-size:18px;color:var(--info);">${m.yield > 0 ? m.yield.toFixed(1) + 'x' : '—'}</span>
+          </div>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-2);margin-top:9px;">
+          ${m.yield > 0
+            ? (eStarDelta >= 0 ? 'Beat recommended E* scan threshold (profitable fuel spend).' : 'Below current 13.4x E* threshold — acceptable if hunting XP/Artifacts.')
+            : 'Wave loot and combat reconciliation determine final fuel yield.'}
+        </div>
+      </div>
+    </div>`;
+
+  const wavesPanel = `
+    <div class="dossier-panel">
+      <div class="dossier-panel-head">
+        <span>Wave-by-Wave Timeline</span>
+        <span class="mono" style="color:var(--text);">${m.curWave} / ${m.totalWaves} Waves</span>
+      </div>
+      ${m.waves.length > 0 ? `
+        <div>
+          ${m.waves.map(w => {
+            const isPending = w.msu <= 0;
+            const waveLi = m.lithium > 0 && m.waves.length > 0 ? Math.round(m.lithium / m.totalWaves) : 0;
+            return `
+              <div class="wave-timeline-row">
+                <div class="wave-node">
+                  <span class="wave-badge-dot" style="background:${isPending ? 'var(--accent-soft)' : 'var(--pos-soft)'};color:${isPending ? 'var(--accent-ink)' : 'var(--pos)'};border:1px solid ${isPending ? 'var(--accent-border)' : 'rgba(52,211,153,0.3)'};">
+                    W${w.n}
+                  </span>
+                  <div>
+                    <div style="font-size:12px;font-weight:700;color:var(--text);">${isPending ? 'In Transit' : 'Claimed'}</div>
+                    <div class="mono" style="font-size:10.5px;color:var(--text-3);">${isPending ? w.status : (waveLi > 0 ? fmt(waveLi) + ' Li' : 'Direct')}</div>
+                  </div>
+                </div>
+
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  ${w.metal > 0 ? `<span class="loot-pill"><img src="${ICON_BASE}/resources/metal-icon-medium.jpg" alt="Metal" onerror="this.style.display='none'"/>${fmt(w.metal)}</span>` : ''}
+                  ${w.crystal > 0 ? `<span class="loot-pill"><img src="${ICON_BASE}/resources/crystal-icon-medium.jpg" alt="Crystal" onerror="this.style.display='none'"/>${fmt(w.crystal)}</span>` : ''}
+                  ${w.deut > 0 ? `<span class="loot-pill"><img src="${ICON_BASE}/resources/deuterium-icon-medium.jpg" alt="Deuterium" onerror="this.style.display='none'"/>${fmt(w.deut)}</span>` : ''}
+                  ${Object.entries(w.ships || {}).map(([sn, sc]) => `
+                    <span class="loot-pill" style="color:var(--gold);border-color:rgba(250,204,21,0.28);" title="${sc}× ${sn}">
+                      <img src="${shipIconUrl(sn)}" alt="${sn}" onerror="this.style.display='none'"/>
+                      ${sc}× ${sn}
+                    </span>
+                  `).join('')}
+                  ${isPending ? `<span style="font-size:12px;color:var(--text-3);">Awaiting wave arrival</span>` : ''}
+                </div>
+
+                <div class="mono" style="text-align:right;font-size:13px;font-weight:700;color:${w.msu > 0 ? 'var(--gold)' : 'var(--text-3)'};">
+                  ${w.msu > 0 ? '+' + fmt(w.msu) : 'Pending'}
+                </div>
+              </div>`;
+          }).join('')}
+          ${m.debris > 0 ? `
+            <div class="wave-timeline-row" style="background:rgba(56,189,248,0.03);">
+              <div class="wave-node">
+                <span class="wave-badge-dot" style="background:var(--info-soft);color:var(--info);border:1px solid rgba(56,189,248,0.3);">DF</span>
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:var(--text);">Debris Harvest</div>
+                  <div class="mono" style="font-size:10.5px;color:var(--text-3);">Recycler</div>
+                </div>
+              </div>
+              <div>
+                <span class="loot-pill" style="color:var(--info);border-color:rgba(56,189,248,0.28);">
+                  <img src="${shipIconUrl('Recycler')}" alt="Recycler" onerror="this.style.display='none'"/>
+                  Combat debris collected
+                </span>
+              </div>
+              <div class="mono" style="text-align:right;font-size:13px;font-weight:700;color:var(--info);">+${fmt(m.debris)}</div>
+            </div>` : ''}
+          ${m.totalWaves > m.waves.length ? `
+            <div style="padding:9px 14px;font-size:11.5px;color:var(--text-3);background:var(--surface-2);">
+              +${m.totalWaves - m.waves.length} additional wave receipts aggregated into mission totals.
+            </div>` : ''}
+        </div>` : `<div style="padding:18px 14px;font-size:12.5px;color:var(--text-3);">No wave rewards claimed (mission intercepted before reward payout).</div>`}
+    </div>`;
+
+  const battlesPanel = `
+    <div class="dossier-panel">
+      <div class="dossier-panel-head">
+        <span>Tactical Combat Log</span>
+        <span class="mono" style="color:${m.losses > 0 ? 'var(--neg)' : 'var(--pos)'};">
+          ${m.battles.length > 0 ? (m.losses > 0 ? `-${fmt(m.losses)} MSU lost` : '0 Casualties') : 'Non-combat'}
+        </span>
+      </div>
+      ${m.battles.length > 0 ? `
+        <div>
+          ${m.battles.map(b => {
+            const isWin = b.outcome === 'VICTORY';
+            const tot = Math.max(1, (b.enemy || 0) + (b.losses || 0));
+            const enemyPct = ((b.enemy || 0) / tot) * 100;
+            const kd = b.losses > 0 ? `${(b.enemy / b.losses).toFixed(1)} : 1` : '∞ Flawless';
+            return `
+              <div class="battle-row">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <div style="display:flex;align-items:center;gap:7px;">
+                    <span class="badge ${isWin ? 'badge-done' : 'badge-pvp'}">${b.outcome}</span>
+                    <span style="font-size:12.5px;font-weight:700;color:var(--text);">${b.opponent}</span>
+                  </div>
+                  <span class="mono" style="font-size:11px;color:${b.losses > 0 ? 'var(--text-2)' : 'var(--pos)'};font-weight:700;">${kd}</span>
+                </div>
+
+                <div class="exchange-bar" title="Enemy destroyed vs Your casualties">
+                  <div style="width:${enemyPct.toFixed(1)}%;background:var(--info);"></div>
+                  <div style="width:${(100 - enemyPct).toFixed(1)}%;background:var(--neg);"></div>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;">
+                  <span class="mono" style="color:var(--info);">+${fmt(b.enemy)} enemy destroyed</span>
+                  <span class="mono" style="color:${b.losses > 0 ? 'var(--neg)' : 'var(--pos)'};font-weight:700;">
+                    ${b.losses > 0 ? '-' + fmt(b.losses) + ' lost' : '0 lost'}
+                  </span>
+                </div>
+
+                ${Object.entries(b.lostShips || {}).length ? `
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;">
+                    ${Object.entries(b.lostShips).map(([s, c]) => `
+                      <span class="loot-pill" style="color:var(--neg);border-color:rgba(251,113,133,0.3);background:var(--neg-soft);" title="-${c.toLocaleString()} ${s}">
+                        <img src="${shipIconUrl(s)}" alt="${s}" onerror="this.style.display='none'"/>
+                        -${c.toLocaleString()} ${s}
+                      </span>
+                    `).join('')}
+                  </div>` : ''}
+              </div>`;
+          }).join('')}
+        </div>` : `
+        <div style="padding:18px 14px;font-size:12.5px;color:var(--text-2);line-height:1.5;">
+          Cargo delivery operation — zero hostile encounters logged along the anomaly route.
+        </div>`}
+    </div>`;
+
+  return `
+    <div class="accordion-inner">
+      ${topbar}
+      ${ledgerBand}
+      <div class="accordion-split">
+        ${wavesPanel}
+        ${battlesPanel}
+      </div>
+    </div>`;
+}
+
+function renderPage() {
+  const vp = document.getElementById('stageViewport');
+  vp.className = `viewport-canvas ${state.theme} ${state.surfaceGlass ? 'surface-glass' : ''}`;
+
+  const filtered = getFilteredMissions();
+  const ongoing = MISSIONS.filter(m => m.status === 'in_progress');
+  const planets = getSortedPlanets();
+  const activeChart = CHART_DATA[state.chartTab] || CHART_DATA.resources;
+  const sortPills = [
+    { id: 'coords', l: 'Coords' },
+    { id: '45',     l: 'Scanner' },
+    { id: '4003',   l: 'Metal' },
+    { id: '4004',   l: 'Crystal' },
+    { id: '4006',   l: 'Deut' },
+    { id: '4001',   l: 'Ships' }
+  ];
+
+  vp.innerHTML = `
+    <div class="page-wrap">
+      <!-- Page Header -->
+      <header class="aether-header">
+        <div>
+          <h1 class="aether-title">Project Orion Anomalies</h1>
+          <p class="aether-sub">Executive telemetry, wave combat balance sheet, and colony scanner infrastructure for Zenith · Buzz.</p>
+        </div>
+        <div class="meta-pill mono">
+          <span>Updated Dec 17</span>
+          <span>·</span>
+          <span><strong>14</strong> Planets</span>
+          <span>·</span>
+          <span>Scanner <strong class="theme-accent-text">514 lvl</strong></span>
+        </div>
+      </header>
+
+      <!-- Hero Split Row: Ongoing + Empire Bonuses (Left) | Unified Chart Sheet (Right) -->
+      <section class="hero-row">
+        <div class="hero-left">
+          <!-- Ongoing Operations -->
+          <div class="sheet" style="padding:18px 20px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h2 style="margin:0;font-size:14.5px;font-weight:800;">Ongoing Operations</h2>
+              <span class="badge badge-ongoing"><span class="status-dot"></span>2 Active</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              ${ongoing.map(m => `
+                <div class="op-card ${state.expandedMissionId === m.id ? 'selected' : ''}" data-opid="${m.id}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+                      <strong style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${m.name}</strong>
+                      <span class="mono" style="font-size:11.5px;color:var(--info);">[${m.coords}]</span>
+                    </div>
+                    <span class="mono theme-accent-text" style="font-size:12px;font-weight:700;white-space:nowrap;">${m.endsIn}</span>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+                    ${wavePipsHtml(m.curWave, m.totalWaves, true)}
+                    <span class="mono" style="font-size:13px;font-weight:700;color:${m.net > 0 ? 'var(--pos)' : 'var(--text-2)'};">
+                      ${m.net > 0 ? '+' + fmt(m.net) : 'En route'}
+                    </span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Empire Bonus Summary -->
+          <div class="sheet" style="padding:18px 20px;flex:1;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h2 style="margin:0;font-size:14.5px;font-weight:800;">Empire Bonus Summary</h2>
+              <span class="mono" style="font-size:11.5px;color:var(--text-2);">14 colonies</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(2, minmax(0,1fr));gap:8px;">
+              ${BUILDINGS.map(b => {
+                const val = b.id === 45 ? `${b.total} lvl` : b.id === 4007 ? `-${(b.total*0.05).toFixed(2)}%` : `+${(b.total*0.2).toFixed(1)}%`;
+                const active = b.total > 0;
+                return `
+                  <div class="bonus-card fac-hover ${active ? '' : 'inactive'}" data-bid="${b.id}" data-lvl="${b.total}" data-pname="Empire Total">
+                    <img src="${b.icon}" alt="${b.short}" onerror="this.style.opacity=0.2" style="width:30px;height:30px;border-radius:6px;object-fit:cover;border:1px solid ${active ? b.color + '77' : 'var(--border)'};flex-shrink:0;" />
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-size:11px;color:var(--text-2);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.short}</div>
+                      <div class="mono" style="font-size:13.5px;font-weight:700;color:${active ? b.color : 'var(--text-3)'};">
+                        ${val} ${b.type === 'bonus' ? `<span style="font-size:10.5px;font-weight:500;color:var(--text-3);">(${b.total})</span>` : ''}
+                      </div>
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+
+        <!-- Unified Interactive Chart Sheet -->
+        <div class="sheet" style="padding:20px 22px;display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+              <div>
+                <h2 style="margin:0;font-size:15.5px;font-weight:800;">${activeChart.title}</h2>
+                <div style="font-size:12px;color:var(--text-2);margin-top:2px;">${activeChart.subtitle}</div>
+              </div>
+              <div class="seg-group">
+                ${CHART_TABS.map(t => `<button type="button" class="seg-btn ${state.chartTab === t.id ? 'active' : ''}" data-ctab="${t.id}">${t.label}</button>`).join('')}
+              </div>
+            </div>
+            ${state.chartTab === 'scan_costs' ? renderScanOptimizer() : renderChart(state.chartTab)}
+          </div>
+        </div>
+      </section>
+
+      <!-- Full-Width Clean Table Mission Ledger -->
+      ${(() => {
+        const totalPages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
+        if (state.page > totalPages) state.page = totalPages;
+        if (state.page < 1) state.page = 1;
+        const startIdx = (state.page - 1) * state.pageSize;
+        const pageList = filtered.slice(startIdx, startIdx + state.pageSize);
+        const showingFrom = filtered.length ? startIdx + 1 : 0;
+        const showingTo = Math.min(filtered.length, startIdx + pageList.length);
+        const netSum = filtered.reduce((a, b) => a + b.net, 0);
+        const hasFilters = state.filterCat !== 'all' || state.filterEnv !== 'all' || state.onlyEStar || state.search.trim();
+        return `
+      <section class="sheet" style="overflow:hidden;margin-bottom:20px;">
+        <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h2 style="margin:0;font-size:15.5px;font-weight:800;">Missions</h2>
+            <span class="mono" style="font-size:11.5px;color:var(--text-2);background:var(--surface-accordion);border:1px solid var(--border);padding:3px 9px;border-radius:6px;">
+              ${filtered.length} · <strong style="color:${netSum>=0?'var(--pos)':'var(--neg)'};">${netSum>=0?'+':''}${fmt(netSum)}</strong>
+            </span>
+            ${hasFilters ? `<button type="button" class="reset-filter-btn" id="resetFiltersBtn">Clear</button>` : ''}
+          </div>
+
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="seg-group">
+              ${['all','combat','delivery'].map(v => `<button type="button" class="seg-btn ${state.filterCat===v?'active':''}" data-fcat="${v}">${v==='all'?'All':v[0].toUpperCase()+v.slice(1)}</button>`).join('')}
+            </div>
+            <div class="seg-group">
+              ${['all','pvp','pve'].map(v => `<button type="button" class="seg-btn ${state.filterEnv===v?'active':''}" data-fenv="${v}">${v==='all'?'Any':v.toUpperCase()}</button>`).join('')}
+            </div>
+            <button type="button" class="chip-toggle ${state.onlyEStar?'active':''}" id="toggleEStar" title="Show only missions beating your 13.4x E* cutoff">E*+</button>
+            <div class="seg-group" role="group" aria-label="Rows per page" title="Missions per page">
+              ${[10, 25, 50].map(sz => `<button type="button" class="seg-btn ${state.pageSize===sz?'active':''}" data-psize="${sz}">${sz}</button>`).join('')}
+            </div>
+            <div class="search-wrap">
+              ${iconSvg('search', 13)}
+              <input type="text" class="search-input" id="missionSearch" placeholder="Search or coords..." value="${state.search}" />
+            </div>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th style="width:28px;"></th>
+                <th style="width:44px;"></th>
+                <th class="sortable" data-sort="ts">Mission ${sortIndicator('ts')}</th>
+                <th>Loot</th>
+                <th class="sortable" data-sort="totalWaves">Waves ${sortIndicator('totalWaves')}</th>
+                <th class="r sortable" data-sort="gross">Loot MSU ${sortIndicator('gross')}</th>
+                <th class="r sortable" data-sort="losses">Losses ${sortIndicator('losses')}</th>
+                <th class="r sortable" data-sort="net">Profit ${sortIndicator('net')}</th>
+                <th class="r sortable" data-sort="lithium"><span style="display:inline-flex;align-items:center;gap:4px;">${LITHIUM_ICO} Lithium ${sortIndicator('lithium')}</span></th>
+                <th class="r sortable" data-sort="yield">Yield ${sortIndicator('yield')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${pageList.length ? pageList.map(m => {
+                const isOn = m.status === 'in_progress';
+                const isOpen = state.expandedMissionId === m.id;
+                const beats = m.yield >= 13.4;
+                const totalShipsMap = {};
+                m.waves.forEach(w => {
+                  Object.entries(w.ships || {}).forEach(([sn, sc]) => {
+                    totalShipsMap[sn] = (totalShipsMap[sn] || 0) + sc;
+                  });
+                });
+                const totalShipEntries = Object.entries(totalShipsMap).sort((a, b) => b[1] - a[1]);
+                const sortedTotalShips = Object.fromEntries(totalShipEntries);
+                const uniqueShipTypes = totalShipEntries.length;
+                const totalTrayOpen = !!state.expandedShipWaves[`${m.id}:total`];
+                return `
+                  <tr class="mrow ${isOpen ? 'open' : ''}" data-mid="${m.id}">
+                    <td style="padding-right:4px;width:28px;"><span class="chev">${iconSvg('chevron', 13)}</span></td>
+                    <td style="padding:0 5px;width:44px;text-align:center;">
+                      <img class="anom-ico ${m.env === 'pvp' ? 'pvp' : 'pve'}" src="${ICON_BASE}/misc/anomaly-medium.png" alt="${m.env.toUpperCase()} Anomaly" title="${m.env.toUpperCase()} Anomaly"/>
+                    </td>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:9px;">
+                        <span class="status-dot ${isOn?'live':(m.net<0?'loss':'done')}" title="${isOn?'Ongoing':(m.net<0?'Loss':'Completed')}"></span>
+                        <div>
+                          <div style="font-weight:700;color:var(--text);">${m.name}</div>
+                          <div class="micro-meta">
+                            <span class="mono">${m.coords}</span><span class="dot-sep">·</span>
+                            <span class="mono">Lv ${m.level}</span><span class="dot-sep">·</span>
+                            <span>${m.env.toUpperCase()} ${m.cat === 'combat' ? 'Combat' : 'Delivery'}</span><span class="dot-sep">·</span>
+                            <span>${isOn ? `<span style="color:var(--live);font-weight:600;">${m.endsIn} left</span>` : m.date}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      ${lootCompositionBar(m, 92)}
+                      <div style="font-size:10.5px;color:var(--text-3);margin-top:4px;">
+                        ${m.xp > 0 ? `<span style="color:var(--xp);">+${fmt(m.xp)} XP</span>` : (m.debris > 0 ? `+${fmt(m.debris)} Debris` : (m.gross > 0 ? `${m.totM && !m.totC ? 'Metal only' : (!m.totM && m.totC ? 'Crystal only' : 'Mixed loot')}` : (m.losses>0?'Defeat':'In transit')))}
+                        ${m.artifacts > 0 ? ` · <span style="color:var(--ships);">+${m.artifacts} Art</span>` : ''}
+                      </div>
+                    </td>
+                    <td class="mono" style="color:var(--text-2);font-weight:600;">${m.curWave}/${m.totalWaves}</td>
+                    <td class="r mono" style="color:var(--text-2);">${m.gross > 0 ? '+' + fmt(m.gross) : '—'}</td>
+                    <td class="r mono" style="color:${m.losses > 0 ? 'var(--neg)' : 'var(--text-3)'};">${m.losses > 0 ? '-' + fmt(m.losses) : '—'}</td>
+                    <td class="r mono" style="font-weight:700;font-size:13px;color:${m.net > 0 ? 'var(--pos)' : m.net < 0 ? 'var(--neg)' : 'var(--text-3)'};">
+                      ${m.net === 0 ? '—' : (m.net > 0 ? '+' : '') + fmt(m.net)}
+                    </td>
+                    <td class="r mono" style="color:var(--text-2);">
+                      <div>${m.lithium > 0 ? fmt(Math.max(0, m.lithium - m.cashback)) : '—'}</div>
+                      ${m.cashback > 0 ? `<div style="font-size:10px;color:var(--pos);">-${fmt(m.cashback)} back</div>` : ''}
+                    </td>
+                    <td class="r mono" style="font-weight:700;">
+                      ${m.yield > 0
+                        ? `<span style="display:inline-flex;align-items:center;gap:6px;">
+                             <span style="width:6px;height:6px;border-radius:50%;background:${beats ? 'var(--pos)' : 'var(--text-3)'};"></span>
+                             <span style="color:${beats ? 'var(--text)' : 'var(--text-2)'};">${m.yield.toFixed(1)}x</span>
+                           </span>`
+                        : '<span style="color:var(--text-3);">—</span>'}
+                    </td>
+                  </tr>
+                  ${isOpen ? `
+                    <tr><td colspan="10" style="padding:0;border-bottom:none;">
+                      <div class="o1-tear">
+                        <div class="o1-zone">
+                          <div class="zone-kicker">
+                            <span>Total Loot</span>
+                            <span class="mono" style="color:${beats?'var(--pos)':'var(--text)'};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</span>
+                          </div>
+                          <div style="font-size:23px;font-weight:800;font-family:'JetBrains Mono',monospace;color:${m.net>=0?'var(--pos)':'var(--neg)'};margin-bottom:8px;">
+                            ${m.net>=0?'+':''}${fmt(m.net)} <span style="font-size:10.5px;color:var(--text-3);font-weight:600;">MSU profit</span>
+                          </div>
+                          ${lootCompositionBar(m, 196)}
+                          <div style="margin-top:11px;">
+                            ${m.totM>0?`<div class="receipt-line"><span class="name">${METAL_ICO}Metal</span><strong class="mono">${fmt(m.totM)}</strong></div>`:''}
+                            ${m.totC>0?`<div class="receipt-line"><span class="name">${CRYSTAL_ICO}Crystal</span><strong class="mono">${fmt(m.totC)}</strong></div>`:''}
+                            ${m.totD>0?`<div class="receipt-line"><span class="name">${DEUT_ICO}Deuterium</span><strong class="mono">${fmt(m.totD)}</strong></div>`:''}
+                            ${m.shipMsu>0?`<div class="receipt-line"><span class="name">${SHIPS_ICO}Ships (${uniqueShipTypes})</span><strong class="mono" style="color:var(--ships);">+${fmt(m.shipMsu)}</strong></div>`:''}
+                            ${m.debris>0?`<div class="receipt-line"><span class="name"><img src="${shipIconUrl('Recycler')}" alt="Debris" onerror="this.style.display='none'"/>Debris</span><strong class="mono" style="color:var(--info);">+${fmt(m.debris)}</strong></div>`:''}
+                            ${m.xp>0?`<div class="receipt-line"><span class="name"><img src="${ICON_BASE}/resources/lifeform-icon-medium.jpg" alt="XP" onerror="this.style.display='none'"/>Lifeform XP</span><strong class="mono" style="color:var(--xp);">+${m.xp.toLocaleString()}</strong></div>`:''}
+                            ${m.artifacts>0?`<div class="receipt-line"><span class="name"><img src="${ICON_BASE}/lifeforms/artifact-icon-large.png" alt="Artifacts" onerror="this.style.display='none'"/>Artifacts</span><strong class="mono" style="color:var(--ships);">+${m.artifacts.toLocaleString()}</strong></div>`:''}
+                            ${m.lithium>0?`<div class="receipt-line"><span class="name">${LITHIUM_ICO}Lithium spent</span><strong class="mono" style="color:var(--info);">${fmt(Math.max(0,m.lithium-m.cashback))}</strong></div>`:''}
+                            ${m.cashback>0?`<div class="receipt-line"><span class="name">Cashback</span><strong class="mono" style="color:var(--pos);">-${fmt(m.cashback)}</strong></div>`:''}
+                            ${m.losses>0?`<div class="receipt-line"><span class="name">Ship losses</span><strong class="mono" style="color:var(--neg);">-${fmt(m.losses)}</strong></div>`:''}
+                          </div>
+                        </div>
+
+                        <div class="o1-zone o1-wave-zone scroll-pane">
+                          <div class="zone-kicker">
+                            <span>Waves & Battles (${m.curWave}/${m.totalWaves})</span>
+                            <span style="color:var(--text-2);text-transform:none;letter-spacing:0;font-weight:500;">Hover ships or battles for details · click <strong style="color:var(--text);">+N</strong> to see all ships</span>
+                          </div>
+                          ${m.waves.length ? `
+                            <table class="wave-grid-tbl">
+                              <thead>
+                                <tr>
+                                  <th>Wave</th>
+                                  <th><span class="th-ico">${LITHIUM_ICO} Lithium</span></th>
+                                  <th><span class="th-ico">${METAL_ICO} Metal</span></th>
+                                  <th><span class="th-ico">${CRYSTAL_ICO} Crystal</span></th>
+                                  <th><span class="th-ico">${DEUT_ICO} Deut</span></th>
+                                  <th><span class="th-ico">${SHIPS_ICO} Ships Found</span></th>
+                                  <th>MSU</th>
+                                  <th class="l">Battle</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                ${m.waves.map(w => {
+                                  const shipEntries = Object.entries(w.ships || {});
+                                  const trayOpen = !!state.expandedShipWaves[`${m.id}:${w.n}`];
+                                  return `
+                                    <tr>
+                                      <td class="mono" style="font-weight:700;color:${w.msu>0?'var(--text)':'var(--live)'};">
+                                        <span style="display:inline-flex;align-items:center;gap:5px;">
+                                          <span class="status-dot ${w.msu>0?'done':'live'}" style="width:6px;height:6px;"></span>
+                                          W${w.n}
+                                        </span>
+                                      </td>
+                                      <td class="mono" style="color:${w.li>0?'var(--info)':'var(--text-3)'};">${w.li>0?fmt(w.li):'—'}</td>
+                                      <td class="mono" style="color:${w.metal>0?'var(--text)':'var(--text-3)'};">${w.metal>0?fmt(w.metal):'—'}</td>
+                                      <td class="mono" style="color:${w.crystal>0?'var(--text)':'var(--text-3)'};">${w.crystal>0?fmt(w.crystal):'—'}</td>
+                                      <td class="mono" style="color:${w.deut>0?'var(--text)':'var(--text-3)'};">${w.deut>0?fmt(w.deut):'—'}</td>
+                                      <td>${renderShipCluster(m.id, w, w.ships)}</td>
+                                      <td class="mono" style="font-weight:700;color:${w.msu>0?'var(--text)':'var(--text-3)'};">${w.msu>0?'+'+fmt(w.msu):'Pending'}</td>
+                                      <td class="l">${renderWaveCombatCell(w.combat, m.name)}</td>
+                                    </tr>
+                                    ${trayOpen && shipEntries.length > 0 ? `
+                                      <tr class="ship-tray-row">
+                                        <td colspan="8">
+                                          <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-3);margin-bottom:7px;">
+                                            Wave ${w.n} Ships Found — ${shipEntries.length} Types (${shipEntries.reduce((s,[,c])=>s+c,0).toLocaleString()} total)
+                                          </div>
+                                          <div class="ship-tray-grid">
+                                            ${shipEntries.map(([sn, sc]) => `
+                                              <div class="ship-tray-item">
+                                                <img src="${shipIconUrl(sn)}" alt="${sn}" onerror="this.style.display='none'"/>
+                                                <span style="flex:1;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${sn}</span>
+                                                <strong class="mono" style="color:var(--ships);">${sc.toLocaleString()}</strong>
+                                              </div>
+                                            `).join('')}
+                                          </div>
+                                        </td>
+                                      </tr>` : ''}`;
+                                }).join('')}
+                                ${m.debris > 0 ? `
+                                  <tr class="df-row">
+                                    <td class="mono" style="font-weight:700;color:var(--info);">Collected Debris</td>
+                                    <td class="mono" style="color:var(--text-3);">—</td>
+                                    <td class="mono" style="color:var(--text-3);">—</td>
+                                    <td class="mono" style="color:var(--text-3);">—</td>
+                                    <td class="mono" style="color:var(--text-3);">—</td>
+                                    <td class="mono" style="color:var(--text-3);">—</td>
+                                    <td class="mono" style="font-weight:700;color:var(--info);">+${fmt(m.debris)}</td>
+                                    <td class="l"></td>
+                                  </tr>` : ''}
+                                <tr class="sigma-sub">
+                                  <td class="mono">Total</td>
+                                  <td class="mono" style="color:var(--info);">${m.lithium>0?fmt(Math.max(0,m.lithium-m.cashback)):'—'}</td>
+                                  <td class="mono" style="color:var(--text);">${m.totM>0?fmt(m.totM):'—'}</td>
+                                  <td class="mono" style="color:var(--text);">${m.totC>0?fmt(m.totC):'—'}</td>
+                                  <td class="mono" style="color:var(--text);">${m.totD>0?fmt(m.totD):'—'}</td>
+                                  <td>${renderShipCluster(m.id, { n: 'total' }, sortedTotalShips)}</td>
+                                  <td class="mono" style="color:var(--pos);">${m.gross>0?'+'+fmt(m.gross):'—'}</td>
+                                  <td class="l mono">${renderBattleFooter(m)}</td>
+                                </tr>
+                                ${totalTrayOpen && totalShipEntries.length > 0 ? `
+                                  <tr class="ship-tray-row">
+                                    <td colspan="8">
+                                      <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-3);margin-bottom:7px;">
+                                        Total Ships Found — ${totalShipEntries.length} Types (${totalShipEntries.reduce((s,[,c])=>s+c,0).toLocaleString()} total)
+                                      </div>
+                                      <div class="ship-tray-grid">
+                                        ${totalShipEntries.map(([sn, sc]) => `
+                                          <div class="ship-tray-item">
+                                            <img src="${shipIconUrl(sn)}" alt="${sn}" onerror="this.style.display='none'"/>
+                                            <span style="flex:1;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${sn}</span>
+                                            <strong class="mono" style="color:var(--ships);">${sc.toLocaleString()}</strong>
+                                          </div>
+                                        `).join('')}
+                                      </div>
+                                    </td>
+                                  </tr>` : ''}
+                              </tbody>
+                            </table>
+                            ${m.totalWaves > m.waves.length ? `<div style="margin-top:8px;font-size:11px;color:var(--text-3);">Showing ${m.waves.length} waves (${m.totalWaves - m.waves.length} more waves included in totals).</div>` : ''}
+                          ` : `
+                            <div style="padding:14px 4px;">
+                              <div style="font-size:12.5px;color:var(--text-2);margin-bottom:10px;">Fleet was wiped out before any rewards.</div>
+                              ${m.battles.map(b => renderWaveCombatCell(b, m.name)).join('')}
+                            </div>`}
+                        </div>
+                      </div>
+                    </td></tr>` : ''}`;
+              }).join('') : `<tr><td colspan="10" style="text-align:center;padding:34px;color:var(--text-3);">No missions match your current filters.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+        <div class="pager-bar">
+          <span class="mono">Showing ${showingFrom}–${showingTo} of ${filtered.length}</span>
+          <div class="pager-btns">
+            <button type="button" class="pager-btn" data-page="${state.page - 1}" ${state.page <= 1 ? 'disabled' : ''}>Prev</button>
+            ${Array.from({ length: totalPages }, (_, i) => i + 1).map(p => `
+              <button type="button" class="pager-btn ${p === state.page ? 'active' : ''}" data-page="${p}">${p}</button>
+            `).join('')}
+            <button type="button" class="pager-btn" data-page="${state.page + 1}" ${state.page >= totalPages ? 'disabled' : ''}>Next</button>
+          </div>
+        </div>
+      </section>`;
+      })()}
+
+      <!-- Full-Width Colony Infrastructure Sheet -->
+      <section class="sheet" style="padding:20px 22px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+          <div>
+            <h2 style="margin:0;font-size:15.5px;font-weight:800;">Colony Infrastructure Matrix</h2>
+            <div style="font-size:12px;color:var(--text-2);margin-top:2px;">14 planets · Hover any facility tile for colony effect and empire cumulative impact</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:11.5px;color:var(--text-3);font-weight:600;">Sort by:</span>
+            <div class="seg-group">
+              ${sortPills.map(s => `<button type="button" class="seg-btn ${state.infraSort===s.id?'active':''}" data-isort="${s.id}">${s.l}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div style="border:1px solid var(--border);border-radius:10px;overflow:auto;background:var(--surface-accordion);">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="min-width:190px;">Colony</th>
+                <th class="c">Scanner</th>
+                ${BUILDINGS.slice(1).map(b => `<th class="c">${b.short}</th>`).join('')}
+                <th class="r">Total Lvls</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${planets.map(p => {
+                const rowSum = Object.values(p.lvls).reduce((a, b) => a + b, 0);
+                return `
+                  <tr>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <div class="planet-orb" style="background:${p.orb};border-color:${p.lfColor};"></div>
+                        <div>
+                          <div style="font-weight:700;font-size:13px;">${p.name}</div>
+                          <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
+                            <span class="mono" style="font-size:11px;font-weight:600;color:var(--info);">[${p.coords}]</span>
+                            <span style="font-size:10.5px;font-weight:700;color:${p.lfColor};">${p.lf}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    ${BUILDINGS.map((b, idx) => {
+                      const lvl = p.lvls[b.id] || 0;
+                      return `
+                        <td class="c" style="${idx === 0 ? 'border-right:1px solid var(--border);' : ''}">
+                          <div class="fac-tile fac-hover ${lvl === 0 ? 'zero' : ''}" data-bid="${b.id}" data-lvl="${lvl}" data-pname="${p.name} [${p.coords}]" style="border-color:${lvl > 0 ? b.color + '77' : 'var(--border)'};">
+                            <img src="${b.icon}" alt="${b.short}" onerror="this.style.opacity=0.15" />
+                            <span class="fac-lvl">${lvl}</span>
+                          </div>
+                        </td>`;
+                    }).join('')}
+                    <td class="r mono" style="font-weight:700;color:var(--text-2);">${rowSum}</td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>`;
+
+  bindStageEvents();
+}
+
+function bindStageEvents() {
+  const vp = document.getElementById('stageViewport');
+
+  vp.querySelectorAll('[data-fcat]').forEach(b => b.addEventListener('click', () => { state.filterCat = b.dataset.fcat; state.page = 1; renderPage(); }));
+  vp.querySelectorAll('[data-fenv]').forEach(b => b.addEventListener('click', () => { state.filterEnv = b.dataset.fenv; state.page = 1; renderPage(); }));
+  vp.querySelectorAll('[data-fst]').forEach(b => b.addEventListener('click', () => { state.filterStatus = b.dataset.fst; state.page = 1; renderPage(); }));
+  const estBtn = vp.querySelector('#toggleEStar');
+  if (estBtn) estBtn.addEventListener('click', () => { state.onlyEStar = !state.onlyEStar; state.page = 1; renderPage(); });
+
+  vp.querySelectorAll('[data-psize]').forEach(b => b.addEventListener('click', () => {
+    state.pageSize = Number(b.dataset.psize); state.page = 1; renderPage();
+  }));
+  vp.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    state.page = Number(b.dataset.page); renderPage();
+  }));
+  vp.querySelectorAll('[data-sort]').forEach(th => th.addEventListener('click', () => {
+    const k = th.dataset.sort;
+    if (state.sortKey === k) state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+    else { state.sortKey = k; state.sortDir = 'desc'; }
+    renderPage();
+  }));
+  vp.querySelectorAll('[data-shipkey]').forEach(btn => btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const k = btn.dataset.shipkey;
+    state.expandedShipWaves[k] = !state.expandedShipWaves[k];
+    renderPage();
+  }));
+
+  const searchEl = vp.querySelector('#missionSearch');
+  if (searchEl) {
+    searchEl.addEventListener('input', e => {
+      const pos = e.target.selectionStart;
+      state.search = e.target.value;
+      state.page = 1;
+      renderPage();
+      const next = document.getElementById('missionSearch');
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    });
+  }
+
+  const resetBtn = vp.querySelector('#resetFiltersBtn');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      state.filterCat = 'all'; state.filterEnv = 'all'; state.filterStatus = 'all'; state.onlyEStar = false; state.search = ''; state.page = 1;
+      renderPage();
+    });
+  }
+
+  const tip = document.getElementById('labTip');
+  vp.querySelectorAll('.ship-hover').forEach(el => {
+    el.addEventListener('mousemove', e => {
+      const entries = JSON.parse(decodeURIComponent(el.dataset.ships));
+      if (!entries.length) return;
+      tip.innerHTML = `<div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--text-3);letter-spacing:0.06em;margin-bottom:7px;">${el.dataset.wave} · ${entries.length} Ship Type${entries.length>1?'s':''}</div>
+        <div style="display:flex;flex-direction:column;gap:4px;">
+          ${entries.map(([sn, sc]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--text-2);"><img src="${shipIconUrl(sn)}" alt="" onerror="this.style.display='none'" style="width:15px;height:15px;border-radius:3px;object-fit:cover;"/>${sn}</span>
+            <strong class="mono" style="color:var(--ships);">${sc.toLocaleString()}</strong>
+          </div>`).join('')}
+        </div>`;
+      tip.style.display = 'block';
+      tip.style.left = Math.min(window.innerWidth - 270, e.clientX + 14) + 'px';
+      tip.style.top = Math.max(60, Math.min(window.innerHeight - 240, e.clientY - 10)) + 'px';
+    });
+    el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+  });
+
+  vp.querySelectorAll('.combat-hover').forEach(el => {
+    el.addEventListener('mousemove', e => {
+      const b = JSON.parse(decodeURIComponent(el.dataset.combat));
+      const lostEntries = Object.entries(b.lostShips || {});
+      const isDefeat = b.outcome === 'DEFEAT';
+      const statusLabel = isDefeat ? 'Defeat' : 'Victory';
+      const statusColor = isDefeat ? 'var(--neg)' : 'var(--pos)';
+      const rightLabel = isDefeat || b.lost > 0 ? `-${fmt(b.lost)} Losses` : 'Flawless';
+      const rightColor = isDefeat ? 'var(--neg)' : (b.lost > 0 ? 'var(--live)' : 'var(--pos)');
+      tip.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:7px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+          <strong style="color:${statusColor};">${statusLabel}</strong>
+          <span class="mono" style="color:${rightColor};font-weight:700;">${rightLabel}</span>
+        </div>
+        <div style="font-weight:700;margin-bottom:6px;">${b.missionName || b.vs}</div>
+        <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--text-2);">Enemy killed</span><strong style="color:var(--info);">${fmt(b.enemy)} MSU</strong></div>
+        <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:${lostEntries.length?'7px':'0'};"><span style="color:var(--text-2);">Ships lost</span><strong style="color:${isDefeat?'var(--neg)':(b.lost>0?'var(--live)':'var(--pos)')};">${b.lost>0?'-'+fmt(b.lost)+' MSU':'0 MSU'}</strong></div>
+        ${lostEntries.length ? `<div style="border-top:1px solid var(--border);padding-top:6px;display:flex;flex-direction:column;gap:4px;">
+          ${lostEntries.map(([sn, sc]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--text-2);"><img src="${shipIconUrl(sn)}" alt="" onerror="this.style.display='none'" style="width:14px;height:14px;border-radius:3px;object-fit:cover;"/>${sn}</span>
+            <strong class="mono" style="color:var(--neg);">-${sc.toLocaleString()}</strong>
+          </div>`).join('')}
+        </div>` : ''}`;
+      tip.style.display = 'block';
+      tip.style.left = Math.min(window.innerWidth - 280, Math.max(12, e.clientX - 240)) + 'px';
+      tip.style.top = Math.max(60, Math.min(window.innerHeight - 200, e.clientY + 14)) + 'px';
+    });
+    el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+  });
+
+  vp.querySelectorAll('[data-jump]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const target = btn.dataset.jump;
+      state.expandedMissionId = target || null;
+      renderPage();
+      if (target) {
+        const row = document.querySelector(`tr.mrow[data-mid="${target}"]`);
+        if (row) row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  });
+
+  vp.querySelectorAll('.mrow').forEach(row => {
+    row.addEventListener('click', () => {
+      const id = row.dataset.mid;
+      state.expandedMissionId = (state.expandedMissionId === id) ? null : id;
+      renderPage();
+    });
+  });
+
+  vp.querySelectorAll('.op-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const id = card.dataset.opid;
+      state.expandedMissionId = id;
+      state.page = 1;
+      renderPage();
+      const targetRow = document.querySelector(`tr.mrow[data-mid="${id}"]`);
+      if (targetRow) targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
+
+  vp.querySelectorAll('[data-ctab]').forEach(b => b.addEventListener('click', () => { state.chartTab = b.dataset.ctab; renderPage(); }));
+  vp.querySelectorAll('[data-scansub]').forEach(b => b.addEventListener('click', () => { state.scanSubTab = b.dataset.scansub; renderPage(); }));
+  vp.querySelectorAll('[data-isort]').forEach(b => b.addEventListener('click', () => { state.infraSort = b.dataset.isort; renderPage(); }));
+
+  vp.querySelectorAll('.legend-toggle').forEach(b => {
+    b.addEventListener('click', () => {
+      const k = b.dataset.key;
+      state.hiddenSeries[k] = !state.hiddenSeries[k];
+      renderPage();
+    });
+  });
+
+  const hrs = vp.querySelector('#scanHoursSlider');
+  if (hrs) hrs.addEventListener('input', e => { state.scanActiveHours = Number(e.target.value); renderPage(); });
+
+  // Interactive Chart Tooltips + Crosshair
+  const cTip = document.getElementById('chartTooltip');
+  vp.querySelectorAll('.chart-hit').forEach(rect => {
+    rect.addEventListener('mousemove', e => {
+      const tab = rect.dataset.tab;
+      const idx = Number(rect.dataset.idx);
+      const cfg = CHART_DATA[tab];
+      if (!cfg) return;
+      vp.querySelectorAll('.crosshair-line').forEach(ln => {
+        ln.setAttribute('stroke', Number(ln.dataset.idx) === idx ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0)');
+      });
+      const rows = cfg.series
+        .filter(s => !state.hiddenSeries[`${tab}:${s.id}`])
+        .map(s => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:4px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:#cbd5e1;">
+              <span style="width:8px;height:8px;border-radius:2px;background:${s.color};display:inline-block;"></span>
+              ${s.label}
+            </span>
+            <strong class="mono" style="color:#fff;">${s.vals[idx]}${cfg.unit || ''}</strong>
+          </div>`).join('');
+      cTip.innerHTML = `<div style="font-weight:700;padding-bottom:6px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.1);">${SERIES_DAYS[idx]}</div>${rows}`;
+      cTip.style.display = 'block';
+      cTip.style.left = Math.min(window.innerWidth - 210, e.clientX + 14) + 'px';
+      cTip.style.top = Math.max(60, e.clientY - 20) + 'px';
+    });
+    rect.addEventListener('mouseleave', () => {
+      cTip.style.display = 'none';
+      vp.querySelectorAll('.crosshair-line').forEach(ln => ln.setAttribute('stroke', 'rgba(255,255,255,0)'));
+    });
+  });
+
+  // Facility Hover Tooltips
+  const fTip = document.getElementById('facTooltip');
+  vp.querySelectorAll('.fac-hover').forEach(el => {
+    el.addEventListener('mousemove', e => {
+      const bid = Number(el.dataset.bid);
+      const lvl = Number(el.dataset.lvl);
+      const pname = el.dataset.pname;
+      const b = BUILDINGS.find(x => x.id === bid);
+      if (!b) return;
+      fTip.innerHTML = `
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px;">
+          <img src="${b.icon}" alt="" onerror="this.style.display='none'" style="width:44px;height:44px;border-radius:8px;object-fit:cover;border:1.5px solid ${b.color};"/>
+          <div>
+            <div style="font-size:13.5px;font-weight:800;color:#fff;">${b.name}</div>
+            <div style="font-size:11.5px;color:#a3b1c4;margin-top:2px;">${pname} · <strong class="mono" style="color:${b.color};">Lv ${lvl}</strong></div>
+          </div>
+        </div>
+        <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:7px;padding:8px 10px;margin-bottom:8px;">
+          <div style="font-size:10px;text-transform:uppercase;color:#a3b1c4;font-weight:700;">Colony Effect</div>
+          <div style="font-size:12.5px;font-weight:700;color:#f8fafc;margin-top:2px;">${lvl > 0 ? b.effect(lvl) : 'Not built on this colony'}</div>
+        </div>
+        <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.24);border-radius:7px;padding:8px 10px;margin-bottom:8px;">
+          <div style="font-size:10px;text-transform:uppercase;color:#7dd3fc;font-weight:700;display:flex;justify-content:space-between;">
+            <span>Empire Cumulative</span><span>${b.total} Total Lvls</span>
+          </div>
+          <div style="font-size:12.5px;font-weight:700;color:#fff;margin-top:2px;">${b.effect(b.total)}</div>
+        </div>
+        <div style="font-size:11.5px;color:#a3b1c4;line-height:1.4;">${b.desc}</div>`;
+      fTip.style.display = 'block';
+      fTip.style.left = Math.min(window.innerWidth - 316, Math.max(16, e.clientX + 14)) + 'px';
+      const y = e.clientY > window.innerHeight - 250 ? e.clientY - 230 : e.clientY + 14;
+      fTip.style.top = Math.max(60, y) + 'px';
+    });
+    el.addEventListener('mouseleave', () => { fTip.style.display = 'none'; });
+  });
+}
+
+function renderThemeBar() {
+  const nav = document.getElementById('themeSwitcher');
+  nav.innerHTML = THEMES.map(t => `
+    <button type="button" class="theme-pill ${state.theme === t.id ? 'active' : ''}" data-theme="${t.id}">
+      <span class="swatch-pair"><span style="background:${t.sw1};"></span><span style="background:${t.sw2};"></span></span>
+      <span>${t.name}</span>
+      <span class="t-key">${t.key}</span>
+    </button>
+  `).join('');
+
+  const cur = THEMES.find(t => t.id === state.theme);
+  document.getElementById('notesTitle').textContent = `${cur.key}. ${cur.name}`;
+  document.getElementById('notesSummary').textContent = cur.desc;
+  document.getElementById('notesChips').innerHTML = cur.tokens.map(([k, hex]) => `
+    <span class="palette-chip"><i style="background:${hex};"></i>${k}: ${hex}</span>
+  `).join('');
+}
+
+document.getElementById('themeSwitcher').addEventListener('click', e => {
+  const btn = e.target.closest('[data-theme]');
+  if (!btn) return;
+  state.theme = btn.dataset.theme;
+  renderThemeBar();
+  renderPage();
+});
+
+document.getElementById('surfaceModeBtn').addEventListener('click', () => {
+  state.surfaceGlass = !state.surfaceGlass;
+  document.getElementById('surfaceModeLabel').textContent = state.surfaceGlass ? 'Nexus Glass' : 'Matte';
+  document.getElementById('surfaceModeBtn').classList.toggle('active', state.surfaceGlass);
+  renderPage();
+});
+
+document.getElementById('toggleSidebarBtn').addEventListener('click', () => {
+  const sb = document.getElementById('nexusSidebar');
+  if (window.innerWidth <= 960) {
+    const open = sb.classList.toggle('mobile-open');
+    document.getElementById('toggleSidebarBtn').classList.toggle('active', open);
+    return;
+  }
+  state.showSidebar = !state.showSidebar;
+  sb.classList.toggle('hidden', !state.showSidebar);
+  document.getElementById('toggleSidebarBtn').classList.toggle('active', state.showSidebar);
+});
+
+const notesPop = document.getElementById('notesPopover');
+document.getElementById('toggleNotesBtn').addEventListener('click', () => {
+  state.notesOpen = !state.notesOpen;
+  notesPop.classList.toggle('open', state.notesOpen);
+  document.getElementById('toggleNotesBtn').classList.toggle('active', state.notesOpen);
+});
+document.getElementById('closeNotesBtn').addEventListener('click', () => {
+  state.notesOpen = false;
+  notesPop.classList.remove('open');
+  document.getElementById('toggleNotesBtn').classList.remove('active');
+});
+
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const idx = Number(e.key) - 1;
+  if (idx >= 0 && idx < THEMES.length) {
+    state.theme = THEMES[idx].id;
+    renderThemeBar();
+    renderPage();
+  }
+});
+
+renderThemeBar();
+renderPage();
+</script>
+</body>
+</html>

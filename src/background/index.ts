@@ -22,13 +22,14 @@ import {
     runManualCloudSyncAll,
     getDirtyQueueStats,
     flushDirtySyncQueue,
+    queueStrandedAnomaliesForManualSync,
     resumePendingCloudSyncOnStartup,
 } from "./cloudSyncScheduler";
 
-async function lookupScannedMissionName(
+async function lookupScannedMissionMeta(
     universe: string | null | undefined,
     anomalyId: string
-): Promise<string | null> {
+): Promise<{ name: string | null; environment: 'pve' | 'pvp' | null }> {
     try {
         const cleanUni = cleanUniverseId(universe || '');
         if (cleanUni) {
@@ -36,18 +37,32 @@ async function lookupScannedMissionName(
                 .where('[universe+anomalyId]')
                 .equals([cleanUni, anomalyId])
                 .first();
-            if (byPair?.name && !isGenericOrionMissionName(byPair.name)) {
-                return byPair.name;
+            if (byPair) {
+                return {
+                    name: (byPair.name && !isGenericOrionMissionName(byPair.name)) ? byPair.name : null,
+                    environment: byPair.environment === 'pvp' ? 'pvp' : (byPair.environment === 'pve' ? 'pve' : null),
+                };
             }
         }
         const byId = await db.scannedAnomalies.where('anomalyId').equals(anomalyId).first();
-        if (byId?.name && !isGenericOrionMissionName(byId.name) && (!cleanUni || isSameUniverse(byId.universe, cleanUni))) {
-            return byId.name;
+        if (byId && (!cleanUni || isSameUniverse(byId.universe, cleanUni))) {
+            return {
+                name: (byId.name && !isGenericOrionMissionName(byId.name)) ? byId.name : null,
+                environment: byId.environment === 'pvp' ? 'pvp' : (byId.environment === 'pve' ? 'pve' : null),
+            };
         }
     } catch {
-        // Non-critical name enrichment fallback
+        // Non-critical name/env enrichment fallback
     }
-    return null;
+    return { name: null, environment: null };
+}
+
+async function lookupScannedMissionName(
+    universe: string | null | undefined,
+    anomalyId: string
+): Promise<string | null> {
+    const meta = await lookupScannedMissionMeta(universe, anomalyId);
+    return meta.name;
 }
 
 async function resolveSyncUniverse(
@@ -385,18 +400,84 @@ function mergeLifeformSetup(existing: any[], incoming: any[], fromEmpire: boolea
 
 
 
+const SERVER_DATA_TTL_MS = 24 * 60 * 60 * 1000; // 24h TTL per OGame API schedule
+const serverDataInFlight = new Map<string, Promise<any>>();
+
 async function fetchServerData(universe: string) {
+    const cleanUni = cleanUniverseId(universe) || universe;
+    const existingFlight = serverDataInFlight.get(cleanUni);
+    if (existingFlight) {
+        return existingFlight;
+    }
+
     const domain = universe.includes('.') ? universe : `${universe}.ogame.gameforge.com`;
     const url = `https://${domain}/api/serverData.xml`;
-    // console.log(`Background: Fetching Server Data from ${url}`);
-    try {
-        const response = await fetchPublicApi(url);
-        const xml = await response.text();
-        return parseServerDataXml(xml);
-    } catch (err) {
-        console.error(`Background: Error fetching server data for ${universe}`, err);
-        return null;
+    const promise = (async () => {
+        try {
+            const response = await fetchPublicApi(url);
+            if (!response.ok) {
+                console.warn(`Background: serverData.xml returned HTTP ${response.status} for ${universe}`);
+                return null;
+            }
+            const xml = await response.text();
+            const parsed = parseServerDataXml(xml);
+            if (!parsed || !Number.isFinite(parsed.universeSpeed) || parsed.universeSpeed <= 0) {
+                return null;
+            }
+            return parsed;
+        } catch (err) {
+            console.error(`Background: Error fetching server data for ${universe}`, err);
+            return null;
+        } finally {
+            serverDataInFlight.delete(cleanUni);
+        }
+    })();
+
+    serverDataInFlight.set(cleanUni, promise);
+    return promise;
+}
+
+async function refreshAccountServerDataIfStale(
+    playerId: string | number,
+    universe: string | undefined,
+    existing: { universeSpeed?: number; serverDataUpdatedAt?: number; debrisFactor?: number; speedFleetPeaceful?: number; speedFleetWar?: number; globalDeuteriumSaveFactor?: number } | null | undefined
+): Promise<number | null> {
+    if (!universe || universe === 'unknown') {
+        return existing?.universeSpeed && existing.universeSpeed > 0 ? existing.universeSpeed : null;
     }
+    const now = Date.now();
+    const hasSpeed = typeof existing?.universeSpeed === 'number' && existing.universeSpeed > 0;
+    const hasDebris = typeof existing?.debrisFactor === 'number';
+    const hasDeutFactor = typeof existing?.globalDeuteriumSaveFactor === 'number';
+    const hasFleetSpeeds = typeof existing?.speedFleetPeaceful === 'number' && typeof existing?.speedFleetWar === 'number';
+    const isFresh = hasSpeed && hasDebris && hasDeutFactor && hasFleetSpeeds && typeof existing?.serverDataUpdatedAt === 'number' && (now - existing.serverDataUpdatedAt < SERVER_DATA_TTL_MS);
+    if (isFresh) {
+        return existing!.universeSpeed!;
+    }
+
+    const scraped = await fetchServerData(universe);
+    if (scraped && scraped.universeSpeed > 0) {
+        const updatePayload = { ...scraped, serverDataUpdatedAt: Date.now() };
+        try {
+            await db.accounts.update(playerId, updatePayload as any);
+        } catch {
+            // Fallback if playerId type in IndexedDB differs (string vs number)
+            await db.accounts.update(String(playerId), updatePayload as any).catch(() => {});
+        }
+        const cleanUni = cleanUniverseId(universe) || universe;
+        chrome.storage.local.set({
+            [`ognexus_server_debris_${cleanUni}`]: {
+                debrisFactor: scraped.debrisFactor ?? 0.3,
+                debrisInDeuterium: scraped.debrisInDeuterium ?? true,
+                globalDeuteriumSaveFactor: scraped.globalDeuteriumSaveFactor ?? 1,
+                speedFleetPeaceful: scraped.speedFleetPeaceful,
+                speedFleetWar: scraped.speedFleetWar,
+                ts: Date.now()
+            }
+        }).catch(() => {});
+        return scraped.universeSpeed;
+    }
+    return hasSpeed ? existing!.universeSpeed! : null;
 }
 
 let lastBackgroundScan = 0;
@@ -983,16 +1064,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         mergedResearches = newResearches;
                     }
 
-                    // Non-blocking fetch of serverData.xml only once if universe speed/settings are missing
-                    if (account?.universe && !(existing as any)?.speed) {
-                        fetchServerData(account.universe).then(scraped => {
-                            if (scraped) {
-                                db.accounts.update(account.playerId, scraped as any).catch(() => {});
-                            }
-                        }).catch(err => {
-                            console.debug('OGame Nexus: Non-blocking serverData fetch skipped:', err);
-                        });
-                    }
+                    // (serverData.xml refresh runs after db.accounts.put below to avoid race-condition overwrites)
 
                     let rawLfExp = (lifeformExperience && (Array.isArray(lifeformExperience) ? lifeformExperience.length > 0 : Object.keys(lifeformExperience).length > 0)) 
                         ? lifeformExperience 
@@ -1038,6 +1110,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         inventoryLastUpdated: (account as any).inventoryLastUpdated ?? existing?.inventoryLastUpdated,
                         lastSeen: Date.now()
                     }));
+
+                    // Non-blocking 24h TTL refresh of serverData.xml after account row is persisted
+                    refreshAccountServerDataIfStale(account.playerId, account.universe, existing).catch((err) => {
+                        console.debug('OGame Nexus: Non-blocking serverData refresh skipped:', err);
+                    });
                 }
 
                 let incomingPlanets = (planets && Array.isArray(planets) && planets.length > 0) ? planets : [];
@@ -1435,9 +1512,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         }
 
                         // Handle destroyed planets - ONLY if we actually have a valid, authoritative list to compare against
-                        // Crucially, ONLY do this if we have isFullPlanetList AND entity count hasn't dropped suspiciously (>50%)
+                        // Bypass >50% drop guard when isAuthoritativeServerSync is true (valid accountInfo is source of truth for planets & moons)
                         if (message.data.isFullPlanetList && planets && planets.length > 0) {
-                            const isDropSuspicious = existingPlanets.length > 2 && planets.length < Math.floor(existingPlanets.length * 0.5);
+                            const isDropSuspicious = !isAuthServer && existingPlanets.length > 2 && planets.length < Math.floor(existingPlanets.length * 0.5);
                             if (!isDropSuspicious) {
                                 const visibleIds = planets.map((p: any) => String(p.id));
                                 const destroyedIds = existingPlanets.filter(p => !visibleIds.includes(String(p.id))).map(p => p.id);
@@ -2272,8 +2349,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 t18BonusPct = Math.round(t18BonusPct * 100) / 100;
 
                 const playerClass = (account && typeof account.playerClass === 'number') ? account.playerClass : null;
+                let universeSpeed: number | null = (account && typeof account.universeSpeed === 'number' && account.universeSpeed > 0)
+                    ? account.universeSpeed
+                    : null;
 
-                sendResponse({ success: true, playerClass, t18BonusPct });
+                const targetUni = activeUni || account?.universe;
+                if (account && targetUni) {
+                    if (!universeSpeed) {
+                        universeSpeed = await refreshAccountServerDataIfStale(account.playerId, account.universe || targetUni, account);
+                    } else {
+                        refreshAccountServerDataIfStale(account.playerId, account.universe || targetUni, account).catch(() => {});
+                    }
+                }
+
+                sendResponse({ success: true, playerClass, t18BonusPct, universeSpeed });
             } catch (err) {
                 console.error("OGame Nexus: Error calculating player class intel in background", err);
                 sendResponse({ success: false, error: String(err) });
@@ -2579,13 +2668,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     return true;
                 });
 
+                let account: any = null;
+                if (activePid) {
+                    account = (await db.accounts.get(activePid)) || (await db.accounts.get(Number(activePid) as any)) || null;
+                    if (account && activeUni && account.universe && cleanUniverseId(String(account.universe)) !== activeUni) {
+                        account = null;
+                    }
+                }
+                const economySpeed = (account && typeof account.universeSpeed === 'number' && account.universeSpeed > 0)
+                    ? account.universeSpeed
+                    : 1;
+
                 const advisor = solveOptimalCutoffEStar(filtered, {
                     maxResults,
                     filterMode,
                     currentScanCost,
                     currentMaxLevel,
-                    outlierCutoff: 150,
                     minSampleSize: 30,
+                    economySpeed,
                 });
 
                 sendResponse({ success: true, advisor });
@@ -3263,12 +3363,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                         }
                                         await recalculateAnomalyMissionLosses(missionIdStr, playerId);
                                     } else {
-                                        const isRescue = combat.anomalyName?.toLowerCase().includes('rescue');
+                                        const scannedMeta = await lookupScannedMissionMeta(account?.universe, missionIdStr);
                                         let initialName = combat.anomalyName && !isGenericOrionMissionName(combat.anomalyName)
                                             ? combat.anomalyName
                                             : null;
                                         if (!initialName) {
-                                            initialName = (await lookupScannedMissionName(account?.universe, missionIdStr)) || 'Anomaly Mission';
+                                            initialName = scannedMeta.name || 'Anomaly Mission';
                                         }
                                         await db.anomalyMissions.put({
                                             id: missionIdStr,
@@ -3278,7 +3378,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                             level: 0,
                                             stars: 0,
                                             category: 'combat',
-                                            environment: isRescue ? 'pve' : 'pve',
+                                            environment: scannedMeta.environment === 'pvp' ? 'pvp' : 'pve',
                                             coords: combat.coords || '',
                                             totalWaves: 1,
                                             currentWave: 1,
@@ -3849,6 +3949,11 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
                             resolvedCategory = 'combat';
                         }
 
+                        const mergedWaveArrivalTimes = {
+                            ...(existing.waveArrivalTimes || {}),
+                            ...(mission.waveArrivalTimes || {}),
+                        };
+
                         await db.anomalyMissions.put({
                             ...existing,
                             ...mission,
@@ -3857,9 +3962,10 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
                             universe: mission.universe || existing.universe || '',
                             name: resolvedName,
                             category: resolvedCategory,
-                            environment: isCandidateGeneric ? (existing.environment || mission.environment) : (mission.environment || existing.environment),
+                            environment: (existing.environment === 'pvp' || mission.environment === 'pvp') ? 'pvp' : (mission.environment || existing.environment),
                             combatReportIds: mergedCombatIds,
                             waves: mergedWaves,
+                            ...(Object.keys(mergedWaveArrivalTimes).length > 0 ? { waveArrivalTimes: mergedWaveArrivalTimes } : {}),
                             totalWaves,
                             currentWave,
                             status: isCompleted ? 'completed' : 'in_progress',
@@ -3985,6 +4091,7 @@ function calculateStorageCapacity(level: number, hasTraderClass?: boolean): numb
     if (message.type === "CLOUD_SYNC_FLUSH_DIRTY") {
         (async () => {
             try {
+                await queueStrandedAnomaliesForManualSync();
                 await flushDirtySyncQueue(true);
                 sendResponse({ success: true });
             } catch (err: any) {

@@ -998,34 +998,52 @@ export function renderAnalyticsTab(
     dateNav.className = 'nag-date-nav';
 
     if (currentTimeframe !== 'ALL') {
+        const getStepTitle = (tf: Timeframe, dir: -1 | 1): string => {
+            const prefix = dir < 0 ? 'Previous' : 'Next';
+            if (tf === 'D') return `${prefix} day`;
+            if (tf === 'W') return `${prefix} week`;
+            if (tf === 'M') return `${prefix} month`;
+            return `${prefix} period`;
+        };
+        const stepReferenceDate = (dir: -1 | 1) => {
+            if (currentTimeframe === 'D') {
+                currentReferenceDate.setDate(currentReferenceDate.getDate() + dir);
+            } else if (currentTimeframe === 'W') {
+                currentReferenceDate.setDate(currentReferenceDate.getDate() + dir * 7);
+            } else if (currentTimeframe === 'M') {
+                currentReferenceDate = new Date(
+                    currentReferenceDate.getFullYear(),
+                    currentReferenceDate.getMonth() + dir,
+                    1
+                );
+            }
+            donutTabOverride = null;
+            rerender();
+        };
+
         const prevBtn = document.createElement('button');
         prevBtn.className = 'nag-nav-btn';
         prevBtn.innerHTML = '&lt;';
-        prevBtn.title = currentTimeframe === 'D' ? 'Previous month' : 'Previous period';
-        prevBtn.onclick = () => {
-            currentReferenceDate.setMonth(currentReferenceDate.getMonth() - 1);
-            donutTabOverride = null;
-            rerender();
-        };
+        prevBtn.title = getStepTitle(currentTimeframe, -1);
+        prevBtn.onclick = () => stepReferenceDate(-1);
         dateNav.appendChild(prevBtn);
-    }
 
-    const dateLbl = document.createElement('div');
-    dateLbl.className = 'nag-date-label';
-    dateLbl.textContent = periodLabel;
-    dateNav.appendChild(dateLbl);
+        const dateLbl = document.createElement('div');
+        dateLbl.className = 'nag-date-label';
+        dateLbl.textContent = periodLabel;
+        dateNav.appendChild(dateLbl);
 
-    if (currentTimeframe !== 'ALL') {
         const nextBtn = document.createElement('button');
         nextBtn.className = 'nag-nav-btn';
         nextBtn.innerHTML = '&gt;';
-        nextBtn.title = currentTimeframe === 'D' ? 'Next month' : 'Next period';
-        nextBtn.onclick = () => {
-            currentReferenceDate.setMonth(currentReferenceDate.getMonth() + 1);
-            donutTabOverride = null;
-            rerender();
-        };
+        nextBtn.title = getStepTitle(currentTimeframe, 1);
+        nextBtn.onclick = () => stepReferenceDate(1);
         dateNav.appendChild(nextBtn);
+    } else {
+        const dateLbl = document.createElement('div');
+        dateLbl.className = 'nag-date-label';
+        dateLbl.textContent = periodLabel;
+        dateNav.appendChild(dateLbl);
     }
 
     const today = new Date();

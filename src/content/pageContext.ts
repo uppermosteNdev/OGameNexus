@@ -25,7 +25,9 @@ window.addEventListener('ogame-nexus-settings-updated', (e: any) => {
 window.addEventListener('ogame-nexus-set-hold-time', (e: any) => {
     try {
         const requested = Number(e?.detail?.holdTime || 0);
-        if (!(requested > 0)) return;
+        const anomalyDurationSeconds = Number(e?.detail?.anomalyDurationSeconds || 0);
+        const safetyBufferSeconds = Number(e?.detail?.safetyBufferSeconds ?? 30);
+        if (!(requested > 0) && !(anomalyDurationSeconds > 0)) return;
 
         const select = document.querySelector<HTMLSelectElement>(
             '#fleet2 #holdingtime, #fleet2 select[name="holdingtime"], #holdtimeline select'
@@ -37,9 +39,38 @@ window.addEventListener('ogame-nexus-set-hold-time', (e: any) => {
             .filter((n) => !isNaN(n) && n > 0)
             .sort((a, b) => a - b);
 
-        let chosen = requested;
+        const fd = (window as any).fleetDispatcher;
+
+        // When anomalyDurationSeconds is provided and OGame's live fleetDispatcher exposes
+        // the exact one-way flight duration, compute the authoritative minimum hold time:
+        //   liveFlightSeconds + holdHours * 3600 >= anomalyDurationSeconds + safetyBufferSeconds
+        let targetHold = requested;
+        if (anomalyDurationSeconds > 0 && fd) {
+            let liveFlightSeconds = 0;
+            try {
+                if (typeof fd.getDuration === 'function') {
+                    liveFlightSeconds = Number(fd.getDuration());
+                } else if (typeof fd.duration === 'number') {
+                    liveFlightSeconds = fd.duration;
+                } else if (typeof fd.flightDuration === 'number') {
+                    liveFlightSeconds = fd.flightDuration;
+                }
+            } catch {}
+
+            if (Number.isFinite(liveFlightSeconds) && liveFlightSeconds > 0) {
+                const candidateHours = options.length > 0 ? options : [1, 2, 4, 8, 16, 32];
+                const requiredTotalSeconds = anomalyDurationSeconds + Math.max(0, safetyBufferSeconds);
+                targetHold =
+                    candidateHours.find((h) => liveFlightSeconds + h * 3600 >= requiredTotalSeconds) ??
+                    candidateHours[candidateHours.length - 1];
+            }
+        }
+
+        if (!(targetHold > 0)) return;
+
+        let chosen = targetHold;
         if (options.length > 0) {
-            chosen = options.find((n) => n >= requested) ?? options[options.length - 1];
+            chosen = options.find((n) => n >= targetHold) ?? options[options.length - 1];
         }
 
         select.value = String(chosen);
@@ -53,7 +84,6 @@ window.addEventListener('ogame-nexus-set-hold-time', (e: any) => {
 
         select.dispatchEvent(new Event('change', { bubbles: true }));
 
-        const fd = (window as any).fleetDispatcher;
         if (fd) {
             fd.holdingTime = chosen;
             if (typeof fd.updateHoldingTime === 'function') fd.updateHoldingTime();

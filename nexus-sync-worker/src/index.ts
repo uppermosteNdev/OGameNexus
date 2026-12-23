@@ -45,6 +45,10 @@ import {
   handleCloudSyncPush,
   handleCloudSyncPull,
   handleCloudSyncPullSnapshot,
+  handleCloudSyncCompact,
+  handleCloudSyncE2eeCommit,
+  handleCloudSyncE2eeRotate,
+  handleCloudSyncE2eeReset,
   handleCloudSyncDeleteAccount,
   runDailyCloudSyncMaintenance,
 } from './cloudSync';
@@ -65,6 +69,7 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   AUTH_TOKEN_PEPPER?: string;
   CLOUD_SYNC_ENABLED?: string;
+  ALLOW_LEGACY_V0_SYNC?: string;
   [key: string]: any;
 }
 
@@ -134,6 +139,20 @@ const { preflight, corsify } = cors({
     'X-Nexus-Signature',
     'X-Nexus-Master-Admin',
     'X-TopFlop-Token',
+    'X-Nexus-Universe',
+    'X-Nexus-Player-Id',
+    'X-Nexus-Category',
+    'X-Nexus-Enc-Iv',
+    'X-Nexus-Enc-Version',
+    'X-Nexus-Vault-Epoch',
+    'X-Nexus-Expected-Head-Seq',
+    'X-Nexus-Expected-Etag',
+    'X-Nexus-Record-Count',
+    'X-Nexus-Secondary-Count',
+    'X-Nexus-Tertiary-Count',
+    'X-Nexus-Max-Record-Ts',
+    'X-Nexus-Stage',
+    'X-Nexus-E2ee-Client',
   ],
 });
 
@@ -323,6 +342,10 @@ router.get('/api/v2/cloud-sync/status', handleCloudSyncStatus);
 router.post('/api/v2/cloud-sync/push', handleCloudSyncPush);
 router.get('/api/v2/cloud-sync/pull', handleCloudSyncPull);
 router.get('/api/v2/cloud-sync/pull-snapshot', handleCloudSyncPullSnapshot);
+router.post('/api/v2/cloud-sync/compact', handleCloudSyncCompact);
+router.post('/api/v2/cloud-sync/e2ee/commit', handleCloudSyncE2eeCommit);
+router.post('/api/v2/cloud-sync/e2ee/rotate', handleCloudSyncE2eeRotate);
+router.post('/api/v2/cloud-sync/e2ee/reset', handleCloudSyncE2eeReset);
 router.delete('/api/v2/cloud-sync/account/:universe/:playerId', handleCloudSyncDeleteAccount);
 
 // ============================================================================

@@ -8,7 +8,7 @@ import { User, Check, Copy, X, ChevronRight, Sparkles } from 'lucide-react';
 import { cleanUniverseId, isSameUniverse } from '../../utils/universe';
 import { useTranslation, FlagIcon, SUPPORTED_LANGUAGES, SupportedLanguage, detectLanguageFromServerLink } from '../../i18n';
 import { getLinkedAccount, CLOUD_AUTH_STORAGE_KEY, CLOUD_AUTH_UPDATED_EVENT, GoogleAccount } from '../../utils/googleAuth';
-import { CLOUD_SYNC_CONFIG_KEY, CLOUD_SYNC_UPDATED_EVENT, getCloudSyncConfig } from '../../utils/cloudSyncClient';
+import { CLOUD_SYNC_CONFIG_KEY, CLOUD_SYNC_UPDATED_EVENT, getCloudSyncConfig, isE2eeVaultUnlocked } from '../../utils/cloudSyncClient';
 
 interface SidebarProps {
     activeView: string;
@@ -16,7 +16,7 @@ interface SidebarProps {
 }
 
 const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
-    const isCollapsed = true;
+    const [isOpen, setIsOpen] = useState(false);
     const { language, setLanguage, t } = useTranslation();
     const [hoveredItem, setHoveredItem] = useState<{ label: string, top: number } | null>(null);
     const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
@@ -24,6 +24,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
     const [copiedLink, setCopiedLink] = useState(false);
     const [cloudAccount, setCloudAccount] = useState<GoogleAccount | null>(null);
     const [syncSummaryText, setSyncSummaryText] = useState<string>('Local only');
+    const [isCloudLocked, setIsCloudLocked] = useState<boolean>(false);
 
     useEffect(() => {
         const loadCloud = async () => {
@@ -31,6 +32,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                 const acc = await getLinkedAccount();
                 setCloudAccount(acc);
                 if (!acc) {
+                    setIsCloudLocked(false);
                     setSyncSummaryText('Nexus Cloud: Local Only (click to sign in with Google)');
                     return;
                 }
@@ -41,15 +43,22 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                         : Promise.resolve({}),
                 ]);
                 const pendingCount = Object.keys((qData as any)?.nexus_cloud_dirty_queue || {}).length;
-                if (!cfg.enabled) {
-                    setSyncSummaryText(`Nexus Cloud: ${acc.email} (click to enable sync)`);
+                const identityLabel = acc.email || acc.name || 'Nexus Cloud';
+                const encVer = cfg.e2ee?.encryptionVersion ?? acc.encryptionVersion ?? 0;
+                const locked = encVer === 1 && !(await isE2eeVaultUnlocked().catch(() => false));
+                setIsCloudLocked(locked);
+                if (locked) {
+                    setSyncSummaryText(`Nexus Cloud: ${identityLabel} (vault locked — click to unlock)`);
+                } else if (!cfg.enabled) {
+                    setSyncSummaryText(`Nexus Cloud: ${identityLabel} (click to enable sync)`);
                 } else if (pendingCount > 0) {
-                    setSyncSummaryText(`Nexus Cloud: ${acc.email} (${pendingCount} account pending push)`);
+                    setSyncSummaryText(`Nexus Cloud: ${identityLabel} (${pendingCount} account pending push)`);
                 } else {
-                    setSyncSummaryText(`Nexus Cloud: ${acc.email} · Sync active`);
+                    setSyncSummaryText(`Nexus Cloud: ${identityLabel} · Sync active`);
                 }
             } catch {
                 setCloudAccount(null);
+                setIsCloudLocked(false);
             }
         };
         loadCloud();
@@ -117,7 +126,26 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
 
     const handleItemClick = (e: React.MouseEvent, itemId: string) => {
         onSelect(itemId);
+        setShowAccountSwitcher(false);
+        setShowLanguageSwitcher(false);
     };
+
+    const toggleSidebar = () => {
+        setIsOpen(prev => {
+            if (prev) {
+                setShowAccountSwitcher(false);
+                setShowLanguageSwitcher(false);
+            }
+            return !prev;
+        });
+    };
+
+    useEffect(() => {
+        document.body.classList.toggle('nexus-sidebar-open', isOpen);
+        return () => {
+            document.body.classList.remove('nexus-sidebar-open');
+        };
+    }, [isOpen]);
 
     const handleMouseEnter = (e: React.MouseEvent, label: string) => {
         const rect = e.currentTarget.getBoundingClientRect();
@@ -150,85 +178,158 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
     ];
 
     return (
-        <motion.aside
-            animate={{ 
-                width: 228,
-                padding: '20px 12px'
-            }}
-            transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
-            style={{
-                height: '100%',
-                maxHeight: '100vh',
-                boxSizing: 'border-box',
-                backgroundColor: 'var(--bg-sidebar)',
-                backdropFilter: 'blur(20px)',
-                WebkitBackdropFilter: 'blur(20px)',
-                borderRight: '1px solid var(--border)',
-                display: 'flex',
-                flexDirection: 'column',
-                zIndex: 100,
-                overflow: 'visible', // Allow tooltips to overflow aside boundary
-                cursor: 'default',
-                flexShrink: 0,
-                position: 'relative'
-            }}
-        >
-            <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                padding: '0 6px 18px',
-                borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
-                marginBottom: '12px',
-                color: 'var(--primary)',
-                textShadow: '0 0 10px var(--primary-glow)',
-                width: '100%',
-                boxSizing: 'border-box',
-                transition: 'all 0.3s ease'
-            }}>
-                <div style={{
-                    padding: '5px',
+        <>
+            {/* Fixed Top-Left Nexus Logo Toggle Button — aligns seamlessly with Sidebar header */}
+            <motion.button
+                type="button"
+                className="nexus-menu-toggle-btn"
+                onClick={toggleSidebar}
+                aria-label={isOpen ? 'Close navigation menu' : 'Show Menu'}
+                aria-expanded={isOpen}
+                title={isOpen ? 'Close Command Deck' : 'Show Menu'}
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                style={{
+                    position: 'fixed',
+                    top: '20px',
+                    left: '18px',
+                    height: '38px',
+                    padding: isOpen ? '5px' : '5px 12px 5px 5px',
                     borderRadius: '12px',
-                    background: 'rgba(0, 242, 255, 0.1)',
-                    border: '1px solid var(--primary)',
-                    display: 'flex',
+                    background: isOpen ? 'rgba(0, 242, 255, 0.1)' : 'rgba(6, 11, 20, 0.88)',
+                    backdropFilter: isOpen ? 'none' : 'blur(16px)',
+                    WebkitBackdropFilter: isOpen ? 'none' : 'blur(16px)',
+                    border: isOpen ? '1px solid var(--primary)' : '1px solid rgba(0, 242, 255, 0.45)',
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 0 12px rgba(0, 242, 255, 0.2)',
-                    flexShrink: 0
-                }}>
-                    <img 
-                        src="icons/nexus.png" 
-                        alt="Planet" 
-                        style={{ 
-                            width: '26px', 
-                            height: '26px', 
-                            objectFit: 'contain',
-                            transition: 'all 0.3s ease'
-                        }} 
-                    />
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                    <div style={{
-                        fontSize: '13px',
-                        fontWeight: 900,
-                        letterSpacing: '0.08em',
-                        color: '#fff',
-                        whiteSpace: 'nowrap'
-                    }}>
-                        OGAME <span style={{ color: 'var(--primary)' }}>NEXUS</span>
-                    </div>
-                    <div style={{
-                        fontSize: '9.5px',
-                        color: 'rgba(255, 255, 255, 0.45)',
-                        letterSpacing: '0.04em',
+                    justifyContent: 'flex-start',
+                    boxShadow: isOpen
+                        ? '0 0 12px rgba(0, 242, 255, 0.25)'
+                        : '0 6px 22px rgba(0, 0, 0, 0.5), 0 0 14px rgba(0, 242, 255, 0.2)',
+                    cursor: 'pointer',
+                    zIndex: 1002,
+                    boxSizing: 'border-box',
+                    overflow: 'hidden',
+                    transition: 'padding 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease'
+                }}
+            >
+                <img
+                    src="icons/nexus.png"
+                    alt="OGame Nexus"
+                    style={{
+                        width: '26px',
+                        height: '26px',
+                        objectFit: 'contain',
+                        display: 'block',
+                        flexShrink: 0
+                    }}
+                />
+                <motion.span
+                    initial={false}
+                    animate={{
+                        width: isOpen ? 0 : 'auto',
+                        opacity: isOpen ? 0 : 1,
+                        marginLeft: isOpen ? 0 : 8
+                    }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    style={{
+                        display: 'inline-block',
+                        overflow: 'hidden',
+                        whiteSpace: 'nowrap',
+                        fontSize: '12px',
                         fontWeight: 700,
-                        textTransform: 'uppercase'
-                    }}>
-                        Command Deck
+                        letterSpacing: '0.06em',
+                        textTransform: 'uppercase',
+                        color: '#e2e8f0',
+                        textShadow: '0 0 8px rgba(0, 242, 255, 0.25)',
+                        pointerEvents: 'none'
+                    }}
+                >
+                    Show Menu
+                </motion.span>
+            </motion.button>
+
+            {/* Push-Layout Command Deck Rail (recenters main content smoothly, no backdrop blur) */}
+            <motion.div
+                initial={false}
+                animate={{ width: isOpen ? 228 : 0 }}
+                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                style={{
+                    height: '100vh',
+                    maxHeight: '100vh',
+                    flexShrink: 0,
+                    overflow: 'hidden',
+                    position: 'relative',
+                    zIndex: 100,
+                    pointerEvents: isOpen ? 'auto' : 'none'
+                }}
+            >
+                <motion.aside
+                    initial={false}
+                    animate={{ x: isOpen ? 0 : -228, opacity: isOpen ? 1 : 0 }}
+                    transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                    style={{
+                        width: '228px',
+                        padding: '20px 12px',
+                        height: '100%',
+                        maxHeight: '100vh',
+                        boxSizing: 'border-box',
+                        backgroundColor: 'var(--bg-sidebar)',
+                        backdropFilter: 'blur(20px)',
+                        WebkitBackdropFilter: 'blur(20px)',
+                        borderRight: '1px solid var(--border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        overflow: 'visible',
+                        cursor: 'default'
+                    }}
+                >
+                    <div
+                        onClick={toggleSidebar}
+                        title="Close Command Deck"
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '12px',
+                            padding: '0 6px 18px',
+                            borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                            marginBottom: '12px',
+                            color: 'var(--primary)',
+                            textShadow: '0 0 10px var(--primary-glow)',
+                            width: '100%',
+                            boxSizing: 'border-box',
+                            cursor: 'pointer'
+                        }}
+                    >
+                        {/* Exact 38x38 slot occupied by the fixed Nexus Logo toggle button */}
+                        <div style={{ width: '38px', height: '38px', flexShrink: 0 }} aria-hidden="true" />
+                        <motion.div
+                            initial={false}
+                            animate={{ opacity: isOpen ? 1 : 0, x: isOpen ? 0 : -10 }}
+                            transition={{ duration: 0.22, delay: isOpen ? 0.05 : 0, ease: [0.22, 1, 0.36, 1] }}
+                            style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}
+                        >
+                            <div style={{
+                                fontSize: '13px',
+                                fontWeight: 900,
+                                letterSpacing: '0.08em',
+                                color: '#fff',
+                                whiteSpace: 'nowrap'
+                            }}>
+                                OGAME <span style={{ color: 'var(--primary)' }}>NEXUS</span>
+                            </div>
+                            <div style={{
+                                fontSize: '9.5px',
+                                color: 'rgba(255, 255, 255, 0.45)',
+                                letterSpacing: '0.04em',
+                                fontWeight: 700,
+                                textTransform: 'uppercase'
+                            }}>
+                                Command Deck
+                            </div>
+                        </motion.div>
                     </div>
-                </div>
-            </div>
 
             <nav className="sidebar-nav custom-scrollbar" style={{ 
                 display: 'flex', 
@@ -373,8 +474,26 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                             />
                         )}
                         <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>
-                            {cloudAccount ? (cloudAccount.name || cloudAccount.email) : 'Cloud Sync'}
+                            {cloudAccount ? (cloudAccount.name || cloudAccount.email || 'Nexus Cloud') : 'Cloud Sync'}
                         </span>
+                        {cloudAccount && isCloudLocked && (
+                            <span
+                                style={{
+                                    fontSize: '8.5px',
+                                    fontWeight: 800,
+                                    letterSpacing: '0.04em',
+                                    padding: '1px 5px',
+                                    borderRadius: '4px',
+                                    background: 'rgba(251, 191, 36, 0.14)',
+                                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                                    color: '#fbbf24',
+                                    lineHeight: 1.2,
+                                    flexShrink: 0,
+                                }}
+                            >
+                                LOCKED
+                            </span>
+                        )}
                         {!cloudAccount && (() => {
                             let seen = false;
                             try { seen = localStorage.getItem('ogame_nexus_cloud_sync_pill_seen') === '1'; } catch {}
@@ -515,9 +634,11 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                     <ChevronRight size={13} color="#8494aa" style={{ transform: showAccountSwitcher ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }} />
                 </button>
             </div>
+                </motion.aside>
+            </motion.div>
 
-            {/* Language Switcher Popover */}
-            {showLanguageSwitcher && (
+            {/* Language Switcher Popover (sibling to drawer so position:fixed stays viewport-relative) */}
+            {isOpen && showLanguageSwitcher && (
                 <div
                     style={{
                         position: 'fixed',
@@ -615,8 +736,8 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                 </div>
             )}
 
-            {/* Account Switcher Popover */}
-            {showAccountSwitcher && (
+            {/* Account Switcher Popover (sibling to drawer so position:fixed stays viewport-relative) */}
+            {isOpen && showAccountSwitcher && (
                 <div
                     style={{
                         position: 'fixed',
@@ -1083,8 +1204,12 @@ const Sidebar: React.FC<SidebarProps> = ({ activeView, onSelect }) => {
                 .sidebar-item:hover svg {
                     filter: drop-shadow(0 0 6px var(--primary-glow)) !important;
                 }
+                .nexus-menu-toggle-btn:hover {
+                    border-color: var(--primary) !important;
+                    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 18px rgba(0, 242, 255, 0.38) !important;
+                }
             `}</style>
-        </motion.aside>
+        </>
     );
 };
 

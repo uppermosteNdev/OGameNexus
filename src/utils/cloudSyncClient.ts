@@ -1,7 +1,22 @@
 import { db, Account, AnomalyMission, CombatReport, DebrisHarvest, Expedition, LifeformDiscovery } from '../db';
 import { cleanUniverseId, isSameUniverse } from './universe';
 import { fetchExternal } from './networkGuard';
-import { CLOUD_WORKER_URL, getValidAccessToken } from './googleAuth';
+import { CLOUD_WORKER_URL, getLinkedAccount, getValidAccessToken } from './googleAuth';
+import {
+  WrappedVmkDto,
+  buildDeltaAad,
+  buildSnapshotAad,
+  clearLocalVmk,
+  decryptSyncPayloadB64,
+  decryptSyncPayloadBytes,
+  encryptSyncPayloadB64,
+  encryptSyncPayloadBytes,
+  generateAndWrapVmk,
+  loadLocalVmk,
+  rewrapVmkWithNewKey,
+  storeLocalVmk,
+  unwrapVmk,
+} from './cloudSyncCrypto';
 import {
   SyncCategory,
   SYNC_CATEGORIES,
@@ -34,6 +49,13 @@ export const CLOUD_SYNC_UPDATED_EVENT = 'nexus-cloud-sync-updated';
 export const MANUAL_SYNC_COOLDOWN_MS = 30_000;
 export const AUTO_ENTRY_CHECK_THROTTLE_MS = 120_000; // 2 minutes
 
+export interface CloudE2eeStatusDto {
+  encryptionVersion: number;
+  vaultEpoch: number;
+  wrappedVmk: string | null;
+  legacyV0Allowed?: boolean;
+}
+
 export interface CloudCategoryStatusDto {
   headSeq: number;
   compactedSeq: number;
@@ -41,9 +63,12 @@ export interface CloudCategoryStatusDto {
   secondaryCount?: number;
   tertiaryCount?: number;
   hotDeltaCount?: number;
+  snapshotEtag?: string | null;
   storageBytes: number;
   maxRecordTs: number;
   updatedAt: number;
+  encVersion?: number;
+  compactionNeeded?: boolean;
 }
 
 export interface CloudAccountStatusDto {
@@ -61,6 +86,7 @@ export interface CloudAccountSyncCursor {
   lastPulledSeqs: Record<SyncCategory, number>;
   bootstrapped?: Partial<Record<SyncCategory, boolean>>;
   lastSyncedAt: number | null;
+  lastPushedAt?: number | null;
 }
 
 export interface PendingNewSyncAccount {
@@ -89,6 +115,8 @@ export interface CloudSyncConfig {
   lastManualSyncAt: number;
   lastSyncError: string | null;
   pendingNewAccounts: PendingNewSyncAccount[];
+  e2ee?: CloudE2eeStatusDto;
+  lastKnownVaultEpoch?: number;
 }
 
 export interface LocalAccountRecordCounts {
@@ -200,6 +228,7 @@ async function fetchWithCloudAuth(url: string, init: RequestInit = {}): Promise<
     fetchExternal(url, {
       ...init,
       headers: {
+        'X-Nexus-E2ee-Client': '1',
         ...(init.headers || {}),
         Authorization: `Bearer ${bearer}`,
       },
@@ -229,10 +258,13 @@ async function findLocalAccount(universeId: string, playerId: string): Promise<A
 export async function fetchCloudSyncStatus(bypassEtag = false): Promise<{
   accounts: CloudAccountStatusDto[];
   quotas?: CloudSyncConfig['quotas'];
+  e2ee?: CloudE2eeStatusDto;
   notModified?: boolean;
 } | null> {
   const cfg = await getCloudSyncConfig();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'X-Nexus-E2ee-Client': '1',
+  };
   if (!bypassEtag && cfg.lastStatusEtag) {
     headers['If-None-Match'] = cfg.lastStatusEtag;
   }
@@ -245,7 +277,7 @@ export async function fetchCloudSyncStatus(bypassEtag = false): Promise<{
 
   if (res.status === 304) {
     await updateCloudSyncConfig((prev) => ({ ...prev, lastStatusCheckAt: Date.now(), lastSyncError: null }));
-    return { accounts: cfg.cachedCloudAccounts, quotas: cfg.quotas, notModified: true };
+    return { accounts: cfg.cachedCloudAccounts, quotas: cfg.quotas, e2ee: cfg.e2ee, notModified: true };
   }
 
   if (res.status === 401) {
@@ -259,17 +291,108 @@ export async function fetchCloudSyncStatus(bypassEtag = false): Promise<{
 
   const etag = res.headers.get('ETag') || undefined;
   const accounts: CloudAccountStatusDto[] = Array.isArray(data.accounts) ? data.accounts : [];
+  const e2ee: CloudE2eeStatusDto | undefined = data.e2ee
+    ? {
+        encryptionVersion: Number(data.e2ee.encryptionVersion || 0),
+        vaultEpoch: Math.max(1, Number(data.e2ee.vaultEpoch || 1)),
+        wrappedVmk: typeof data.e2ee.wrappedVmk === 'string' ? data.e2ee.wrappedVmk : null,
+        legacyV0Allowed: data.e2ee.legacyV0Allowed !== false,
+      }
+    : undefined;
 
-  await updateCloudSyncConfig((prev) => ({
-    ...prev,
-    lastStatusCheckAt: Date.now(),
-    lastStatusEtag: etag,
-    cachedCloudAccounts: accounts,
-    quotas: data.quotas,
-    lastSyncError: null,
-  }));
+  await updateCloudSyncConfig((prev) => {
+    const serverEpoch = e2ee?.vaultEpoch ?? prev.lastKnownVaultEpoch ?? 1;
+    const prevEpoch = prev.lastKnownVaultEpoch;
+    const epochChanged =
+      (prevEpoch !== undefined && prevEpoch !== serverEpoch) ||
+      (prevEpoch === undefined && ((e2ee?.encryptionVersion ?? 0) === 1 || serverEpoch > 1));
 
-  return { accounts, quotas: data.quotas, notModified: false };
+    // On vaultEpoch bump (v0->v1 upgrade or cloud reset), reset remote pull cursors ONLY
+    // so local Dexie + dirtyQueue merge safely with the new encrypted vault.
+    let nextAccounts = prev.accounts;
+    if (epochChanged) {
+      nextAccounts = {};
+      for (const [k, acc] of Object.entries(prev.accounts)) {
+        nextAccounts[k] = {
+          ...acc,
+          lastPulledSeqs: emptyPulledSeqs(),
+          bootstrapped: {},
+        };
+      }
+    }
+
+    return {
+      ...prev,
+      lastStatusCheckAt: Date.now(),
+      lastStatusEtag: etag,
+      cachedCloudAccounts: accounts,
+      quotas: data.quotas,
+      e2ee: e2ee || prev.e2ee,
+      lastKnownVaultEpoch: serverEpoch,
+      accounts: nextAccounts,
+      lastSyncError: null,
+    };
+  });
+
+  return { accounts, quotas: data.quotas, e2ee, notModified: false };
+}
+
+export async function isE2eeVaultUnlocked(): Promise<boolean> {
+  const user = await getLinkedAccount();
+  if (!user?.userId) return false;
+  const cfg = await getCloudSyncConfig();
+  const encVersion = cfg.e2ee?.encryptionVersion ?? user.encryptionVersion ?? 0;
+  if (encVersion !== 1) return true;
+  const expectedEpoch = Math.max(1, Number(cfg.e2ee?.vaultEpoch ?? user.vaultEpoch ?? 1));
+  const local = await loadLocalVmk(user.userId);
+  if (!local?.vmk) return false;
+  if (local.vaultEpoch !== expectedEpoch) {
+    await clearLocalVmk(user.userId).catch(() => {});
+    return false;
+  }
+  return true;
+}
+
+async function getUnlockedE2eeContext(): Promise<{
+  isEncrypted: boolean;
+  userId: string;
+  vaultEpoch: number;
+  vmk: CryptoKey | null;
+}> {
+  const user = await getLinkedAccount();
+  if (!user?.userId) throw new Error('Not signed in to Nexus Cloud');
+  const cfg = await getCloudSyncConfig();
+  const encVersion = cfg.e2ee?.encryptionVersion ?? user.encryptionVersion ?? 0;
+  const vaultEpoch = Math.max(1, Number(cfg.e2ee?.vaultEpoch ?? user.vaultEpoch ?? 1));
+  if (encVersion !== 1) {
+    return { isEncrypted: false, userId: user.userId, vaultEpoch, vmk: null };
+  }
+  const local = await loadLocalVmk(user.userId);
+  if (!local?.vmk || local.vaultEpoch !== vaultEpoch) {
+    if (local?.vmk && local.vaultEpoch !== vaultEpoch) {
+      await clearLocalVmk(user.userId).catch(() => {});
+    }
+    throw Object.assign(
+      new Error('Cloud Sync vault is locked. Enter your NX- recovery key in Settings to unlock.'),
+      { errorCode: 'E2EE_LOCKED', isLocked: true }
+    );
+  }
+  return { isEncrypted: true, userId: user.userId, vaultEpoch, vmk: local.vmk };
+}
+
+async function maybeRecoverE2eeMismatch(status: number, errData: any): Promise<void> {
+  const code = errData?.errorCode;
+  if (status === 409 && (code === 'E2EE_REQUIRED_REFRESH' || code === 'VAULT_EPOCH_MISMATCH')) {
+    await fetchCloudSyncStatus(true).catch(() => null);
+    if (code === 'VAULT_EPOCH_MISMATCH') {
+      const user = await getLinkedAccount().catch(() => null);
+      if (user?.userId) await clearLocalVmk(user.userId).catch(() => {});
+    }
+    throw Object.assign(
+      new Error(errData?.error || 'Cloud Sync vault is locked. Enter your NX- recovery key in Settings to unlock.'),
+      { status, errorCode: 'E2EE_LOCKED', isLocked: true }
+    );
+  }
 }
 
 // ============================================================================
@@ -373,7 +496,7 @@ async function readLocalCategoryData(
       if (opts?.missionIds && opts.missionIds.size > 0) {
         const mRows = await db.anomalyMissions.bulkGet(Array.from(opts.missionIds));
         missions = mRows
-          .filter((r): r is AnomalyMission => Boolean(r && r.playerId === pid && (!r.universe || isSameUniverse(r.universe, cleanUni))))
+          .filter((r): r is AnomalyMission => Boolean(r && String(r.playerId) === pid && (!r.universe || isSameUniverse(r.universe, cleanUni))))
           .map((m) => sanitizeAnomalyMission(m, pid, cleanUni))
           .filter((m): m is SyncAnomalyMission => m !== null);
       }
@@ -814,7 +937,9 @@ export async function pullAccountChanges(
   universeId: string,
   playerId: string,
   categories?: SyncCategory[],
-  cloudStatusHint?: CloudAccountStatusDto
+  cloudStatusHint?: CloudAccountStatusDto,
+  forceResetCats?: Set<SyncCategory>,
+  opts?: { ignoreCategoryFilter?: boolean }
 ): Promise<boolean> {
   const cleanUni = cleanUniverseIdStrict(universeId);
   const pid = String(playerId).trim();
@@ -830,7 +955,17 @@ export async function pullAccountChanges(
     debris: cfg.accounts[key]?.lastPulledSeqs?.debris || 0,
   };
 
-  const targetCats = (categories || SYNC_CATEGORIES).filter((c) => cfg.categories[c]);
+  // Self-heal stale cursors (e.g. legacy v0 seq > new v1 headSeq, or explicit count-mismatch resync)
+  for (const cat of SYNC_CATEGORIES) {
+    const cloudHead = cloudStatusHint?.categories?.[cat]?.headSeq || 0;
+    if (forceResetCats?.has(cat) || (cloudHead > 0 && cursor[cat] > cloudHead)) {
+      cursor[cat] = 0;
+    }
+  }
+
+  const targetCats = opts?.ignoreCategoryFilter
+    ? (categories ? [...categories] : [...SYNC_CATEGORIES])
+    : (categories || SYNC_CATEGORIES).filter((c) => cfg.categories[c]);
   if (targetCats.length === 0) return false;
 
   // Quick skip if status hint already confirms local cursors match cloud headSeq
@@ -839,6 +974,8 @@ export async function pullAccountChanges(
     if (!anyBehind) return false;
   }
 
+  const e2eeCtx = await getUnlockedE2eeContext();
+
   const fetchCategoryPull = async (cat: SyncCategory, afterSeq: number) => {
     const url = new URL(`${CLOUD_WORKER_URL}/api/v2/cloud-sync/pull`);
     url.searchParams.set('universe', cleanUni);
@@ -846,14 +983,40 @@ export async function pullAccountChanges(
     url.searchParams.set('categories', cat);
     url.searchParams.set('afterSeqs', JSON.stringify({ [cat]: afterSeq }));
     url.searchParams.set('deferSnapshot', '1');
+    if (e2eeCtx.isEncrypted) url.searchParams.set('enc', '1');
 
     const res = await fetchWithCloudAuth(url.toString(), { method: 'GET' });
     if (!res) throw new Error('Not signed in to Nexus Cloud');
     if (!res.ok) {
       const errData: any = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(errData?.error || `Pull failed (${res.status})`), { status: res.status });
+      await maybeRecoverE2eeMismatch(res.status, errData);
+      throw Object.assign(new Error(errData?.error || `Pull failed (${res.status})`), {
+        status: res.status,
+        errorCode: errData?.errorCode,
+      });
     }
-    return (await res.json()) as any;
+    const respJson = (await res.json()) as any;
+    const catRes = respJson?.categories?.[cat];
+    if (e2eeCtx.isEncrypted && e2eeCtx.vmk && catRes && !catRes.upToDate && catRes.mode === 'delta' && Array.isArray(catRes.deltas)) {
+      const aad = buildDeltaAad(e2eeCtx.userId, cleanUni, pid, cat, Number(catRes.vaultEpoch || e2eeCtx.vaultEpoch));
+      let merged: any = cat === 'anomalies' ? { missions: [], scannedAnomalies: [], orionScans: [] } : [];
+      for (const d of catRes.deltas) {
+        const decoded = await decryptSyncPayloadB64(e2eeCtx.vmk, d.ctB64, d.ivB64, aad);
+        if (cat === 'expeditions') merged = mergeExpeditions(merged, decoded || [], cleanUni);
+        else if (cat === 'discoveries') merged = mergeDiscoveries(merged, decoded || [], cleanUni);
+        else if (cat === 'combats') merged = mergeCombats(merged, decoded || [], cleanUni);
+        else if (cat === 'debris') merged = mergeDebrisHarvests(merged, decoded || [], cleanUni);
+        else {
+          merged = {
+            missions: mergeAnomalyMissions(merged.missions || [], decoded?.missions || []),
+            scannedAnomalies: [...(merged.scannedAnomalies || []), ...(decoded?.scannedAnomalies || [])],
+            orionScans: [...(merged.orionScans || []), ...(decoded?.orionScans || [])],
+          };
+        }
+      }
+      respJson.categories[cat] = { ...catRes, data: merged };
+    }
+    return respJson;
   };
 
   const fetchCategorySnapshot = async (cat: SyncCategory, fallbackSeq: number) => {
@@ -861,15 +1024,29 @@ export async function pullAccountChanges(
     url.searchParams.set('universe', cleanUni);
     url.searchParams.set('playerId', pid);
     url.searchParams.set('category', cat);
+    if (e2eeCtx.isEncrypted) url.searchParams.set('enc', '1');
 
     const res = await fetchWithCloudAuth(url.toString(), { method: 'GET' });
     if (!res) throw new Error('Not signed in to Nexus Cloud');
     if (!res.ok) {
       const errData: any = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(errData?.error || `Snapshot pull failed (${res.status})`), { status: res.status });
+      await maybeRecoverE2eeMismatch(res.status, errData);
+      throw Object.assign(new Error(errData?.error || `Snapshot pull failed (${res.status})`), {
+        status: res.status,
+        errorCode: errData?.errorCode,
+      });
     }
     const headerSeq = Number(res.headers.get('X-Nexus-Compacted-Seq') || 0);
     const snapshotSeq = Number.isInteger(headerSeq) && headerSeq > 0 ? headerSeq : fallbackSeq;
+    const isEncSnap = res.headers.get('X-Nexus-Enc-Version') === '1';
+    if (isEncSnap && e2eeCtx.vmk) {
+      const ivB64 = res.headers.get('X-Nexus-Enc-Iv') || '';
+      const snapEpoch = Number(res.headers.get('X-Nexus-Vault-Epoch') || e2eeCtx.vaultEpoch);
+      const ctBytes = new Uint8Array(await res.arrayBuffer());
+      const aad = buildSnapshotAad(e2eeCtx.userId, cleanUni, pid, cat, snapEpoch);
+      const payload = await decryptSyncPayloadBytes(e2eeCtx.vmk, ctBytes, ivB64, aad);
+      return { snapshotSeq, payload };
+    }
     const payload = await res.json();
     return { snapshotSeq, payload };
   };
@@ -1033,6 +1210,7 @@ async function sendCompressedPush(bodyObj: any): Promise<any> {
     });
   }
   if (!res.ok) {
+    await maybeRecoverE2eeMismatch(res.status, data);
     const isHardQuota = res.status === 413 || data?.errorCode === 'ACCOUNT_LIMIT_REACHED';
     const isServiceUnavailable = res.status === 503;
     throw Object.assign(new Error(data?.error || `Push failed (${res.status})`), {
@@ -1063,6 +1241,7 @@ export async function pushAccountData(
 ): Promise<{ pullRecommended: boolean; pushedCategories: SyncCategory[] }> {
   const token = await getValidAccessToken(false);
   if (!token) throw new Error('Not signed in to Nexus Cloud');
+  const e2eeCtx = await getUnlockedE2eeContext();
 
   const cleanUni = cleanUniverseIdStrict(universeId);
   const pid = String(playerId).trim();
@@ -1116,7 +1295,7 @@ export async function pushAccountData(
 
   const EXPO_CHUNK = 3500;
   const DISC_CHUNK = 3500;
-  const COMBAT_CHUNK = 600;
+  const COMBAT_CHUNK = e2eeCtx.isEncrypted ? 350 : 600;
   const DEBRIS_CHUNK = 3500;
   const MISSION_CHUNK = 1000;
   const SCANNED_CHUNK = 3500;
@@ -1202,33 +1381,20 @@ export async function pushAccountData(
 
   let anyPullRecommended = false;
   const pushedSet = new Set<SyncCategory>();
+  const compactionNeededSet = new Set<SyncCategory>();
   const returnedCategoryStats: Partial<
     Record<SyncCategory, { headSeq: number; compactedSeq: number; recordCount: number }>
   > = {};
   let latestCursor = { ...cursor };
+  let sentPushCount = 0;
 
-  for (let idx = 0; idx < chunks.length; idx++) {
-    if (idx > 0) await sleep(1350);
-    const isFinal = idx === chunks.length - 1;
-    const isBootstrap = chunks.length > 1 || options.mode === 'bootstrap';
-    const bootstrapFinalCategories = isBootstrap
-      ? SYNC_CATEGORIES.filter((c) => lastChunkIdx[c] === idx)
-      : undefined;
-
-    const resData = await sendCompressedPush({
-      universeId: cleanUni,
-      universeName,
-      playerId: pid,
-      playerName,
-      mode: chunks.length > 1 ? 'bootstrap' : options.mode,
-      bootstrapFinal: isFinal && isBootstrap,
-      bootstrapFinalCategories,
-      knownSeqs: latestCursor,
-      totalCounts: localData.totalCounts,
-      categories: chunks[idx],
-    });
-
+  const recordPushResponse = (resData: any) => {
     if (resData?.pullRecommended) anyPullRecommended = true;
+    if (Array.isArray(resData?.compactionNeeded)) {
+      for (const cCat of resData.compactionNeeded as SyncCategory[]) {
+        compactionNeededSet.add(cCat);
+      }
+    }
     for (const c of (resData?.pushed || []) as SyncCategory[]) {
       pushedSet.add(c);
       const catStat = resData?.categories?.[c];
@@ -1244,6 +1410,108 @@ export async function pushAccountData(
       if (!anyPullRecommended && returnedSeq > (latestCursor[c] || 0)) {
         latestCursor[c] = returnedSeq;
       }
+    }
+  };
+
+  const MAX_ENC_BATCH_B64_BYTES = 3_200_000;
+
+  for (let idx = 0; idx < chunks.length; idx++) {
+    const isFinal = idx === chunks.length - 1;
+    const isBootstrap = chunks.length > 1 || options.mode === 'bootstrap';
+    const bootstrapFinalCategories = isBootstrap
+      ? SYNC_CATEGORIES.filter((c) => lastChunkIdx[c] === idx)
+      : undefined;
+
+    const chunkCats = chunks[idx];
+    if (e2eeCtx.isEncrypted && e2eeCtx.vmk) {
+      const encEntries: Array<[SyncCategory, any]> = [];
+      const aadEpoch = e2eeCtx.vaultEpoch;
+      const getMaxTs = (arr: any[], field = 'timestamp') =>
+        arr.reduce((mx, r) => Math.max(mx, Number(r?.[field] || r?.updatedAt || r?.scannedAt || 0)), 0);
+
+      for (const cat of SYNC_CATEGORIES) {
+        const val = chunkCats[cat];
+        if (!val) continue;
+        const aad = buildDeltaAad(e2eeCtx.userId, cleanUni, pid, cat, aadEpoch);
+        const enc = await encryptSyncPayloadB64(e2eeCtx.vmk, val, aad);
+        if (cat === 'anomalies') {
+          const m = val.missions || [];
+          const s = val.scannedAnomalies || [];
+          const o = val.orionScans || [];
+          encEntries.push([
+            cat,
+            {
+              ...enc,
+              recordCount: m.length,
+              secondaryCount: s.length,
+              tertiaryCount: o.length,
+              maxRecordTs: Math.max(getMaxTs(m, 'updatedAt'), getMaxTs(s, 'scannedAt'), getMaxTs(o, 'timestamp')),
+            },
+          ]);
+        } else {
+          encEntries.push([
+            cat,
+            {
+              ...enc,
+              recordCount: Array.isArray(val) ? val.length : 0,
+              maxRecordTs: Array.isArray(val) ? getMaxTs(val) : 0,
+            },
+          ]);
+        }
+      }
+
+      // Split encrypted categories into sub-batches ≤ 3.2 MB base64 so incompressible ciphertext never hits HTTP 413
+      const subBatches: Array<Record<string, any>> = [];
+      let currentBatch: Record<string, any> = {};
+      let currentB64Bytes = 0;
+      for (const [cat, blob] of encEntries) {
+        const blobLen = String(blob.ctB64 || '').length;
+        if (currentB64Bytes > 0 && currentB64Bytes + blobLen > MAX_ENC_BATCH_B64_BYTES) {
+          subBatches.push(currentBatch);
+          currentBatch = {};
+          currentB64Bytes = 0;
+        }
+        currentBatch[cat] = blob;
+        currentB64Bytes += blobLen;
+      }
+      if (Object.keys(currentBatch).length > 0) {
+        subBatches.push(currentBatch);
+      }
+
+      const useBootstrapMode = chunks.length > 1 || subBatches.length > 1 || options.mode === 'bootstrap';
+      for (const encryptedCategories of subBatches) {
+        if (sentPushCount > 0) await sleep(1350);
+        const resData = await sendCompressedPush({
+          encVersion: 1,
+          vaultEpoch: e2eeCtx.vaultEpoch,
+          universeId: cleanUni,
+          universeName,
+          playerId: pid,
+          playerName,
+          mode: useBootstrapMode ? 'bootstrap' : options.mode,
+          knownSeqs: latestCursor,
+          totalCounts: localData.totalCounts,
+          encryptedCategories,
+        });
+        sentPushCount++;
+        recordPushResponse(resData);
+      }
+    } else {
+      if (sentPushCount > 0) await sleep(1350);
+      const resData = await sendCompressedPush({
+        universeId: cleanUni,
+        universeName,
+        playerId: pid,
+        playerName,
+        mode: chunks.length > 1 ? 'bootstrap' : options.mode,
+        bootstrapFinal: isFinal && isBootstrap,
+        bootstrapFinalCategories,
+        knownSeqs: latestCursor,
+        totalCounts: localData.totalCounts,
+        categories: chunkCats,
+      });
+      sentPushCount++;
+      recordPushResponse(resData);
     }
   }
 
@@ -1328,11 +1596,19 @@ export async function pushAccountData(
           ...prevAcc,
           lastPulledSeqs: anyPullRecommended ? prevAcc.lastPulledSeqs : latestCursor,
           lastSyncedAt: nowTs,
+          lastPushedAt: pushedSet.size > 0 ? nowTs : (prevAcc.lastPushedAt ?? null),
         },
       },
       lastSyncError: null,
     };
   });
+
+  // Run client-driven E2EE compaction AFTER cursor persistence (awaited inside caller's exclusive lock)
+  if (e2eeCtx.isEncrypted && e2eeCtx.vmk && compactionNeededSet.size > 0) {
+    for (const cCat of compactionNeededSet) {
+      await compactEncryptedCategory(cleanUni, pid, cCat, e2eeCtx.userId, e2eeCtx.vaultEpoch, e2eeCtx.vmk).catch(() => {});
+    }
+  }
 
   return {
     pullRecommended: anyPullRecommended,
@@ -1375,13 +1651,6 @@ export async function syncSingleAccountFull(
   const localDebrisCount = rawDebris.filter((r: any) => !r.universe || isSameUniverse(r.universe, cleanUni)).length;
   const localAnomCount = rawMissions.filter((r) => !r.universe || isSameUniverse(r.universe, cleanUni)).length;
 
-  let didTransfer = await pullAccountChanges(cleanUni, pid, enabledCats, cloudStatusHint);
-
-  const freshCfg = await getCloudSyncConfig();
-  const cursor = freshCfg.accounts[key];
-  const bootstrappedPatch: Partial<Record<SyncCategory, boolean>> = { ...(cursor?.bootstrapped || {}) };
-  let stampedExisting = false;
-
   const localBeforeMap: Record<SyncCategory, number> = {
     expeditions: localExpCount,
     discoveries: localDiscCount,
@@ -1389,6 +1658,37 @@ export async function syncSingleAccountFull(
     combats: localCombatCount,
     debris: localDebrisCount,
   };
+
+  // Self-heal stale cursors on manual Sync Now when cloud clearly has more records than local
+  const stalePullCats = new Set<SyncCategory>();
+  if (cloudStatusHint) {
+    const existingCursor = cfg.accounts[key]?.lastPulledSeqs;
+    for (const cat of enabledCats) {
+      const cloudCat = cloudStatusHint.categories?.[cat];
+      if (!cloudCat || cloudCat.headSeq <= 0) continue;
+      const localSeq = existingCursor?.[cat] || 0;
+      const missingPrimary = (cloudCat.recordCount || 0) > localBeforeMap[cat];
+      const missingExtras =
+        cat === 'anomalies' &&
+        ((cloudCat.secondaryCount || 0) > localScanCount || (cloudCat.tertiaryCount || 0) > localOrionCount);
+      if (localSeq >= cloudCat.headSeq && (missingPrimary || missingExtras)) {
+        stalePullCats.add(cat);
+      }
+    }
+  }
+
+  let didTransfer = await pullAccountChanges(
+    cleanUni,
+    pid,
+    enabledCats,
+    cloudStatusHint,
+    stalePullCats.size > 0 ? stalePullCats : undefined
+  );
+
+  const freshCfg = await getCloudSyncConfig();
+  const cursor = freshCfg.accounts[key];
+  const bootstrappedPatch: Partial<Record<SyncCategory, boolean>> = { ...(cursor?.bootstrapped || {}) };
+  let stampedExisting = false;
 
   const catsToBootstrap: SyncCategory[] = [];
   for (const cat of enabledCats) {
@@ -1589,4 +1889,553 @@ export async function removeAccountFromCloud(universeId: string, playerId: strin
       await chrome.storage.local.set({ nexus_cloud_dirty_queue: q });
     }
   }
+}
+
+// ============================================================================
+// E2EE v1 LIFECYCLE HELPERS (Setup, Upgrade, Unlock, Rotate, Reset, Compact)
+// ============================================================================
+
+async function buildFullCategoryPayload(cleanUni: string, pid: string, cat: SyncCategory): Promise<{
+  payload: any;
+  recordCount: number;
+  secondaryCount: number;
+  tertiaryCount: number;
+  maxRecordTs: number;
+}> {
+  const data = await readLocalCategoryData(cleanUni, pid, { onlyCategories: [cat], includeAllAnomaliesExtras: cat === 'anomalies' });
+  const getMaxTs = (arr: any[], field = 'timestamp') =>
+    arr.reduce((mx, r) => Math.max(mx, Number(r?.[field] || r?.updatedAt || r?.scannedAt || 0)), 0);
+
+  if (cat === 'anomalies') {
+    const bundle = data.anomalies || { missions: [], scannedAnomalies: [], orionScans: [] };
+    return {
+      payload: bundle,
+      recordCount: bundle.missions.length,
+      secondaryCount: bundle.scannedAnomalies.length,
+      tertiaryCount: bundle.orionScans.length,
+      maxRecordTs: Math.max(
+        getMaxTs(bundle.missions, 'updatedAt'),
+        getMaxTs(bundle.scannedAnomalies, 'scannedAt'),
+        getMaxTs(bundle.orionScans, 'timestamp')
+      ),
+    };
+  }
+
+  const arr = (data as any)[cat] || [];
+  return {
+    payload: arr,
+    recordCount: Array.isArray(arr) ? arr.length : 0,
+    secondaryCount: 0,
+    tertiaryCount: 0,
+    maxRecordTs: Array.isArray(arr) ? getMaxTs(arr) : 0,
+  };
+}
+
+async function uploadEncryptedSnapshot(params: {
+  userId: string;
+  universeId: string;
+  playerId: string;
+  category: SyncCategory;
+  vaultEpoch: number;
+  vmk: CryptoKey;
+  stage: 'compact' | 'upgrade';
+  expectedHeadSeq?: number;
+  expectedEtag?: string;
+  prebuiltFull?: Awaited<ReturnType<typeof buildFullCategoryPayload>>;
+}): Promise<{ etag: string; snapshotBytes: number; snapshotIv: string; recordCount: number; secondaryCount: number; tertiaryCount: number; maxRecordTs: number }> {
+  const full = params.prebuiltFull ?? (await buildFullCategoryPayload(params.universeId, params.playerId, params.category));
+  const aad = buildSnapshotAad(params.userId, params.universeId, params.playerId, params.category, params.vaultEpoch);
+  const { ctBytes, ivB64 } = await encryptSyncPayloadBytes(params.vmk, full.payload, aad);
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/octet-stream',
+    'X-Nexus-Universe': params.universeId,
+    'X-Nexus-Player-Id': params.playerId,
+    'X-Nexus-Category': params.category,
+    'X-Nexus-Vault-Epoch': String(params.vaultEpoch),
+    'X-Nexus-Enc-Iv': ivB64,
+    'X-Nexus-Stage': params.stage,
+    'X-Nexus-Record-Count': String(full.recordCount),
+    'X-Nexus-Secondary-Count': String(full.secondaryCount),
+    'X-Nexus-Tertiary-Count': String(full.tertiaryCount),
+    'X-Nexus-Max-Record-Ts': String(full.maxRecordTs),
+  };
+  if (params.expectedHeadSeq) headers['X-Nexus-Expected-Head-Seq'] = String(params.expectedHeadSeq);
+  if (params.expectedEtag) headers['X-Nexus-Expected-Etag'] = params.expectedEtag;
+
+  const res = await fetchWithCloudAuth(`${CLOUD_WORKER_URL}/api/v2/cloud-sync/compact`, {
+    method: 'POST',
+    headers,
+    body: new Blob([ctBytes.slice().buffer as ArrayBuffer]),
+  });
+  if (!res) throw new Error('Not signed in to Nexus Cloud');
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw Object.assign(new Error(data?.error || `Snapshot upload failed (${res.status})`), {
+      status: res.status,
+      errorCode: data?.errorCode,
+    });
+  }
+  return {
+    etag: String(data.etag || ''),
+    snapshotBytes: ctBytes.byteLength,
+    snapshotIv: ivB64,
+    recordCount: full.recordCount,
+    secondaryCount: full.secondaryCount,
+    tertiaryCount: full.tertiaryCount,
+    maxRecordTs: full.maxRecordTs,
+  };
+}
+
+export async function compactEncryptedCategory(
+  universeId: string,
+  playerId: string,
+  category: SyncCategory,
+  userId: string,
+  vaultEpoch: number,
+  vmk: CryptoKey
+): Promise<boolean> {
+  try {
+    const status = await fetchCloudSyncStatus(true);
+    const key = accountSyncKey(universeId, playerId);
+    const cloudAcc = status?.accounts?.find((a) => accountSyncKey(a.universeId, a.playerId) === key);
+    const cloudCat = cloudAcc?.categories?.[category];
+    const remoteHeadSeq = Number(cloudCat?.headSeq || 0);
+    const remoteCompactedSeq = Number(cloudCat?.compactedSeq || 0);
+    if (remoteHeadSeq <= 0 || remoteHeadSeq <= remoteCompactedSeq) {
+      return false;
+    }
+
+    // Ensure local Dexie has merged 100% of cloud deltas up to remoteHeadSeq before compacting
+    await pullAccountChanges(universeId, playerId, [category], cloudAcc, undefined, { ignoreCategoryFilter: true });
+    const cfg = await getCloudSyncConfig();
+    const localSeq = Number(cfg.accounts[key]?.lastPulledSeqs?.[category] || 0);
+    if (localSeq <= 0 || localSeq < remoteHeadSeq) {
+      return false;
+    }
+
+    const snap = await uploadEncryptedSnapshot({
+      userId,
+      universeId,
+      playerId,
+      category,
+      vaultEpoch,
+      vmk,
+      stage: 'compact',
+      expectedHeadSeq: localSeq,
+      expectedEtag: cloudCat?.snapshotEtag || undefined,
+    });
+
+    await updateCloudSyncConfig((prev) => ({
+      ...prev,
+      lastStatusEtag: undefined,
+      cachedCloudAccounts: prev.cachedCloudAccounts.map((ca) => {
+        if (accountSyncKey(ca.universeId, ca.playerId) !== key) return ca;
+        const prevCat = ca.categories?.[category];
+        return {
+          ...ca,
+          categories: {
+            ...ca.categories,
+            [category]: {
+              ...(prevCat || {
+                headSeq: localSeq,
+                compactedSeq: localSeq,
+                recordCount: snap.recordCount,
+                storageBytes: snap.snapshotBytes,
+                maxRecordTs: snap.maxRecordTs,
+                updatedAt: Date.now(),
+              }),
+              compactedSeq: localSeq,
+              hotDeltaCount: 0,
+              snapshotEtag: snap.etag,
+              storageBytes: snap.snapshotBytes,
+              recordCount: snap.recordCount,
+              secondaryCount: snap.secondaryCount,
+              tertiaryCount: snap.tertiaryCount,
+              maxRecordTs: snap.maxRecordTs,
+              compactionNeeded: false,
+              updatedAt: Date.now(),
+            },
+          },
+        };
+      }),
+    }));
+    return true;
+  } catch (err) {
+    console.warn('[CloudSync] Client compaction skipped:', err);
+    return false;
+  }
+}
+
+export async function enableOrUpgradeE2ee(
+  recoveryKey: string,
+  onProgress?: (msg: string) => void,
+  opts?: {
+    selectedCategories?: Record<SyncCategory, boolean>;
+    selectedAccounts?: Record<string, boolean>;
+  }
+): Promise<{ vaultEpoch: number; hadLegacyBackup: boolean }> {
+  return withCloudSyncLock(async () => {
+    const user = await getLinkedAccount();
+    if (!user?.userId) throw new Error('Please sign in with Google first.');
+
+    onProgress?.('Generating encryption keys locally...');
+    const { vmk, wrappedVmk } = await generateAndWrapVmk(recoveryKey);
+    const wrappedVmkStr = JSON.stringify(wrappedVmk);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      onProgress?.(attempt === 0 ? 'Checking cloud vault...' : 'Re-syncing new cloud data before retry...');
+      const status = await fetchCloudSyncStatus(true);
+      if (!status) throw new Error('Could not reach Nexus Cloud.');
+
+      const currentEnc = status.e2ee?.encryptionVersion ?? 0;
+      if (currentEnc === 1) {
+        throw new Error('End-to-end encryption is already enabled on this account.');
+      }
+      const nextEpoch = Math.max(1, Number(status.e2ee?.vaultEpoch || 1)) + 1;
+
+      const cloudAccounts = status.accounts || [];
+      const hadLegacyBackup = cloudAccounts.length > 0;
+      const expectedV0Seqs: Record<string, Partial<Record<SyncCategory, number>>> = {};
+
+      // Pull & merge ALL existing v0 plaintext cloud data across ALL 5 categories; NEVER swallow errors
+      for (const ca of cloudAccounts) {
+        const k = accountSyncKey(ca.universeId, ca.playerId);
+        expectedV0Seqs[k] = {};
+        for (const cat of SYNC_CATEGORIES) {
+          const headSeq = Number(ca.categories?.[cat]?.headSeq || 0);
+          if (headSeq > 0) expectedV0Seqs[k][cat] = headSeq;
+        }
+        onProgress?.(`Merging ${ca.playerName} (${ca.universeName})...`);
+        await pullAccountChanges(
+          ca.universeId,
+          ca.playerId,
+          [...SYNC_CATEGORIES],
+          ca,
+          attempt === 0 ? new Set(SYNC_CATEGORIES) : undefined,
+          { ignoreCategoryFilter: true }
+        );
+      }
+
+      const cfgBefore = await getCloudSyncConfig();
+      const localAccounts = await getLocalAccountRecordCounts();
+      const targets = new Map<string, { universeId: string; universeName: string; playerId: string; playerName: string }>();
+
+      // Always include ALL existing v0 cloud accounts so alt-device accounts are NEVER wiped on commit
+      for (const ca of cloudAccounts) {
+        const k = accountSyncKey(ca.universeId, ca.playerId);
+        targets.set(k, {
+          universeId: ca.universeId,
+          universeName: ca.universeName,
+          playerId: ca.playerId,
+          playerName: ca.playerName,
+        });
+      }
+
+      for (const la of localAccounts) {
+        const k = accountSyncKey(la.universeId, la.playerId);
+        const shouldInclude = opts?.selectedAccounts
+          ? Boolean(opts.selectedAccounts[k])
+          : hadLegacyBackup
+            ? Boolean(cfgBefore.accounts[k]?.enabled)
+            : (cfgBefore.accounts[k]?.enabled ?? true);
+        if (!shouldInclude) continue;
+        if (!targets.has(k)) {
+          targets.set(k, {
+            universeId: la.universeId,
+            universeName: la.universeName,
+            playerId: la.playerId,
+            playerName: la.playerName,
+          });
+        }
+      }
+
+      const effectiveCats = opts?.selectedCategories || cfgBefore.categories;
+      const stagedCatsByAcc = new Map<string, Set<SyncCategory>>();
+      const commitAccounts: Array<{
+        universeId: string;
+        universeName: string;
+        playerId: string;
+        playerName: string;
+        categories: Array<{
+          category: SyncCategory;
+          recordCount: number;
+          secondaryCount: number;
+          tertiaryCount: number;
+          maxRecordTs: number;
+          snapshotBytes: number;
+          snapshotIv: string;
+          etag: string;
+        }>;
+      }> = [];
+
+      for (const [k, target] of targets.entries()) {
+        const committedCats: (typeof commitAccounts)[number]['categories'] = [];
+        const stagedSet = new Set<SyncCategory>();
+        const catsToCheck = hadLegacyBackup
+          ? [...SYNC_CATEGORIES]
+          : SYNC_CATEGORIES.filter((c) => effectiveCats[c]);
+
+        for (const cat of catsToCheck) {
+          const full = await buildFullCategoryPayload(target.universeId, target.playerId, cat);
+          const totalRecs = full.recordCount + full.secondaryCount + full.tertiaryCount;
+          if (totalRecs === 0) continue;
+
+          onProgress?.(`Encrypting & uploading ${target.playerName} — ${cat}...`);
+          const snap = await uploadEncryptedSnapshot({
+            userId: user.userId,
+            universeId: target.universeId,
+            playerId: target.playerId,
+            category: cat,
+            vaultEpoch: nextEpoch,
+            vmk,
+            stage: 'upgrade',
+            prebuiltFull: full,
+          });
+          stagedSet.add(cat);
+          committedCats.push({
+            category: cat,
+            recordCount: snap.recordCount,
+            secondaryCount: snap.secondaryCount,
+            tertiaryCount: snap.tertiaryCount,
+            maxRecordTs: snap.maxRecordTs,
+            snapshotBytes: snap.snapshotBytes,
+            snapshotIv: snap.snapshotIv,
+            etag: snap.etag,
+          });
+        }
+
+        stagedCatsByAcc.set(k, stagedSet);
+        if (committedCats.length > 0 || hadLegacyBackup) {
+          commitAccounts.push({ ...target, categories: committedCats });
+        }
+      }
+
+      onProgress?.(hadLegacyBackup ? 'Finalizing encryption & wiping legacy copy...' : 'Finalizing encrypted cloud vault...');
+      const commitRes = await fetchWithCloudAuth(`${CLOUD_WORKER_URL}/api/v2/cloud-sync/e2ee/commit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wrappedVmk: wrappedVmkStr,
+          vaultEpoch: nextEpoch,
+          expectedV0Seqs: hadLegacyBackup ? expectedV0Seqs : undefined,
+          accounts: commitAccounts,
+        }),
+      });
+      if (!commitRes) throw new Error('Not signed in to Nexus Cloud');
+      const commitData: any = await commitRes.json().catch(() => ({}));
+      if (commitRes.status === 409 && commitData?.errorCode === 'UPGRADE_V0_CONFLICT' && attempt === 0) {
+        continue;
+      }
+      if (!commitRes.ok) {
+        throw new Error(commitData?.error || `Failed to finalize encryption (${commitRes.status})`);
+      }
+
+      await storeLocalVmk(user.userId, nextEpoch, vmk);
+      await updateCloudSyncConfig((prev) => {
+        const nextAccs: Record<string, CloudAccountSyncCursor> = { ...prev.accounts };
+        if (opts?.selectedAccounts) {
+          for (const [k, enabled] of Object.entries(opts.selectedAccounts)) {
+            nextAccs[k] = {
+              ...(nextAccs[k] || { lastPulledSeqs: emptyPulledSeqs(), lastSyncedAt: null }),
+              enabled,
+            };
+          }
+        }
+        const now = Date.now();
+        for (const [k] of targets.entries()) {
+          const staged = stagedCatsByAcc.get(k) || new Set<SyncCategory>();
+          nextAccs[k] = {
+            enabled: opts?.selectedAccounts?.[k] ?? prev.accounts[k]?.enabled ?? true,
+            lastPulledSeqs: {
+              expeditions: staged.has('expeditions') ? 1 : 0,
+              discoveries: staged.has('discoveries') ? 1 : 0,
+              anomalies: staged.has('anomalies') ? 1 : 0,
+              combats: staged.has('combats') ? 1 : 0,
+              debris: staged.has('debris') ? 1 : 0,
+            },
+            bootstrapped: {
+              expeditions: true,
+              discoveries: true,
+              anomalies: true,
+              combats: true,
+              debris: true,
+            },
+            lastSyncedAt: now,
+            lastPushedAt: now,
+          };
+        }
+        return {
+          ...prev,
+          enabled: true,
+          syncConsentAcceptedAt: prev.syncConsentAcceptedAt || now,
+          categories: opts?.selectedCategories ? { ...opts.selectedCategories } : prev.categories,
+          pendingNewAccounts: [],
+          lastStatusEtag: undefined,
+          lastKnownVaultEpoch: nextEpoch,
+          e2ee: {
+            encryptionVersion: 1,
+            vaultEpoch: nextEpoch,
+            wrappedVmk: wrappedVmkStr,
+            legacyV0Allowed: prev.e2ee?.legacyV0Allowed,
+          },
+          accounts: nextAccs,
+          lastSyncError: null,
+        };
+      });
+
+      await fetchCloudSyncStatus(true).catch(() => null);
+      return { vaultEpoch: nextEpoch, hadLegacyBackup };
+    }
+
+    throw new Error('Upgrade conflicted with another active device. Please try again.');
+  });
+}
+
+export async function unlockE2eeVault(
+  recoveryKey: string,
+  opts?: { enableSync?: boolean }
+): Promise<void> {
+  const user = await getLinkedAccount();
+  if (!user?.userId) throw new Error('Please sign in with Google first.');
+  const status = await fetchCloudSyncStatus(true);
+  const rawWrapped = status?.e2ee?.wrappedVmk || user.wrappedVmk;
+  if (!rawWrapped) {
+    throw new Error('Encrypted vault metadata not found on server.');
+  }
+  const wrapped: WrappedVmkDto = JSON.parse(rawWrapped);
+  const vmk = await unwrapVmk(recoveryKey, wrapped);
+  const epoch = Math.max(1, Number(status?.e2ee?.vaultEpoch || user.vaultEpoch || 1));
+  await storeLocalVmk(user.userId, epoch, vmk);
+
+  // Clear any 6h locked-vault backoffs on pending dirty items; promote capped queues to full bootstrap
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    const qData = await chrome.storage.local.get('nexus_cloud_dirty_queue');
+    const q = qData?.nexus_cloud_dirty_queue;
+    if (q && typeof q === 'object') {
+      for (const entry of Object.values<any>(q)) {
+        if (!entry || typeof entry !== 'object') continue;
+        entry.nextRetryAt = 0;
+        entry.retryCount = 0;
+        if ((entry.expeditionIds?.length || 0) >= 2000) entry.fullExpeditions = true;
+        if ((entry.discoveryIds?.length || 0) >= 2000) entry.fullDiscoveries = true;
+        if ((entry.missionIds?.length || 0) >= 1000) entry.fullAnomalies = true;
+        if ((entry.combatIds?.length || 0) >= 2000) entry.fullCombats = true;
+        if ((entry.debrisKeys?.length || 0) >= 3000) entry.fullDebris = true;
+      }
+      await chrome.storage.local.set({ nexus_cloud_dirty_queue: q });
+    }
+  }
+
+  await updateCloudSyncConfig((prev) => {
+    const resetAccounts: Record<string, CloudAccountSyncCursor> = {};
+    for (const [k, acc] of Object.entries(prev.accounts)) {
+      resetAccounts[k] = {
+        ...acc,
+        lastPulledSeqs: emptyPulledSeqs(),
+        bootstrapped: {},
+      };
+    }
+    return {
+      ...prev,
+      enabled: opts?.enableSync ? true : prev.enabled,
+      syncConsentAcceptedAt: opts?.enableSync ? (prev.syncConsentAcceptedAt || Date.now()) : prev.syncConsentAcceptedAt,
+      lastStatusCheckAt: 0,
+      lastStatusEtag: undefined,
+      lastKnownVaultEpoch: epoch,
+      accounts: resetAccounts,
+      lastSyncError: null,
+    };
+  });
+}
+
+export async function rotateE2eeRecoveryKey(currentKey: string, newKey: string): Promise<void> {
+  const user = await getLinkedAccount();
+  if (!user?.userId) throw new Error('Please sign in with Google first.');
+  const status = await fetchCloudSyncStatus(true);
+  const rawWrapped = status?.e2ee?.wrappedVmk || user.wrappedVmk;
+  if (!rawWrapped) throw new Error('Encrypted vault metadata not found.');
+
+  const currentWrapped: WrappedVmkDto = JSON.parse(rawWrapped);
+  const { vmk, wrappedVmk } = await rewrapVmkWithNewKey(currentKey, newKey, currentWrapped);
+  const wrappedStr = JSON.stringify(wrappedVmk);
+
+  const res = await fetchWithCloudAuth(`${CLOUD_WORKER_URL}/api/v2/cloud-sync/e2ee/rotate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ wrappedVmk: wrappedStr }),
+  });
+  if (!res) throw new Error('Not signed in to Nexus Cloud');
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Key rotation failed (${res.status})`);
+
+  const epoch = Math.max(1, Number(status?.e2ee?.vaultEpoch || user.vaultEpoch || 1));
+  await storeLocalVmk(user.userId, epoch, vmk);
+  await updateCloudSyncConfig((prev) => ({
+    ...prev,
+    lastStatusEtag: undefined,
+    e2ee: prev.e2ee ? { ...prev.e2ee, wrappedVmk: wrappedStr } : undefined,
+    lastSyncError: null,
+  }));
+}
+
+export async function resetEncryptedCloudVault(
+  newRecoveryKey: string,
+  onProgress?: (msg: string) => void
+): Promise<{ vaultEpoch: number }> {
+  const nextEpoch = await withCloudSyncLock(async () => {
+    const user = await getLinkedAccount();
+    if (!user?.userId) throw new Error('Please sign in with Google first.');
+
+    onProgress?.('Generating fresh recovery key...');
+    const { vmk, wrappedVmk } = await generateAndWrapVmk(newRecoveryKey);
+    const wrappedStr = JSON.stringify(wrappedVmk);
+
+    onProgress?.('Wiping encrypted cloud backup...');
+    const res = await fetchWithCloudAuth(`${CLOUD_WORKER_URL}/api/v2/cloud-sync/e2ee/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmReset: true, wrappedVmk: wrappedStr }),
+    });
+    if (!res) throw new Error('Not signed in to Nexus Cloud');
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || `Vault reset failed (${res.status})`);
+
+    const epoch = Math.max(1, Number(data.vaultEpoch || 1));
+    await storeLocalVmk(user.userId, epoch, vmk);
+    await updateCloudSyncConfig((prev) => {
+      const resetAccounts: Record<string, CloudAccountSyncCursor> = {};
+      for (const [k, acc] of Object.entries(prev.accounts)) {
+        resetAccounts[k] = {
+          ...acc,
+          lastPulledSeqs: emptyPulledSeqs(),
+          bootstrapped: {},
+          lastSyncedAt: null,
+          lastPushedAt: null,
+        };
+      }
+      return {
+        ...prev,
+        enabled: true,
+        syncConsentAcceptedAt: prev.syncConsentAcceptedAt || Date.now(),
+        lastStatusEtag: undefined,
+        lastKnownVaultEpoch: epoch,
+        cachedCloudAccounts: [],
+        e2ee: {
+          encryptionVersion: 1,
+          vaultEpoch: epoch,
+          wrappedVmk: wrappedStr,
+          legacyV0Allowed: prev.e2ee?.legacyV0Allowed,
+        },
+        accounts: resetAccounts,
+        lastSyncError: null,
+      };
+    });
+    return epoch;
+  });
+
+  // Run outside withCloudSyncLock — syncAllOptedInAccounts acquires the non-reentrant Web Lock
+  onProgress?.('Uploading local data encrypted...');
+  await syncAllOptedInAccounts(onProgress);
+  return { vaultEpoch: nextEpoch };
 }

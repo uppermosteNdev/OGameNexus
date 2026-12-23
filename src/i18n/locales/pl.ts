@@ -275,7 +275,7 @@ export const pl: LocaleTranslations = {
     },
     "changelog": {
         "title": "Aktualizacja systemu",
-        "versionBadge": "v1.3.5",
+        "versionBadge": "v1.3.6",
         "telemetryReport": "RAPORT TELEMETRII PANELU DOWODZENIA OGAME NEXUS",
         "dataPreservedNotice": "Twoje konfiguracje planet, zebrana telemetria i historia zostały bezpiecznie zachowane podczas tej aktualizacji.",
         "acknowledge": "Zrozumiałem",

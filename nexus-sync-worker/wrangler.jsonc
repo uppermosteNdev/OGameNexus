@@ -30,7 +30,9 @@
     "STRICT_TOPFLOP_AUTH": "false",
     // Public Google OAuth 2.0 Web Client ID (client secret lives in Cloudflare Worker Secrets)
     "GOOGLE_CLIENT_ID": "827037596104-kfqenf6ediif1p2dc5erta847hdmn5ep.apps.googleusercontent.com",
-    "CLOUD_SYNC_ENABLED": "true"
+    "CLOUD_SYNC_ENABLED": "true",
+    // Keep "true" during v1.3.5 -> v1.3.6 rollout so legacy v0 users keep syncing until upgraded
+    "ALLOW_LEGACY_V0_SYNC": "true"
     // Secrets (SERVER_PEPPER, LEGACY_SERVER_PEPPER, EXTENSION_SECRET, MASTER_ADMIN_SECRET,
     // GOOGLE_CLIENT_SECRET, AUTH_TOKEN_PEPPER) must be set via `npx wrangler secret put <NAME>`.
   },

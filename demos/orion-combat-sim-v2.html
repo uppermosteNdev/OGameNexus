@@ -1,0 +1,1788 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OGame Nexus — Orion Combat Simulator · 5 Next-Gen UX Concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  /* ==================== PALETTES (OBSIDIAN CARBON DEFAULT + OPTIONAL) ==================== */
+  :root, [data-palette="obsidian-carbon"] {
+    --bg: #090a0d;
+    --surface: #111317;
+    --surface-2: #16181e;
+    --surface-3: #1d2028;
+    --inset: #0c0e13;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #f4f5f7;
+    --text-2: #a3aab8;
+    --text-3: #838b9b;
+    --accent: #fbbf24;
+    --accent-fg: #090a0d;
+    --accent-dim: rgba(251, 191, 36, 0.11);
+    --accent-border: rgba(251, 191, 36, 0.34);
+    --pos: #34d399;
+    --pos-dim: rgba(52, 211, 153, 0.11);
+    --pos-border: rgba(52, 211, 153, 0.28);
+    --neg: #f87171;
+    --neg-dim: rgba(248, 113, 113, 0.11);
+    --neg-border: rgba(248, 113, 113, 0.28);
+    --info: #7dd3fc;
+    --info-dim: rgba(125, 211, 252, 0.11);
+    --info-border: rgba(125, 211, 252, 0.26);
+    --xp: #c084fc;
+    --xp-dim: rgba(192, 132, 252, 0.12);
+    --font-sans: 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  [data-palette="carbon-monochrome"] {
+    --bg: #090a0d;
+    --surface: #111317;
+    --surface-2: #171a20;
+    --surface-3: #20242c;
+    --inset: #0c0e12;
+    --accent: #f4f5f7;
+    --accent-fg: #090a0d;
+    --accent-dim: rgba(244, 245, 247, 0.10);
+    --accent-border: rgba(244, 245, 247, 0.30);
+  }
+
+  [data-palette="carbon-cyan"] {
+    --bg: #080a0f;
+    --surface: #101319;
+    --surface-2: #151922;
+    --surface-3: #1c222e;
+    --inset: #0b0d12;
+    --accent: #38bdf8;
+    --accent-fg: #06101a;
+    --accent-dim: rgba(56, 189, 248, 0.12);
+    --accent-border: rgba(56, 189, 248, 0.34);
+  }
+
+  [data-palette="carbon-copper"] {
+    --bg: #0b0a0c;
+    --surface: #131216;
+    --surface-2: #1a181e;
+    --surface-3: #232028;
+    --inset: #0e0d10;
+    --accent: #f97316;
+    --accent-fg: #0b0a0c;
+    --accent-dim: rgba(249, 115, 22, 0.13);
+    --accent-border: rgba(249, 115, 22, 0.36);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection { background: var(--accent-dim); color: var(--text); }
+  button, input { font-family: inherit; }
+  button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 99px; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  /* ==================== SHOWCASE CHROME ==================== */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(9, 10, 13, 0.92);
+    border-bottom: 1px solid var(--border);
+    padding: 9px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .topbar-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: -0.01em;
+  }
+  .concept-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .c-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 130ms ease;
+  }
+  .c-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+  .c-tab.active {
+    background: var(--surface-3);
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .c-key {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--text-3);
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .c-tab.active .c-key { color: var(--accent); background: var(--accent-dim); }
+
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .palette-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px;
+    border-radius: 7px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .pal-btn {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    padding: 0;
+    transition: transform 120ms ease, border-color 120ms ease;
+  }
+  .pal-btn:hover { transform: scale(1.12); }
+  .pal-btn.active { border-color: #fff; }
+
+  .stage {
+    min-height: calc(100vh - 52px);
+    padding: 20px 20px 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: var(--bg);
+  }
+  .concept-brief {
+    width: 100%;
+    max-width: 1160px;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .brief-title { font-size: 13px; font-weight: 700; color: var(--text); }
+  .brief-desc { font-size: 12px; color: var(--text-2); margin-top: 1px; }
+
+  /* ==================== SHARED PRIMITIVES ==================== */
+  .modal-frame {
+    width: 100%;
+    max-width: 1100px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.78), 0 4px 16px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-frame.wide { max-width: 1160px; }
+  .modal-frame.slim { max-width: 900px; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); border-color: var(--border-strong); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-xs { padding: 3px 7px; font-size: 11px; border-radius: 5px; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 700;
+    padding: 7px 15px;
+  }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); color: var(--accent-fg); }
+  .btn-send {
+    background: var(--pos-dim);
+    border-color: var(--pos-border);
+    color: var(--pos);
+    font-weight: 700;
+    padding: 7px 14px;
+  }
+  .btn-send:hover:not(:disabled) { background: rgba(52, 211, 153, 0.2); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.48); }
+  .btn-ghost { background: transparent; border-color: var(--border); color: var(--text-2); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .pill.lvl { background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); }
+  .pill.pve { background: var(--pos-dim); border: 1px solid var(--pos-border); color: var(--pos); }
+  .pill.lf { background: var(--xp-dim); border: 1px solid rgba(192, 132, 252, 0.3); color: var(--xp); font-size: 9.5px; padding: 1px 5px; cursor: help; }
+  .pill.moon { background: var(--info-dim); border: 1px solid var(--info-border); color: var(--info); font-size: 9.5px; padding: 1px 5px; }
+  .pill.planet { background: var(--surface-3); border: 1px solid var(--border); color: var(--text-2); font-size: 9.5px; padding: 1px 5px; }
+
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .status.ready { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
+  .status.skipped { color: var(--text-3); border: 1px dashed var(--border); }
+  .status.engaging { background: var(--accent-dim); color: var(--accent); border: 1px solid var(--accent-border); }
+  .status.victory { background: var(--pos-dim); color: var(--pos); border: 1px solid var(--pos-border); }
+  .status.defeat { background: var(--neg-dim); color: var(--neg); border: 1px solid var(--neg-border); }
+  .status.unreached { background: var(--surface-2); color: var(--text-3); border: 1px solid var(--border); }
+
+  .loss-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--neg-dim);
+    border: 1px solid var(--neg-border);
+    color: var(--neg);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .enemy-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text-2);
+  }
+  .enemy-tag strong { color: var(--text); font-family: var(--font-mono); }
+
+  .cb {
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background: var(--inset);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .cb:checked { background: var(--accent); border-color: var(--accent); }
+  .cb:checked::after {
+    content: '';
+    width: 7px;
+    height: 4px;
+    border-left: 2px solid var(--accent-fg);
+    border-bottom: 2px solid var(--accent-fg);
+    transform: rotate(-45deg) translate(0.5px, -0.5px);
+  }
+
+  .sim-spin {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(255, 255, 255, 0.2);
+    border-top-color: var(--accent);
+    display: inline-block;
+    animation: spin 650ms linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Inline Architectural Header (Unified across concepts) */
+  .arch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 16px;
+    background: var(--inset);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .arch-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .arch-title { margin: 0; font-size: 14.5px; font-weight: 800; letter-spacing: -0.02em; }
+  .arch-divider { width: 1px; height: 18px; background: var(--border); }
+  .arch-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .origin-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .origin-btn:hover { background: var(--surface-3); }
+  .origin-pop {
+    position: fixed;
+    z-index: 250;
+    width: 360px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.78);
+    padding: 6px;
+    display: none;
+  }
+  .origin-pop.open { display: block; }
+  .origin-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 4px; }
+  .origin-pair:last-child { margin-bottom: 0; }
+  .origin-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+  }
+  .origin-item:hover { background: var(--surface-3); border-color: var(--border-strong); }
+  .origin-item.selected { background: var(--accent-dim); border-color: var(--accent-border); }
+
+  .tech-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .tech-num {
+    width: 24px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    text-align: center;
+    padding: 1px 0;
+  }
+  .tech-num:focus { outline: none; color: var(--accent); }
+  .tech-num::-webkit-inner-spin-button,
+  .tech-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .delta { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; padding: 1px 4px; border-radius: 4px; }
+  .delta.neg { color: var(--neg); background: var(--neg-dim); }
+  .delta.pos { color: var(--pos); background: var(--pos-dim); }
+  .delta.zero { color: var(--text-3); background: var(--surface-2); }
+
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--text-3);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .seg button.active { background: var(--surface-3); color: var(--text); }
+
+  .num-in {
+    width: 74px;
+    padding: 4px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--inset);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: right;
+  }
+  .num-in:focus { border-color: var(--accent); outline: none; }
+  .num-in.nz { border-color: var(--accent-border); background: var(--accent-dim); }
+  .num-in::-webkit-inner-spin-button,
+  .num-in::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+  .modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 16px;
+    background: var(--inset);
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  /* ==================== CONCEPT A: ATTRITION TIMELINE ==================== */
+  .ca-timeline-zone {
+    padding: 16px 18px 14px;
+    background: var(--inset);
+    border-bottom: 1px solid var(--border);
+  }
+  .ca-curve-wrap {
+    position: relative;
+    height: 76px;
+    margin: 10px 0 12px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .ca-nodes {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ca-node {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: all 130ms ease;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .ca-node:hover { background: var(--surface-2); border-color: var(--border-strong); }
+  .ca-node.selected { border-color: var(--accent-border); background: var(--accent-dim); }
+  .ca-node.skipped { opacity: 0.42; }
+  .ca-detail-strip {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .ca-fleet-zone { padding: 14px 18px 16px; }
+  .hairline-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--border);
+  }
+  .hl-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) 92px 76px auto;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .hl-row:nth-child(odd) { border-right: 1px solid var(--border); }
+  .hl-row.active { background: rgba(251, 191, 36, 0.035); }
+  .stock-bar-wrap { display: flex; flex-direction: column; gap: 3px; cursor: pointer; }
+  .stock-track { height: 4px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+  .stock-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+
+  /* ==================== CONCEPT B: VERSUS STAGE (3-COLUMN) ==================== */
+  .cb-stage {
+    display: grid;
+    grid-template-columns: 370px 270px minmax(0, 1fr);
+    min-height: 490px;
+  }
+  .cb-col { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .cb-col-mid {
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    background: var(--inset);
+  }
+  .ratio-bar {
+    height: 8px;
+    border-radius: 99px;
+    background: var(--neg-dim);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    display: flex;
+  }
+  .ratio-you { background: var(--pos); height: 100%; transition: width 180ms ease; }
+  .gauntlet-list { position: relative; display: flex; flex-direction: column; gap: 6px; }
+  .gauntlet-node {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .gauntlet-node:hover { background: var(--surface-2); }
+  .gauntlet-node.selected { border-color: var(--accent-border); background: var(--accent-dim); }
+  .gauntlet-node.skipped { opacity: 0.42; }
+
+  /* ==================== CONCEPT C: LINEAR SHEET ==================== */
+  .cc-dock {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .cc-active-pills {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .cc-ship-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 6px 4px 10px;
+    border-radius: 7px;
+    background: var(--accent-dim);
+    border: 1px solid var(--accent-border);
+  }
+  .cc-stock-ribbon {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .cc-dock-btn {
+    padding: 6px 4px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--inset);
+    color: var(--text-2);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    transition: all 120ms ease;
+  }
+  .cc-dock-btn:hover { background: var(--surface-2); border-color: var(--border-strong); color: var(--text); }
+  .cc-dock-btn.has { border-color: var(--accent-border); color: var(--text); background: var(--surface-2); }
+  .cc-dock-btn.zero { opacity: 0.35; }
+  .cc-table { width: 100%; border-collapse: collapse; }
+  .cc-table th {
+    text-align: left;
+    padding: 8px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-3);
+    border-bottom: 1px solid var(--border);
+    background: var(--inset);
+  }
+  .cc-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  .cc-table tr:last-child td { border-bottom: none; }
+  .cc-table tr.skipped { opacity: 0.42; }
+  .cc-table tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+  /* ==================== CONCEPT D: PRECISION SCRUBBER STUDIO ==================== */
+  .cd-grid {
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+    min-height: 500px;
+  }
+  .cd-left {
+    padding: 14px 16px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .cd-right {
+    padding: 14px 16px;
+    background: var(--inset);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .scrub-row {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .scrub-row.active { border-color: var(--accent-border); }
+  .scrub-range {
+    width: 100%;
+    accent-color: var(--accent);
+    height: 4px;
+    cursor: pointer;
+  }
+  .verdict-banner {
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .verdict-banner.win { border-color: var(--pos-border); background: var(--pos-dim); }
+  .verdict-banner.loss { border-color: var(--neg-border); background: var(--neg-dim); }
+
+  /* ==================== CONCEPT E: FLOATING OVERLAY HUD ==================== */
+  .ce-fleet-bar {
+    padding: 10px 16px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    cursor: pointer;
+  }
+  .ce-drawer {
+    padding: 12px 16px;
+    background: var(--inset);
+    border-bottom: 1px solid var(--border);
+  }
+  .ce-waves { padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .ce-wave-line {
+    display: grid;
+    grid-template-columns: 24px 96px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .ce-wave-line.skipped { opacity: 0.42; }
+
+  /* LF Popover */
+  .lf-pop {
+    position: fixed;
+    z-index: 300;
+    width: 215px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+    pointer-events: none;
+    display: none;
+  }
+  .lf-pop.show { display: block; }
+
+  @media (max-width: 980px) {
+    .ca-nodes { grid-template-columns: repeat(3, 1fr); }
+    .hairline-grid, .cb-stage, .cd-grid { grid-template-columns: 1fr; }
+    .hl-row:nth-child(odd) { border-right: none; }
+    .cc-stock-ribbon { grid-template-columns: repeat(5, 1fr); }
+  }
+</style>
+</head>
+<body data-palette="obsidian-carbon">
+  <header class="topbar">
+    <div class="topbar-brand">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" style="color:var(--accent);">
+        <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline>
+        <line x1="13" y1="19" x2="19" y2="13"></line>
+        <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"></polyline>
+        <line x1="5" y1="14" x2="9" y2="18"></line>
+      </svg>
+      <span>Orion Sim · Next-Gen Concepts</span>
+    </div>
+
+    <nav class="concept-nav" aria-label="Redesign concepts">
+      <button class="c-tab active" data-c="A"><span class="c-key">A</span> Attrition Timeline</button>
+      <button class="c-tab" data-c="B"><span class="c-key">B</span> Versus Stage</button>
+      <button class="c-tab" data-c="C"><span class="c-key">C</span> Linear Sheet</button>
+      <button class="c-tab" data-c="D"><span class="c-key">D</span> Scrubber Studio</button>
+      <button class="c-tab" data-c="E"><span class="c-key">E</span> Overlay HUD</button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="palette-dots" title="Switch accent palette">
+        <button class="pal-btn active" data-pal="obsidian-carbon" style="background:#fbbf24;" title="Obsidian Carbon (Amber — Current Anomalies)"></button>
+        <button class="pal-btn" data-pal="carbon-monochrome" style="background:#f4f5f7;" title="Carbon Monochrome (Pure Graphite)"></button>
+        <button class="pal-btn" data-pal="carbon-cyan" style="background:#38bdf8;" title="Carbon Cyan (Nexus Tactical)"></button>
+        <button class="pal-btn" data-pal="carbon-copper" style="background:#f97316;" title="Carbon Copper (Orion Ember)"></button>
+      </div>
+      <button class="btn btn-xs" id="toggle-sim-btn">Preview Simulated</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="concept-brief" id="concept-brief"></div>
+    <section id="mount" style="width:100%;display:flex;justify-content:center;"></section>
+  </main>
+
+  <div class="origin-pop" id="origin-pop"></div>
+  <div class="lf-pop" id="lf-pop"></div>
+
+<script>
+(() => {
+  const SHIPS = [
+    { id: 204, code: 'LF', name: 'Light Fighter', msu: 5500, cargo: 50, lf: { atk: 18.4, shd: 14.2, arm: 16.0 } },
+    { id: 205, code: 'HF', name: 'Heavy Fighter', msu: 12000, cargo: 100, lf: { atk: 12.0, shd: 10.5, arm: 11.2 } },
+    { id: 206, code: 'CR', name: 'Cruiser', msu: 36500, cargo: 800, lf: null },
+    { id: 207, code: 'BS', name: 'Battleship', msu: 67500, cargo: 1500, lf: null },
+    { id: 215, code: 'BC', name: 'Battlecruiser', msu: 135000, cargo: 750, lf: { atk: 24.6, shd: 21.0, arm: 22.8 } },
+    { id: 211, code: 'BM', name: 'Bomber', msu: 132500, cargo: 500, lf: null },
+    { id: 213, code: 'DS', name: 'Destroyer', msu: 180000, cargo: 2000, lf: { atk: 29.4, shd: 26.8, arm: 28.0 } },
+    { id: 214, code: 'RIP', name: 'Deathstar', msu: 14000000, cargo: 1000000, lf: null },
+    { id: 218, code: 'RP', name: 'Reaper', msu: 227500, cargo: 10000, lf: null },
+    { id: 219, code: 'PF', name: 'Pathfinder', msu: 54500, cargo: 10000, lf: null }
+  ];
+
+  const PLANETS = [
+    { id: 'm1', name: 'KETTAMA', coords: '5:416:8', type: 'moon', isCurrent: true,
+      ships: { 204: 26800, 205: 11600, 206: 4147, 207: 1657, 215: 4770, 211: 5335, 213: 19100, 214: 37, 218: 2500, 219: 5059 } },
+    { id: 'p1', name: 'KETTAMA', coords: '5:416:8', type: 'planet', isCurrent: false,
+      ships: { 204: 4200, 205: 800, 206: 320, 207: 0, 215: 150, 211: 0, 213: 0, 214: 0, 218: 0, 219: 940 } },
+    { id: 'm2', name: 'HYPERION', coords: '5:412:4', type: 'moon', isCurrent: false,
+      ships: { 204: 18400, 205: 5200, 206: 3100, 207: 980, 215: 6200, 211: 1200, 213: 8400, 214: 12, 218: 1100, 219: 2100 } },
+    { id: 'p2', name: 'HYPERION', coords: '5:412:4', type: 'planet', isCurrent: false,
+      ships: { 204: 0, 205: 0, 206: 0, 207: 0, 215: 0, 211: 0, 213: 0, 214: 0, 218: 0, 219: 400 } }
+  ];
+
+  const WAVES = [
+    { num: 1, eta: '20m 2s', hostiles: 2021, msu: 23700000, ships: { 204: 1420, 206: 380, 207: 141, 215: 80 } },
+    { num: 2, eta: '35m 19s', hostiles: 712, msu: 23900000, ships: { 205: 310, 206: 212, 207: 110, 213: 80 } },
+    { num: 3, eta: '49m 40s', hostiles: 967, msu: 23800000, ships: { 204: 540, 206: 245, 215: 122, 218: 60 } },
+    { num: 4, eta: '1h 6m', hostiles: 692, msu: 24100000, ships: { 205: 290, 207: 192, 215: 130, 213: 80 } },
+    { num: 5, eta: '1h 21m', hostiles: 380, msu: 24100000, ships: { 207: 140, 215: 115, 213: 95, 218: 30 } },
+    { num: 6, eta: '1h 36m', hostiles: 2015, msu: 23700000, ships: { 204: 1380, 205: 320, 206: 215, 215: 100 } }
+  ];
+
+  const BRIEFS = {
+    A: {
+      title: 'Concept A — Attrition Timeline ("Flight Recorder")',
+      desc: 'Visualizes sequential wave survival as a live SVG attrition curve across W1→W6 with clickable wave nodes + a borderless hairline fleet ledger with inline proportional stock bars.'
+    },
+    B: {
+      title: 'Concept B — Versus Stage ("Force Ratio Theater")',
+      desc: 'Opposing-forces 3-column command view: Your staged hulls on the left, live MSU Force Balance + Wave Gauntlet in the center spine, and Hostile Intel + Casualties on the right.'
+    },
+    C: {
+      title: 'Concept C — Linear Sheet ("Zero-Nesting Workbench")',
+      desc: 'Pure 1px hairline architecture: active ships sit as editable pills above a 10-hull Moon Stock Dock, and all enemy compositions + losses are visible inline in one scannable matrix.'
+    },
+    D: {
+      title: 'Concept D — Precision Scrubber ("Live What-If Studio")',
+      desc: 'Drag any stationed hull slider to tune your exact fleet size and watch the verdict banner & all 6 waves recalculate in real time (auto-sim on scrub).'
+    },
+    E: {
+      title: 'Concept E — Floating Overlay HUD ("Minimal Footprint")',
+      desc: 'Slimmest overlay-native modal: fleet collapses into a 1-line editable summary bar when analyzing waves, keeping focus 100% on wave outcomes, enemy fleets, and dispatch.'
+    }
+  };
+
+  const state = {
+    concept: 'A',
+    planetId: 'm1',
+    iterations: 100,
+    pTech: { w: 22, s: 22, a: 22 },
+    eTech: { w: 28, s: 28, a: 26 },
+    fleet: { 204: 0, 205: 0, 206: 0, 207: 0, 215: 0, 211: 0, 213: 15000, 214: 0, 218: 0, 219: 0 },
+    selectedWaves: new Set([1, 2, 3, 4, 5, 6]),
+    activeWave: 1,
+    hudFleetOpen: false,
+    showEmptyB: false,
+    autoSimD: true,
+    isSimulating: false,
+    engagingWave: null,
+    results: null
+  };
+
+  const fmt = (n) => {
+    if (n >= 1e9) return (n / 1e9).toFixed(2).replace(/\.00$/, '') + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+    return Math.round(n).toLocaleString();
+  };
+
+  const getPlanet = () => PLANETS.find((p) => p.id === state.planetId) || PLANETS[0];
+  const getPlanetTotal = (p) => Object.values(p.ships).reduce((a, b) => a + b, 0);
+  const getFleetStats = () => {
+    let ships = 0, msu = 0, cargo = 0;
+    for (const s of SHIPS) {
+      const c = state.fleet[s.id] || 0;
+      ships += c;
+      msu += c * s.msu;
+      cargo += c * s.cargo * 2.16;
+    }
+    return { ships, msu, cargo };
+  };
+
+  const simWave = (w, cur) => {
+    const total = Object.values(cur).reduce((a, b) => a + b, 0);
+    if (total <= 0) return { waveNum: w.num, outcome: 'unreached', winRate: 0, rounds: 0, lossMsu: 0, defMsu: 0, lost: {}, rem: 0, remPct: 0 };
+    let atk = 0;
+    for (const s of SHIPS) {
+      const c = cur[s.id] || 0;
+      atk += c * s.msu * (1 + state.pTech.w * 0.1 + (s.lf ? 0.2 : 0));
+    }
+    const def = w.msu * (1 + state.eTech.w * 0.1) * 1.15;
+    const ratio = atk / Math.max(1, def);
+    if (ratio < 0.72) {
+      const lost = {};
+      let lossMsu = 0;
+      for (const s of SHIPS) {
+        if (cur[s.id] > 0) { lost[s.id] = cur[s.id]; lossMsu += cur[s.id] * s.msu; cur[s.id] = 0; }
+      }
+      return { waveNum: w.num, outcome: 'defeat', winRate: Math.round(ratio * 32), rounds: 5.3, lossMsu, defMsu: w.msu * ratio, lost, rem: 0, remPct: 0 };
+    }
+    const lf = Math.min(0.22, Math.max(0.0002, 0.28 / Math.pow(ratio, 1.32)));
+    const lost = {};
+    let lossMsu = 0, rem = 0;
+    for (const s of SHIPS) {
+      const c = cur[s.id] || 0;
+      if (c > 0) {
+        const l = Math.min(c, Math.round(c * lf * (0.85 + (w.num % 3) * 0.14)));
+        if (l > 0) { lost[s.id] = l; lossMsu += l * s.msu; }
+        cur[s.id] = c - l;
+        rem += cur[s.id];
+      }
+    }
+    const initTotal = Math.max(1, getFleetStats().ships);
+    return {
+      waveNum: w.num,
+      outcome: 'victory',
+      winRate: ratio > 1.85 ? 100 : Math.min(99, Math.round(74 + ratio * 14)),
+      rounds: Math.max(1.1, Math.min(5.2, +(1.3 + 1.8 / Math.sqrt(ratio)).toFixed(1))),
+      lossMsu,
+      defMsu: w.msu,
+      lost,
+      rem,
+      remPct: Math.round((rem / initTotal) * 100)
+    };
+  };
+
+  const runInstantSim = () => {
+    const stats = getFleetStats();
+    if (stats.ships === 0 || state.selectedWaves.size === 0) { state.results = null; updateSimBtn(); render(); return; }
+    const cur = { ...state.fleet };
+    const byWave = {};
+    let totLoss = 0, totDef = 0, cleared = 0;
+    for (const w of WAVES) {
+      if (!state.selectedWaves.has(w.num)) continue;
+      const r = simWave(w, cur);
+      byWave[w.num] = r;
+      totLoss += r.lossMsu;
+      totDef += r.defMsu;
+      if (r.outcome === 'victory') cleared++;
+    }
+    const surviving = Object.values(cur).reduce((a, b) => a + b, 0);
+    state.results = { byWave, totLoss, totDef, cleared, totalSelected: state.selectedWaves.size, surviving, startShips: stats.ships };
+    updateSimBtn();
+    render();
+  };
+
+  const runAnimatedSim = async () => {
+    const stats = getFleetStats();
+    if (stats.ships === 0 || state.selectedWaves.size === 0 || state.isSimulating) return;
+    state.isSimulating = true;
+    state.results = { byWave: {}, totLoss: 0, totDef: 0, cleared: 0, totalSelected: state.selectedWaves.size, surviving: stats.ships, startShips: stats.ships };
+    const cur = { ...state.fleet };
+    for (const w of WAVES) {
+      if (!state.selectedWaves.has(w.num)) continue;
+      state.engagingWave = w.num;
+      render();
+      await new Promise((r) => setTimeout(r, 190));
+      const res = simWave(w, cur);
+      state.results.byWave[w.num] = res;
+      state.results.totLoss += res.lossMsu;
+      state.results.totDef += res.defMsu;
+      if (res.outcome === 'victory') state.results.cleared++;
+      state.results.surviving = Object.values(cur).reduce((a, b) => a + b, 0);
+      render();
+    }
+    state.engagingWave = null;
+    state.isSimulating = false;
+    updateSimBtn();
+    render();
+  };
+
+  const updateSimBtn = () => {
+    const btn = document.getElementById('toggle-sim-btn');
+    btn.textContent = state.results ? 'Reset to Standby' : 'Preview Simulated';
+  };
+
+  const deltaHtml = (a, b, lbl) => {
+    const d = a - b;
+    const cls = d < 0 ? 'neg' : d > 0 ? 'pos' : 'zero';
+    return `<span class="delta ${cls}" title="${lbl} tech delta">${d > 0 ? '+' + d : d}</span>`;
+  };
+
+  const statusHtml = (w) => {
+    if (!state.selectedWaves.has(w.num)) return '<span class="status skipped">Skip</span>';
+    if (state.engagingWave === w.num) return '<span class="status engaging"><span class="sim-spin"></span> Sim</span>';
+    const r = state.results?.byWave?.[w.num];
+    if (!r) return '<span class="status ready">Ready</span>';
+    if (r.outcome === 'unreached') return '<span class="status unreached">Unreached</span>';
+    if (r.outcome === 'defeat') return `<span class="status defeat mono">Defeat · ${r.rounds}r</span>`;
+    return `<span class="status victory mono">${r.winRate}% · ${r.rounds}r</span>`;
+  };
+
+  const lossHtml = (r) => {
+    if (!r) return '<span style="color:var(--text-3);font-size:11.5px;">Not simulated</span>';
+    if (r.outcome === 'unreached') return '<span style="color:var(--text-3);font-size:11.5px;">Wiped earlier</span>';
+    const entries = Object.entries(r.lost).filter(([, c]) => c > 0);
+    if (!entries.length) return '<span style="color:var(--pos);font-weight:700;font-size:11.5px;">0 losses (Flawless)</span>';
+    return entries.map(([id, c]) => {
+      const s = SHIPS.find((x) => x.id === Number(id));
+      return `<span class="loss-tag">-${c.toLocaleString()} ${s ? s.code : id}</span>`;
+    }).join(' ');
+  };
+
+  const enemyChipsHtml = (w) => Object.entries(w.ships).map(([id, c]) => {
+    const s = SHIPS.find((x) => x.id === Number(id));
+    return `<span class="enemy-tag">${s ? s.code : id} <strong>${c.toLocaleString()}</strong></span>`;
+  }).join(' ');
+
+  const renderArchHeader = () => {
+    const p = getPlanet();
+    return `
+      <div class="arch-bar">
+        <div class="arch-left">
+          <h2 class="arch-title">Alien Encounter</h2>
+          <span class="pill lvl mono">Lvl 485</span>
+          <span class="pill pve">PVE</span>
+          <span class="arch-divider"></span>
+          <button type="button" class="origin-btn" id="origin-btn">
+            <span>${p.name}</span>
+            <span class="pill ${p.type}">${p.type.toUpperCase()}</span>
+            <span class="mono" style="color:var(--text-3);font-weight:500;">[${p.coords}]</span>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" style="color:var(--text-3);"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="tech-inline" title="Combat Technologies (Weapons / Shielding / Armour)">
+            <span style="color:var(--pos);font-weight:700;font-size:10.5px;">YOU</span>
+            <input class="tech-num" type="number" min="0" max="40" data-side="p" data-k="w" value="${state.pTech.w}" />/<input class="tech-num" type="number" min="0" max="40" data-side="p" data-k="s" value="${state.pTech.s}" />/<input class="tech-num" type="number" min="0" max="40" data-side="p" data-k="a" value="${state.pTech.a}" />
+            <span style="color:var(--text-3);font-size:10px;font-weight:700;">VS</span>
+            <span style="color:var(--neg);font-weight:700;font-size:10.5px;">FOE</span>
+            <input class="tech-num" type="number" min="0" max="40" data-side="e" data-k="w" value="${state.eTech.w}" />/<input class="tech-num" type="number" min="0" max="40" data-side="e" data-k="s" value="${state.eTech.s}" />/<input class="tech-num" type="number" min="0" max="40" data-side="e" data-k="a" value="${state.eTech.a}" />
+            <span style="display:inline-flex;gap:3px;margin-left:4px;">
+              ${deltaHtml(state.pTech.w, state.eTech.w, 'Weapons')}
+              ${deltaHtml(state.pTech.s, state.eTech.s, 'Shielding')}
+              ${deltaHtml(state.pTech.a, state.eTech.a, 'Armour')}
+            </span>
+          </div>
+        </div>
+        <div class="arch-right">
+          <div class="seg" title="Monte Carlo runs per wave">
+            ${[20, 50, 100].map((v) => `<button type="button" class="${state.iterations === v ? 'active' : ''}" data-iter="${v}">${v}x</button>`).join('')}
+          </div>
+          <button type="button" class="btn btn-xs btn-ghost" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
+  const renderFooter = () => {
+    const p = getPlanet();
+    const stats = getFleetStats();
+    const sel = state.selectedWaves.size;
+    const canSend = stats.ships > 0 && !state.isSimulating && p.isCurrent;
+    return `
+      <div class="modal-footer">
+        <div style="font-size:11.5px;color:var(--text-3);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="mono" style="color:var(--text-2);"><strong>${stats.ships.toLocaleString()}</strong> ships · <strong>${fmt(stats.msu)}</strong> MSU · <strong>${fmt(stats.cargo)}</strong> cargo</span>
+          ${!p.isCurrent ? `<span style="color:var(--accent);font-weight:600;">Switch to ${p.name} in OGame to dispatch</span>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-ghost">Close</button>
+          <button type="button" class="btn btn-primary" id="run-btn" ${stats.ships === 0 || sel === 0 || state.isSimulating ? 'disabled' : ''}>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            <span>${state.isSimulating ? 'Simulating...' : `Simulate ${sel}W (${state.iterations}x)`}</span>
+          </button>
+          <button type="button" class="btn btn-send" ${canSend ? '' : 'disabled'}>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 2L11 13"></path><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+            <span>Send Fleet</span>
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
+  /* ==================== CONCEPT A: ATTRITION TIMELINE ==================== */
+  const renderA = () => {
+    const p = getPlanet();
+    const stats = getFleetStats();
+    const r = state.results;
+    const aw = WAVES.find((w) => w.num === state.activeWave) || WAVES[0];
+    const awRes = r?.byWave?.[aw.num];
+
+    // Build SVG attrition curve coordinates (Start + 6 waves)
+    const pts = [];
+    const total = Math.max(1, stats.ships);
+    let lastPct = 100;
+    pts.push({ x: 30, y: 14, pct: 100, label: 'Start' });
+    WAVES.forEach((w, i) => {
+      const x = 140 + i * 165;
+      const wr = r?.byWave?.[w.num];
+      const pct = wr ? wr.remPct : lastPct;
+      if (wr) lastPct = pct;
+      const y = 14 + ((100 - pct) / 100) * 48;
+      pts.push({ x, y, pct, label: `W${w.num}`, outcome: wr?.outcome });
+    });
+    const pathD = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
+    const areaD = `${pathD} L ${pts[pts.length - 1].x} 72 L ${pts[0].x} 72 Z`;
+    const strokeCol = !r ? 'rgba(255,255,255,0.22)' : (r.cleared === r.totalSelected ? '#34d399' : '#f87171');
+
+    return `
+      <div class="modal-frame">
+        ${renderArchHeader()}
+        <div class="ca-timeline-zone">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <strong style="font-size:13px;">Wave Attrition Curve</strong>
+              <span class="mono" style="font-size:11.5px;color:var(--text-2);">
+                ${r
+                  ? `Cleared <strong style="color:${r.cleared === r.totalSelected ? 'var(--pos)' : 'var(--neg)'}">${r.cleared}/${r.totalSelected}</strong> · Losses <strong style="color:${r.totLoss ? 'var(--neg)' : 'var(--pos)'}">-${fmt(r.totLoss)} MSU</strong> · Surviving <strong style="color:var(--info)">${r.surviving.toLocaleString()}</strong>`
+                  : `${state.selectedWaves.size}/6 waves armed · Run simulation to plot fleet survival`}
+              </span>
+            </div>
+            <div style="display:flex;gap:5px;">
+              <button type="button" class="btn btn-xs" id="waves-all">All</button>
+              <button type="button" class="btn btn-xs" id="waves-none">None</button>
+            </div>
+          </div>
+
+          <div class="ca-curve-wrap">
+            <svg viewBox="0 0 1000 76" width="100%" height="76" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="curveGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.24" />
+                  <stop offset="100%" stop-color="${strokeCol}" stop-opacity="0.0" />
+                </linearGradient>
+              </defs>
+              <line x1="0" y1="14" x2="1000" y2="14" stroke="rgba(255,255,255,0.05)" stroke-dasharray="4 4" />
+              <line x1="0" y1="38" x2="1000" y2="38" stroke="rgba(255,255,255,0.05)" stroke-dasharray="4 4" />
+              <path d="${areaD}" fill="url(#curveGrad)" />
+              <path d="${pathD}" fill="none" stroke="${strokeCol}" stroke-width="2" />
+              ${pts.map((pt, idx) => `
+                <circle cx="${pt.x}" cy="${pt.y}" r="${idx === state.activeWave ? 5 : 3.5}" fill="${pt.outcome === 'defeat' ? '#f87171' : strokeCol}" stroke="#111317" stroke-width="1.5" />
+              `).join('')}
+            </svg>
+          </div>
+
+          <div class="ca-nodes">
+            ${WAVES.map((w) => {
+              const chk = state.selectedWaves.has(w.num);
+              const wr = r?.byWave?.[w.num];
+              return `
+                <div class="ca-node ${state.activeWave === w.num ? 'selected' : ''} ${!chk ? 'skipped' : ''}" data-select-wave="${w.num}">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;" onclick="event.stopPropagation()">
+                      <input type="checkbox" class="cb" data-wave-cb="${w.num}" ${chk ? 'checked' : ''} />
+                      <strong style="font-size:12px;">W${w.num}</strong>
+                    </label>
+                    <span class="mono" style="font-size:10.5px;color:var(--text-3);">${w.eta}</span>
+                  </div>
+                  <div class="mono" style="font-size:11px;color:var(--text-2);">${w.hostiles.toLocaleString()} · ${fmt(w.msu)}</div>
+                  <div>${statusHtml(w)}</div>
+                  ${wr && wr.outcome !== 'unreached' ? `<div class="mono" style="font-size:10.5px;color:${wr.lossMsu ? 'var(--neg)' : 'var(--pos)'};">${wr.lossMsu ? `-${fmt(wr.lossMsu)}` : '0 loss'} · ${wr.remPct}%</div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="ca-detail-strip">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:12px;">Wave ${aw.num} Hostiles:</strong>
+              ${enemyChipsHtml(aw)}
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:12px;color:var(--text-2);">Losses:</strong>
+              ${lossHtml(awRes)}
+            </div>
+          </div>
+        </div>
+
+        <div class="ca-fleet-zone">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <strong style="font-size:13px;">Fleet Allocation</strong>
+              <span style="font-size:11.5px;color:var(--text-3);">Click any stock bar to allocate 100% from ${p.name}</span>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-xs" id="load-origin">Load All (${fmt(getPlanetTotal(p))})</button>
+              <button type="button" class="btn btn-xs" id="clear-fleet">Clear</button>
+            </div>
+          </div>
+
+          <div class="hairline-grid">
+            ${SHIPS.map((s) => {
+              const c = state.fleet[s.id] || 0;
+              const av = p.ships[s.id] || 0;
+              const pct = av > 0 ? Math.min(100, Math.round((c / av) * 100)) : (c > 0 ? 100 : 0);
+              return `
+                <div class="hl-row ${c > 0 ? 'active' : ''}">
+                  <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+                    <span class="mono" style="font-size:10.5px;font-weight:700;color:${c > 0 ? 'var(--accent)' : 'var(--text-3)'};width:26px;">${s.code}</span>
+                    <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s.name}</span>
+                    ${s.lf ? `<span class="pill lf" data-lf="${s.id}">+LF</span>` : ''}
+                  </div>
+                  <div class="stock-bar-wrap" data-fill="${s.id}" data-amt="${av}" title="Click to load ${av.toLocaleString()} available">
+                    <div style="display:flex;justify-content:space-between;font-size:10.5px;" class="mono">
+                      <span style="color:${av > 0 ? 'var(--info)' : 'var(--text-3)'};">${fmt(av)}</span>
+                      <span style="color:var(--text-3);">${pct}%</span>
+                    </div>
+                    <div class="stock-track"><div class="stock-fill" style="width:${pct}%;"></div></div>
+                  </div>
+                  <input type="number" min="0" class="num-in ${c > 0 ? 'nz' : ''}" data-in="${s.id}" value="${c > 0 ? c : ''}" placeholder="0" />
+                  <div style="display:flex;gap:3px;">
+                    <button type="button" class="btn btn-xs" data-add="${s.id}" data-v="1000">+1k</button>
+                    <button type="button" class="btn btn-xs" data-set="${s.id}" data-v="0">0</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  /* ==================== CONCEPT B: VERSUS STAGE ==================== */
+  const renderB = () => {
+    const p = getPlanet();
+    const stats = getFleetStats();
+    const totalHostileMsu = WAVES.filter((w) => state.selectedWaves.has(w.num)).reduce((a, w) => a + w.msu, 0);
+    const ratioPct = Math.min(96, Math.max(4, Math.round((stats.msu / Math.max(1, stats.msu + totalHostileMsu)) * 100)));
+    const visibleShips = state.showEmptyB ? SHIPS : SHIPS.filter((s) => (state.fleet[s.id] || 0) > 0 || (p.ships[s.id] || 0) > 0);
+    const aw = WAVES.find((w) => w.num === state.activeWave) || WAVES[0];
+    const awRes = state.results?.byWave?.[aw.num];
+
+    return `
+      <div class="modal-frame wide">
+        ${renderArchHeader()}
+        <div class="cb-stage">
+          <div class="cb-col">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <strong style="font-size:13px;">Your Force</strong>
+              <div style="display:flex;gap:4px;">
+                <button type="button" class="btn btn-xs" id="toggle-empty-b">${state.showEmptyB ? 'Stocked' : 'All 10'}</button>
+                <button type="button" class="btn btn-xs" id="load-origin">Load ${p.type === 'moon' ? 'Moon' : 'Planet'}</button>
+                <button type="button" class="btn btn-xs" id="clear-fleet">Clear</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              ${visibleShips.map((s) => {
+                const c = state.fleet[s.id] || 0;
+                const av = p.ships[s.id] || 0;
+                return `
+                  <div style="display:grid;grid-template-columns:1fr 52px 76px 38px;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;background:${c > 0 ? 'var(--accent-dim)' : 'var(--surface-2)'};border:1px solid ${c > 0 ? 'var(--accent-border)' : 'var(--border)'};">
+                    <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                      <span style="font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s.name}</span>
+                      ${s.lf ? `<span class="pill lf" data-lf="${s.id}">+LF</span>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-xs btn-ghost mono" style="border:none;color:var(--info);" data-fill="${s.id}" data-amt="${av}">${fmt(av)}</button>
+                    <input type="number" min="0" class="num-in ${c > 0 ? 'nz' : ''}" data-in="${s.id}" value="${c > 0 ? c : ''}" placeholder="0" />
+                    <button type="button" class="btn btn-xs" data-add="${s.id}" data-v="1000">+1k</button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="cb-col cb-col-mid">
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:5px;" class="mono">
+                <span style="color:var(--pos);font-weight:700;">YOU ${fmt(stats.msu)}</span>
+                <span style="color:var(--neg);font-weight:700;">FOE ${fmt(totalHostileMsu)}</span>
+              </div>
+              <div class="ratio-bar"><div class="ratio-you" style="width:${ratioPct}%;"></div></div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <strong style="font-size:12.5px;">Wave Gauntlet</strong>
+              <span style="font-size:11px;color:var(--text-3);">${state.selectedWaves.size}/6 armed</span>
+            </div>
+            <div class="gauntlet-list">
+              ${WAVES.map((w) => {
+                const chk = state.selectedWaves.has(w.num);
+                return `
+                  <div class="gauntlet-node ${state.activeWave === w.num ? 'selected' : ''} ${!chk ? 'skipped' : ''}" data-select-wave="${w.num}">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <input type="checkbox" class="cb" data-wave-cb="${w.num}" ${chk ? 'checked' : ''} onclick="event.stopPropagation()" />
+                      <div>
+                        <div style="font-weight:700;font-size:12px;">Wave ${w.num}</div>
+                        <div class="mono" style="font-size:10.5px;color:var(--text-3);">${w.eta} · ${fmt(w.msu)}</div>
+                      </div>
+                    </div>
+                    ${statusHtml(w)}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="cb-col">
+            <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:10px;">
+              <div>
+                <strong style="font-size:13.5px;">Wave ${aw.num} Intel & Outcome</strong>
+                <div class="mono" style="font-size:11px;color:var(--text-3);">${aw.hostiles.toLocaleString()} hostiles · ${fmt(aw.msu)} MSU · arrives in ${aw.eta}</div>
+              </div>
+              ${statusHtml(aw)}
+            </div>
+
+            <div>
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-2);margin-bottom:7px;">Hostile Fleet</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${Object.entries(aw.ships).map(([id, cnt]) => {
+                  const s = SHIPS.find((x) => x.id === Number(id));
+                  return `<span class="enemy-tag">${s ? s.name : id} <strong>${cnt.toLocaleString()}</strong></span>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);padding-top:10px;">
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-2);margin-bottom:7px;">Wave ${aw.num} Casualties</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">${lossHtml(awRes)}</div>
+              ${awRes && awRes.outcome !== 'unreached' ? `
+                <div class="mono" style="margin-top:8px;font-size:11.5px;color:var(--text-2);">
+                  Loss: <strong style="color:${awRes.lossMsu ? 'var(--neg)' : 'var(--pos)'}">-${fmt(awRes.lossMsu)} MSU</strong> · Surviving: <strong style="color:var(--info)">${awRes.rem.toLocaleString()}</strong>
+                </div>
+              ` : ''}
+            </div>
+
+            <div style="margin-top:auto;padding:10px 12px;border-radius:8px;background:var(--inset);border:1px solid var(--border);display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+              <div>
+                <div style="font-size:10.5px;color:var(--text-3);">Total Losses</div>
+                <div class="mono" style="font-size:14px;font-weight:700;color:${state.results?.totLoss ? 'var(--neg)' : 'var(--pos)'};">${state.results ? `-${fmt(state.results.totLoss)}` : '—'}</div>
+              </div>
+              <div>
+                <div style="font-size:10.5px;color:var(--text-3);">Enemy Lost</div>
+                <div class="mono" style="font-size:14px;font-weight:700;color:var(--accent);">${state.results ? `+${fmt(state.results.totDef)}` : '—'}</div>
+              </div>
+              <div>
+                <div style="font-size:10.5px;color:var(--text-3);">Final Fleet</div>
+                <div class="mono" style="font-size:14px;font-weight:700;color:var(--info);">${state.results ? state.results.surviving.toLocaleString() : stats.ships.toLocaleString()}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  /* ==================== CONCEPT C: LINEAR SHEET ==================== */
+  const renderC = () => {
+    const p = getPlanet();
+    const activeShips = SHIPS.filter((s) => (state.fleet[s.id] || 0) > 0);
+    return `
+      <div class="modal-frame wide">
+        ${renderArchHeader()}
+        <div class="cc-dock">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
+            <strong style="font-size:12.5px;">Active Fleet <span style="font-weight:500;color:var(--text-3);">· click any hull in the dock below to add/fill</span></strong>
+            <div style="display:flex;gap:5px;">
+              <button type="button" class="btn btn-xs" id="load-origin">Load All ${p.type === 'moon' ? 'Moon' : 'Planet'}</button>
+              <button type="button" class="btn btn-xs" id="clear-fleet">Clear</button>
+            </div>
+          </div>
+
+          <div class="cc-active-pills">
+            ${activeShips.length ? activeShips.map((s) => `
+              <div class="cc-ship-pill">
+                <span style="font-weight:700;font-size:12px;">${s.name}</span>
+                ${s.lf ? `<span class="pill lf" data-lf="${s.id}">+LF</span>` : ''}
+                <input type="number" min="0" class="num-in" style="width:72px;padding:2px 6px;" data-in="${s.id}" value="${state.fleet[s.id]}" />
+                <button type="button" class="btn btn-xs" data-add="${s.id}" data-v="1000">+1k</button>
+                <button type="button" class="btn btn-xs btn-ghost" style="border:none;" data-set="${s.id}" data-v="0" title="Remove">×</button>
+              </div>
+            `).join('') : '<span style="font-size:12px;color:var(--text-3);">No ships staged — click any hull below to stage from ' + p.name + '.</span>'}
+          </div>
+
+          <div class="cc-stock-ribbon">
+            ${SHIPS.map((s) => {
+              const av = p.ships[s.id] || 0;
+              const c = state.fleet[s.id] || 0;
+              return `
+                <button type="button" class="cc-dock-btn ${c > 0 ? 'has' : ''} ${av === 0 && c === 0 ? 'zero' : ''}" data-fill="${s.id}" data-amt="${av > 0 ? av : 1000}" title="${s.name}: ${av.toLocaleString()} stationed (click to stage)">
+                  <span class="mono" style="font-size:11px;font-weight:700;">${s.code}</span>
+                  <span class="mono" style="font-size:10px;color:${av > 0 ? 'var(--info)' : 'var(--text-3)'};">${fmt(av)}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <table class="cc-table">
+          <thead>
+            <tr>
+              <th style="width:36px;"><input type="checkbox" class="cb" id="cb-master" ${state.selectedWaves.size === 6 ? 'checked' : ''} /></th>
+              <th style="width:110px;">Wave</th>
+              <th>Hostile Composition (Visible Inline)</th>
+              <th style="width:240px;">Your Losses</th>
+              <th style="width:110px;text-align:right;">Surviving</th>
+              <th style="width:120px;text-align:right;">Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${WAVES.map((w) => {
+              const chk = state.selectedWaves.has(w.num);
+              const r = state.results?.byWave?.[w.num];
+              return `
+                <tr class="${!chk ? 'skipped' : ''}">
+                  <td><input type="checkbox" class="cb" data-wave-cb="${w.num}" ${chk ? 'checked' : ''} /></td>
+                  <td>
+                    <div style="font-weight:700;">Wave ${w.num}</div>
+                    <div class="mono" style="font-size:10.5px;color:var(--text-3);">${w.eta} · ${fmt(w.msu)}</div>
+                  </td>
+                  <td><div style="display:flex;flex-wrap:wrap;gap:4px;">${enemyChipsHtml(w)}</div></td>
+                  <td><div style="display:flex;flex-wrap:wrap;gap:4px;">${lossHtml(r)}</div></td>
+                  <td class="mono" style="text-align:right;color:var(--info);font-weight:600;">${r && r.outcome !== 'unreached' ? r.rem.toLocaleString() : '—'}</td>
+                  <td style="text-align:right;">${statusHtml(w)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  /* ==================== CONCEPT D: PRECISION SCRUBBER STUDIO ==================== */
+  const renderD = () => {
+    const p = getPlanet();
+    const r = state.results;
+    const stationed = SHIPS.filter((s) => (p.ships[s.id] || 0) > 0 || (state.fleet[s.id] || 0) > 0);
+    const allWon = r && r.cleared === r.totalSelected;
+    const verdictCls = !r ? '' : (allWon ? 'win' : 'loss');
+
+    return `
+      <div class="modal-frame wide">
+        ${renderArchHeader()}
+        <div class="cd-grid">
+          <div class="cd-left">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:13px;">Fleet Scrubber (${p.name})</strong>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);cursor:pointer;">
+                  <input type="checkbox" class="cb" id="auto-sim-d" ${state.autoSimD ? 'checked' : ''} />
+                  <span>Live Auto-Sim</span>
+                </label>
+                <button type="button" class="btn btn-xs" id="load-origin">Max All</button>
+                <button type="button" class="btn btn-xs" id="clear-fleet">Zero</button>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;">
+              ${stationed.map((s) => {
+                const av = Math.max(p.ships[s.id] || 0, state.fleet[s.id] || 0, 100);
+                const c = state.fleet[s.id] || 0;
+                return `
+                  <div class="scrub-row ${c > 0 ? 'active' : ''}">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                      <span style="font-size:12px;font-weight:700;display:flex;align-items:center;gap:5px;">
+                        ${s.name} ${s.lf ? `<span class="pill lf" data-lf="${s.id}">+LF</span>` : ''}
+                      </span>
+                      <input type="number" min="0" class="num-in ${c > 0 ? 'nz' : ''}" style="width:68px;padding:2px 6px;" data-in="${s.id}" value="${c}" />
+                    </div>
+                    <input type="range" class="scrub-range" min="0" max="${av}" step="${av > 5000 ? 250 : 50}" value="${c}" data-scrub="${s.id}" />
+                    <div class="mono" style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-3);">
+                      <span>0</span>
+                      <span>${Math.round((c / av) * 100)}% of ${fmt(av)}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="cd-right">
+            <div class="verdict-banner ${verdictCls}">
+              <div>
+                <div style="font-size:14px;font-weight:800;color:${!r ? 'var(--text)' : (allWon ? 'var(--pos)' : 'var(--neg)')};">
+                  ${!r ? 'Drag any hull slider to live-test' : (allWon ? `ALL ${r.totalSelected} WAVES CLEARED` : `STOPPED — ${r.cleared}/${r.totalSelected} CLEARED`)}
+                </div>
+                <div class="mono" style="font-size:11.5px;color:var(--text-2);margin-top:2px;">
+                  ${r ? `Losses: -${fmt(r.totLoss)} MSU · Enemy: +${fmt(r.totDef)} MSU · Surviving: ${r.surviving.toLocaleString()}` : 'Enable Live Auto-Sim to see instant combat verdicts while scrubbing'}
+                </div>
+              </div>
+              ${r ? `<span class="mono" style="font-size:18px;font-weight:800;color:${allWon ? 'var(--pos)' : 'var(--neg)'};">${Math.round((r.surviving / Math.max(1, r.startShips)) * 100)}%</span>` : ''}
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              ${WAVES.map((w) => {
+                const chk = state.selectedWaves.has(w.num);
+                const wr = r?.byWave?.[w.num];
+                return `
+                  <div style="padding:8px 10px;border-radius:7px;background:var(--surface);border:1px solid var(--border);opacity:${chk ? 1 : 0.42};">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
+                      <div style="display:flex;align-items:center;gap:8px;">
+                        <input type="checkbox" class="cb" data-wave-cb="${w.num}" ${chk ? 'checked' : ''} />
+                        <strong style="font-size:12px;">Wave ${w.num}</strong>
+                        <span class="mono" style="font-size:10.5px;color:var(--text-3);">${w.eta}</span>
+                      </div>
+                      ${statusHtml(w)}
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-left:23px;">
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;">${enemyChipsHtml(w)}</div>
+                      <div>${lossHtml(wr)}</div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  /* ==================== CONCEPT E: FLOATING OVERLAY HUD ==================== */
+  const renderE = () => {
+    const p = getPlanet();
+    const activeShips = SHIPS.filter((s) => (state.fleet[s.id] || 0) > 0);
+    return `
+      <div class="modal-frame slim">
+        ${renderArchHeader()}
+        <div class="ce-fleet-bar" id="toggle-hud-fleet">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:12.5px;">Staged Fleet:</strong>
+            ${activeShips.length
+              ? activeShips.map((s) => `<span class="enemy-tag" style="border-color:var(--accent-border);color:var(--text);">${s.name} <strong style="color:var(--accent);">${state.fleet[s.id].toLocaleString()}</strong></span>`).join('')
+              : '<span style="color:var(--text-3);font-size:12px;">Empty — click to configure</span>'}
+          </div>
+          <span class="btn btn-xs">${state.hudFleetOpen ? 'Collapse Fleet' : 'Edit Fleet'}</span>
+        </div>
+
+        ${state.hudFleetOpen ? `
+          <div class="ce-drawer">
+            <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
+              <span style="font-size:11.5px;color:var(--text-3);">Click blue stock to load max from ${p.name}</span>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="btn btn-xs" id="load-origin">Load All</button>
+                <button type="button" class="btn btn-xs" id="clear-fleet">Clear</button>
+              </div>
+            </div>
+            <div class="hairline-grid">
+              ${SHIPS.map((s) => {
+                const c = state.fleet[s.id] || 0;
+                const av = p.ships[s.id] || 0;
+                return `
+                  <div class="hl-row ${c > 0 ? 'active' : ''}" style="grid-template-columns:1fr 56px 76px auto;">
+                    <span style="font-weight:600;font-size:12px;">${s.name} ${s.lf ? `<span class="pill lf" data-lf="${s.id}">+LF</span>` : ''}</span>
+                    <button type="button" class="btn btn-xs btn-ghost mono" style="border:none;color:var(--info);" data-fill="${s.id}" data-amt="${av}">${fmt(av)}</button>
+                    <input type="number" min="0" class="num-in ${c > 0 ? 'nz' : ''}" data-in="${s.id}" value="${c > 0 ? c : ''}" placeholder="0" />
+                    <button type="button" class="btn btn-xs" data-add="${s.id}" data-v="1000">+1k</button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="ce-waves">
+          ${WAVES.map((w) => {
+            const chk = state.selectedWaves.has(w.num);
+            const r = state.results?.byWave?.[w.num];
+            return `
+              <div class="ce-wave-line ${!chk ? 'skipped' : ''}">
+                <input type="checkbox" class="cb" data-wave-cb="${w.num}" ${chk ? 'checked' : ''} />
+                <div>
+                  <div style="font-weight:700;font-size:12.5px;">Wave ${w.num}</div>
+                  <div class="mono" style="font-size:10.5px;color:var(--text-3);">${w.eta}</div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">${enemyChipsHtml(w)}</div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    ${lossHtml(r)}
+                    ${r && r.outcome !== 'unreached' ? `<span class="mono" style="font-size:11px;color:var(--info);">${r.rem.toLocaleString()} left</span>` : ''}
+                  </div>
+                </div>
+                <div>${statusHtml(w)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  const render = () => {
+    const b = BRIEFS[state.concept];
+    document.getElementById('concept-brief').innerHTML = `
+      <div>
+        <div class="brief-title">${b.title}</div>
+        <div class="brief-desc">${b.desc}</div>
+      </div>
+      <div class="mono" style="font-size:11px;color:var(--text-3);">Keys: 1–5 switch concept · Enter simulate</div>
+    `;
+    const mount = document.getElementById('mount');
+    const map = { A: renderA, B: renderB, C: renderC, D: renderD, E: renderE };
+    mount.innerHTML = map[state.concept]();
+    wireEvents();
+  };
+
+  const wireEvents = () => {
+    const mount = document.getElementById('mount');
+    const originPop = document.getElementById('origin-pop');
+
+    mount.querySelector('#origin-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const pairs = [{ p: PLANETS[1], m: PLANETS[0] }, { p: PLANETS[3], m: PLANETS[2] }];
+      originPop.innerHTML = pairs.map((pr) => `
+        <div class="origin-pair">
+          ${[pr.p, pr.m].map((body) => `
+            <button type="button" class="origin-item ${body.id === state.planetId ? 'selected' : ''}" data-pick-p="${body.id}">
+              <div>
+                <div style="font-size:12px;font-weight:700;">${body.name} <span class="pill ${body.type}">${body.type === 'moon' ? 'M' : 'P'}</span></div>
+                <div class="mono" style="font-size:10.5px;color:var(--text-3);">[${body.coords}] · ${fmt(getPlanetTotal(body))}</div>
+              </div>
+              ${body.isCurrent ? '<span style="font-size:10px;color:var(--pos);font-weight:700;">Active</span>' : ''}
+            </button>
+          `).join('')}
+        </div>
+      `).join('');
+      originPop.style.left = `${Math.min(window.innerWidth - 375, rect.left)}px`;
+      originPop.style.top = `${rect.bottom + 6}px`;
+      originPop.classList.toggle('open');
+      originPop.querySelectorAll('[data-pick-p]').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.planetId = b.dataset.pickP;
+          originPop.classList.remove('open');
+          render();
+        });
+      });
+    });
+
+    mount.querySelectorAll('[data-iter]').forEach((b) => b.addEventListener('click', () => { state.iterations = Number(b.dataset.iter); render(); }));
+
+    mount.querySelectorAll('.tech-num').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const v = Math.max(0, Math.min(40, parseInt(inp.value || '0', 10) || 0));
+        if (inp.dataset.side === 'p') state.pTech[inp.dataset.k] = v;
+        else state.eTech[inp.dataset.k] = v;
+        if (state.concept === 'D' && state.autoSimD) runInstantSim();
+        else { state.results = null; updateSimBtn(); render(); }
+      });
+    });
+
+    const onFleetChange = () => {
+      if (state.concept === 'D' && state.autoSimD) runInstantSim();
+      else { state.results = null; updateSimBtn(); render(); }
+    };
+
+    mount.querySelectorAll('[data-in]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        state.fleet[Number(inp.dataset.in)] = Math.max(0, parseInt(inp.value || '0', 10) || 0);
+        onFleetChange();
+      });
+    });
+
+    mount.querySelectorAll('[data-scrub]').forEach((rng) => {
+      rng.addEventListener('input', () => {
+        state.fleet[Number(rng.dataset.scrub)] = Number(rng.value);
+        if (state.autoSimD) runInstantSim();
+        else render();
+      });
+    });
+
+    mount.querySelectorAll('[data-fill]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const amt = Number(el.dataset.amt);
+        if (amt <= 0) return;
+        state.fleet[Number(el.dataset.fill)] = amt;
+        onFleetChange();
+      });
+    });
+
+    mount.querySelectorAll('[data-add]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const id = Number(el.dataset.add);
+        state.fleet[id] = (state.fleet[id] || 0) + Number(el.dataset.v);
+        onFleetChange();
+      });
+    });
+
+    mount.querySelectorAll('[data-set]').forEach((el) => {
+      el.addEventListener('click', () => {
+        state.fleet[Number(el.dataset.set)] = Number(el.dataset.v);
+        onFleetChange();
+      });
+    });
+
+    mount.querySelector('#load-origin')?.addEventListener('click', () => {
+      const p = getPlanet();
+      SHIPS.forEach((s) => { state.fleet[s.id] = p.ships[s.id] || 0; });
+      onFleetChange();
+    });
+
+    mount.querySelector('#clear-fleet')?.addEventListener('click', () => {
+      SHIPS.forEach((s) => { state.fleet[s.id] = 0; });
+      onFleetChange();
+    });
+
+    mount.querySelectorAll('[data-wave-cb]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const n = Number(cb.dataset.waveCb);
+        if (cb.checked) state.selectedWaves.add(n); else state.selectedWaves.delete(n);
+        onFleetChange();
+      });
+    });
+
+    mount.querySelector('#cb-master')?.addEventListener('change', (e) => {
+      if (e.target.checked) WAVES.forEach((w) => state.selectedWaves.add(w.num));
+      else state.selectedWaves.clear();
+      onFleetChange();
+    });
+
+    mount.querySelector('#waves-all')?.addEventListener('click', () => { WAVES.forEach((w) => state.selectedWaves.add(w.num)); onFleetChange(); });
+    mount.querySelector('#waves-none')?.addEventListener('click', () => { state.selectedWaves.clear(); onFleetChange(); });
+
+    mount.querySelectorAll('[data-select-wave]').forEach((el) => {
+      el.addEventListener('click', () => { state.activeWave = Number(el.dataset.selectWave); render(); });
+    });
+
+    mount.querySelector('#toggle-empty-b')?.addEventListener('click', () => { state.showEmptyB = !state.showEmptyB; render(); });
+    mount.querySelector('#auto-sim-d')?.addEventListener('change', (e) => { state.autoSimD = e.target.checked; if (state.autoSimD) runInstantSim(); });
+    mount.querySelector('#toggle-hud-fleet')?.addEventListener('click', () => { state.hudFleetOpen = !state.hudFleetOpen; render(); });
+    mount.querySelector('#run-btn')?.addEventListener('click', runAnimatedSim);
+
+    const lfPop = document.getElementById('lf-pop');
+    mount.querySelectorAll('[data-lf]').forEach((el) => {
+      el.addEventListener('mouseenter', (e) => {
+        const s = SHIPS.find((x) => x.id === Number(el.dataset.lf));
+        if (!s?.lf) return;
+        lfPop.innerHTML = `
+          <div style="font-weight:700;font-size:12px;margin-bottom:5px;">${s.name} · Lifeform</div>
+          <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-2);"><span>Attack</span><strong style="color:var(--pos);">+${s.lf.atk}%</strong></div>
+          <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-2);"><span>Shield</span><strong style="color:var(--pos);">+${s.lf.shd}%</strong></div>
+          <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-2);"><span>Armour</span><strong style="color:var(--pos);">+${s.lf.arm}%</strong></div>
+        `;
+        lfPop.style.left = `${Math.min(window.innerWidth - 230, e.clientX + 12)}px`;
+        lfPop.style.top = `${Math.min(window.innerHeight - 110, e.clientY + 12)}px`;
+        lfPop.classList.add('show');
+      });
+      el.addEventListener('mouseleave', () => lfPop.classList.remove('show'));
+    });
+  };
+
+  // Top bar listeners
+  document.querySelectorAll('.c-tab').forEach((t) => {
+    t.addEventListener('click', () => {
+      state.concept = t.dataset.c;
+      document.querySelectorAll('.c-tab').forEach((x) => x.classList.toggle('active', x.dataset.c === state.concept));
+      if (state.concept === 'D' && state.autoSimD && !state.results) runInstantSim();
+      else render();
+    });
+  });
+
+  document.querySelectorAll('.pal-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.body.dataset.palette = b.dataset.pal;
+      document.querySelectorAll('.pal-btn').forEach((x) => x.classList.toggle('active', x === b));
+    });
+  });
+
+  document.getElementById('toggle-sim-btn').addEventListener('click', () => {
+    if (state.results) { state.results = null; updateSimBtn(); render(); }
+    else runInstantSim();
+  });
+
+  document.addEventListener('click', () => document.getElementById('origin-pop').classList.remove('open'));
+  document.addEventListener('keydown', (e) => {
+    if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+    const keys = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
+    if (keys[e.key]) {
+      state.concept = keys[e.key];
+      document.querySelectorAll('.c-tab').forEach((x) => x.classList.toggle('active', x.dataset.c === state.concept));
+      render();
+    } else if (e.key === 'Enter') {
+      runAnimatedSim();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

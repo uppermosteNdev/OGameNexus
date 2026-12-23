@@ -1,11 +1,13 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, AnomalyMission, AnomalyWaveReceipt } from '../../db';
+import { db, AnomalyMission, AnomalyWaveReceipt, CombatReport, ScannedAnomalyRecord } from '../../db';
 import { SHIP_DATA } from '../../db/staticData';
 import { getCombatPlayerAndEnemyLosses, recalculateAllAnomalyMissionLosses } from '../../utils/anomalyCombat';
+import './Anomalies.css';
 import { cleanUniverseId, isSameUniverse } from '../../utils/universe';
 import { calculateLithiumProduction } from '../../utils/amortizationCalc';
 import { stripLegacyBakedShipCosts as getRawWaveResources, SHIP_MSU_MAP } from '../../utils/orionShipResolver';
+import { calculateGameplayInvestments } from '../../utils/gameplayInvestments';
 import {
   OrionPlaystyleFilter,
   solveOptimalCutoffEStar,
@@ -30,6 +32,7 @@ import {
   Crosshair,
   Layers,
   Flame,
+  Check,
   CheckCircle2,
   Hourglass,
   Clock,
@@ -37,7 +40,8 @@ import {
   Database,
   Ship,
   Star,
-  BatteryCharging
+  BatteryCharging,
+  RefreshCw
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -75,6 +79,63 @@ function isMissionEffectivelyCompleted(m: AnomalyMission, nowSec: number): boole
   return false;
 }
 
+function findMatchingScanDurationSec(
+  m: AnomalyMission,
+  scans: ScannedAnomalyRecord[]
+): number | null {
+  if (!m.coords || scans.length === 0) return null;
+  const cleanTarget = m.coords.replace(/[\[\]\s]/g, '');
+  if (!cleanTarget) return null;
+  const mCreatedMs = toMs(m.createdAt);
+
+  let best: ScannedAnomalyRecord | null = null;
+  let bestScore = Infinity;
+
+  for (const s of scans) {
+    if (!s.durationSeconds || s.durationSeconds <= 0) continue;
+    if (m.universe && s.universe && !isSameUniverse(s.universe, m.universe)) continue;
+    const scanTarget = (s.targetCoords || '').replace(/[\[\]\s]/g, '');
+    if (scanTarget !== cleanTarget) continue;
+    if (m.level > 0 && s.level > 0 && m.level !== s.level) continue;
+    if (m.totalWaves > 0 && s.waves > 0 && m.totalWaves !== s.waves) continue;
+
+    const scanMs = toMs(s.scannedAt);
+    const diff = mCreatedMs > 0 && scanMs > 0 ? Math.abs(mCreatedMs - scanMs) : 0;
+    if (diff < bestScore) {
+      bestScore = diff;
+      best = s;
+    }
+  }
+  return best ? best.durationSeconds : null;
+}
+
+function getMissionProgressPct(
+  m: AnomalyMission,
+  nowSec: number,
+  isCompleted: boolean,
+  scanDurationSec: number | null
+): number | null {
+  if (isCompleted) return null;
+  const rawEnd = m.despawnTimestamp || 0;
+  const endSec = rawEnd > 1_000_000_000_000 ? Math.floor(rawEnd / 1000) : rawEnd;
+  const remSec = endSec > 0 ? endSec - nowSec : 0;
+
+  // Prefer timezone-immune scanner durationSeconds when available
+  if (scanDurationSec && scanDurationSec > 0 && endSec > 0 && remSec <= scanDurationSec + 300) {
+    const pct = ((scanDurationSec - Math.max(0, remSec)) / scanDurationSec) * 100;
+    return Math.max(0, Math.min(100, Math.round(pct)));
+  }
+
+  // Fallback: spawnedTimestamp -> despawnTimestamp (true UTC once normalized via .OGameClock)
+  const rawStart = m.spawnedTimestamp || (m.createdAt ? Math.floor(toMs(m.createdAt) / 1000) : 0);
+  const startSec = rawStart > 1_000_000_000_000 ? Math.floor(rawStart / 1000) : rawStart;
+  if (!startSec || !endSec || endSec <= startSec) return null;
+  const pct = ((nowSec - startSec) / (endSec - startSec)) * 100;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
+const LIVE_PARTICLE_COUNT = 9;
+
 function formatRemainingDuration(secondsLeft: number): string {
   if (secondsLeft <= 0) return '<1m';
   const totalMins = Math.ceil(secondsLeft / 60);
@@ -102,6 +163,108 @@ const toLocaleDateKey = (date: Date): string => {
 function getMissionDate(m: AnomalyMission): Date {
   const ts = m.createdAt || m.spawnedTimestamp || Date.now();
   return new Date(ts > 1_000_000_000_000 ? ts : ts * 1000);
+}
+
+function toMs(ts: number | undefined): number {
+  if (!ts) return 0;
+  return ts > 1_000_000_000_000 ? ts : ts * 1000;
+}
+
+function getShipIconUrl(shipName: string): string {
+  const slug = shipName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  return `/icons/ships/${slug}-large.jpg`;
+}
+
+function matchCombatsToWaves(
+  waves: AnomalyWaveReceipt[],
+  linkedCombats: (CombatReport | undefined)[],
+  waveArrivalTimes?: Record<number, number>
+): { byWave: Map<number, CombatReport[]>; unmatched: CombatReport[] } {
+  const byWave = new Map<number, CombatReport[]>();
+  const valid = linkedCombats
+    .filter((c): c is CombatReport => Boolean(c))
+    .sort((a, b) => toMs(a.timestamp) - toMs(b.timestamp));
+
+  if (valid.length === 0) return { byWave, unmatched: [] };
+  if (waves.length === 0) return { byWave, unmatched: valid };
+
+  const sortedWaves = [...waves].sort((a, b) => a.waveNumber - b.waveNumber);
+  const assignedCombats = new Set<number>();
+  const assignedWaves = new Set<number>();
+
+  const assign = (cIdx: number, waveNum: number) => {
+    assignedCombats.add(cIdx);
+    assignedWaves.add(waveNum);
+    const list = byWave.get(waveNum) || [];
+    list.push(valid[cIdx]);
+    byWave.set(waveNum, list);
+  };
+
+  // Pass 1: Exact hit-time match (±180s) against recorded waveArrivalTimes (handles skipped waves)
+  if (waveArrivalTimes && Object.keys(waveArrivalTimes).length > 0) {
+    const HIT_TOLERANCE_MS = 180 * 1000;
+    const candidates: { cIdx: number; waveNum: number; diff: number }[] = [];
+
+    valid.forEach((combat, cIdx) => {
+      const cMs = toMs(combat.timestamp);
+      if (cMs <= 0) return;
+      for (const w of sortedWaves) {
+        const hitMs = toMs(waveArrivalTimes[w.waveNumber]);
+        if (hitMs <= 0) continue;
+        const diff = Math.abs(cMs - hitMs);
+        if (diff <= HIT_TOLERANCE_MS) {
+          candidates.push({ cIdx, waveNum: w.waveNumber, diff });
+        }
+      }
+    });
+
+    candidates.sort((a, b) => a.diff - b.diff);
+    for (const cand of candidates) {
+      if (!assignedCombats.has(cand.cIdx) && !assignedWaves.has(cand.waveNum)) {
+        assign(cand.cIdx, cand.waveNum);
+      }
+    }
+  }
+
+  // Pass 2: 1-to-1 chronological pairing when remaining unassigned counts match
+  // (handles hidden low-espionage tail waves and complete legacy missions)
+  const remCombatIndices = valid.map((_, i) => i).filter((i) => !assignedCombats.has(i));
+  const remWaves = sortedWaves.filter((w) => !assignedWaves.has(w.waveNumber));
+  if (remCombatIndices.length > 0 && remCombatIndices.length === remWaves.length) {
+    remCombatIndices.forEach((cIdx, pos) => {
+      assign(cIdx, remWaves[pos].waveNumber);
+    });
+  }
+
+  // Pass 3: Closest unassigned wave by claimedAt (prevents stacking onto the same wave),
+  // falling back to closest wave only if all waves already have a battle.
+  valid.forEach((combat, cIdx) => {
+    if (assignedCombats.has(cIdx)) return;
+    const cMs = toMs(combat.timestamp);
+    const pool = sortedWaves.filter((w) => !assignedWaves.has(w.waveNumber));
+    const searchWaves = pool.length > 0 ? pool : sortedWaves;
+
+    let bestWave: AnomalyWaveReceipt | null = null;
+    let bestDiff = Infinity;
+    for (const w of searchWaves) {
+      const hitMs = toMs(waveArrivalTimes?.[w.waveNumber]);
+      const refMs = hitMs > 0 ? hitMs : toMs(w.claimedAt);
+      if (refMs > 0 && cMs > 0) {
+        const diff = Math.abs(refMs - cMs);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestWave = w;
+        }
+      }
+    }
+
+    if (!bestWave) {
+      bestWave = searchWaves[0];
+    }
+    assign(cIdx, bestWave.waveNumber);
+  });
+
+  return { byWave, unmatched: [] };
 }
 
 function getUniqueMissionMetrics(m: AnomalyMission) {
@@ -136,7 +299,8 @@ function getUniqueMissionMetrics(m: AnomalyMission) {
         return sum + cost;
       }, 0)
     : (m.totalClaimedLithium || 0);
-  const completionLithium = m.completionLithiumCost || m.totalClaimedLithium || 0;
+  const hasClaimedData = uniqueWaves.length > 0 || (m.totalClaimedMsu || 0) > 0 || (m.totalClaimedLithium || 0) > 0;
+  const completionLithium = hasClaimedData ? (m.completionLithiumCost || m.totalClaimedLithium || 0) : 0;
   const lithium = (completionLithium > 0 && completionLithium > wavesLithium)
     ? completionLithium
     : wavesLithium;
@@ -148,17 +312,64 @@ function getUniqueMissionMetrics(m: AnomalyMission) {
 
   const artifacts = uniqueWaves.length > 0
     ? uniqueWaves.reduce((sum, w) => sum + (w.artifacts || 0), 0)
-    : (m.cumulativeRewards?.artifacts || 0);
+    : (hasClaimedData ? (m.cumulativeRewards?.artifacts || 0) : 0);
 
   const lifeformXp = uniqueWaves.length > 0
     ? uniqueWaves.reduce((sum, w) => sum + (w.lifeformXp || 0), 0)
-    : (m.cumulativeRewards?.lifeformXp || 0);
+    : (hasClaimedData ? (m.cumulativeRewards?.lifeformXp || 0) : 0);
+
+  let metal = 0;
+  let crystal = 0;
+  let deuterium = 0;
+  const ships: Record<string, number> = {};
+
+  if (uniqueWaves.length > 0) {
+    uniqueWaves.forEach((w) => {
+      const clean = getRawWaveResources(
+        w.metal || 0,
+        w.crystal || 0,
+        w.deuterium || 0,
+        w.msuValue || 0,
+        w.ships,
+        false
+      );
+      metal += clean.metal;
+      crystal += clean.crystal;
+      deuterium += clean.deuterium;
+      if (w.ships) {
+        Object.entries(w.ships).forEach(([s, c]) => {
+          if (c > 0) ships[s] = (ships[s] || 0) + c;
+        });
+      }
+    });
+  } else if (hasClaimedData && m.cumulativeRewards) {
+    const clean = getRawWaveResources(
+      m.cumulativeRewards.metal || 0,
+      m.cumulativeRewards.crystal || 0,
+      m.cumulativeRewards.deuterium || 0,
+      m.cumulativeRewards.msu || m.totalClaimedMsu || 0,
+      m.cumulativeRewards.ships,
+      true
+    );
+    metal += clean.metal;
+    crystal += clean.crystal;
+    deuterium += clean.deuterium;
+    if (m.cumulativeRewards.ships) {
+      Object.entries(m.cumulativeRewards.ships).forEach(([s, c]) => {
+        if (c > 0) ships[s] = (ships[s] || 0) + c;
+      });
+    }
+  }
 
   return {
     uniqueWaves,
     waveGross,
     debrisHarvests,
     debrisMsu,
+    metal,
+    crystal,
+    deuterium,
+    ships,
     gross,
     lithium,
     cashback,
@@ -300,18 +511,39 @@ function getShipColor(shipName: string, index: number): string {
   return DEFAULT_SHIP_COLORS[index % DEFAULT_SHIP_COLORS.length];
 }
 
-type AnomalyTabId = 'info' | 'overview' | 'resources' | 'ships' | 'lifeform_xp' | 'artifacts' | 'lithium' | 'lithium_yield' | 'scan_costs';
+function formatShipTitle(name: string): string {
+  return String(name || '')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+const SHIP_COST_MAP: Record<string, { metal: number; crystal: number; deuterium: number }> = (() => {
+  const m: Record<string, { metal: number; crystal: number; deuterium: number }> = {};
+  for (const s of SHIP_DATA) {
+    const key = (s.name || '').toLowerCase().trim();
+    if (key && s.metadata?.cost) {
+      m[key] = {
+        metal: Number(s.metadata.cost.metal) || 0,
+        crystal: Number(s.metadata.cost.crystal) || 0,
+        deuterium: Number(s.metadata.cost.deuterium) || 0,
+      };
+    }
+  }
+  return m;
+})();
+
+type AnomalyTabId = 'overview' | 'resources' | 'ships' | 'ships_msu' | 'lifeform_xp' | 'artifacts' | 'lithium' | 'lithium_yield' | 'scan_costs';
 
 const ANOMALY_TABS: { id: AnomalyTabId; label: string; icon: any }[] = [
-  { id: 'info', label: 'Info', icon: Info },
   { id: 'overview', label: 'Overview', icon: Activity },
   { id: 'resources', label: 'Resources', icon: Database },
   { id: 'ships', label: 'Ships', icon: Ship },
+  { id: 'ships_msu', label: 'Ships MSU', icon: Layers },
   { id: 'lifeform_xp', label: 'Lifeform XP', icon: Zap },
   { id: 'artifacts', label: 'Artifacts', icon: Star },
   { id: 'lithium', label: 'Lithium', icon: BatteryCharging },
-  { id: 'lithium_yield', label: 'Lithium Yield', icon: TrendingUp },
-  { id: 'scan_costs', label: 'Scan Costs', icon: Crosshair }
+  { id: 'lithium_yield', label: 'Yield', icon: TrendingUp },
+  { id: 'scan_costs', label: 'Scan Costs & E*', icon: Crosshair }
 ];
 
 interface AnomalyBuildingMeta {
@@ -377,7 +609,7 @@ const ANOMALY_BUILDINGS: AnomalyBuildingMeta[] = [
     color: '#06b6d4',
     type: 'bonus',
     getEffect: (lvl) => `+${(lvl * 0.2).toFixed(1)}% Lithium gathered`,
-    description: 'Increases the amount of Lithium gathered from anomaly missions (+0.2% per level).'
+    description: 'Increases the amount of Lithium Cashback gathered when claiming anomaly rewards (+0.2% per level).'
   },
   {
     id: 4001,
@@ -547,7 +779,7 @@ const AnomalyShipPill: React.FC<{
         src={iconUrl}
         alt={name}
         onError={(e) => {
-          (e.target as HTMLImageElement).src = '/icons/misc/expedition-ships-icon-medium.png';
+          (e.target as HTMLImageElement).src = '/icons/misc/ships-native-small.png';
         }}
         style={{
           width: '18px',
@@ -680,52 +912,64 @@ export default function Anomalies(): React.JSX.Element {
     });
   }, [allMissions, activeAccount, userPlanets]);
 
-  // Filters
+  // Filters & Table State
   const [filterCategory, setFilterCategory] = useState<'all' | 'combat' | 'delivery'>('all');
   const [filterEnvironment, setFilterEnvironment] = useState<'all' | 'pvp' | 'pve'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'completed' | 'in_progress'>('all');
+  const [filterMinYield, setFilterMinYield] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedMission, setSelectedMission] = useState<AnomalyMission | null>(null);
+  const [sortKey, setSortKey] = useState<'date' | 'waves' | 'gross' | 'losses' | 'net' | 'lithium' | 'yield'>('date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<10 | 25 | 50>(10);
+  const [expandedMissionId, setExpandedMissionId] = useState<string | null>(null);
+  const [expandedShipWaves, setExpandedShipWaves] = useState<Record<string, boolean>>({});
+  const [planetSortBy, setPlanetSortBy] = useState<'coords' | 'scanner' | 'metal' | 'crystal' | 'deut' | 'lithium' | 'ships' | 'xpart' | 'convert' | 'total'>('coords');
+  const [planetSortDir, setPlanetSortDir] = useState<'asc' | 'desc'>('desc');
+  const [isInvestmentModalOpen, setIsInvestmentModalOpen] = useState(false);
 
-  // Clear selected mission when switching active account
-  useEffect(() => {
-    if (selectedMission && !missions.some(m => m.id === selectedMission.id)) {
-      setSelectedMission(null);
-    }
-  }, [activeAccount?.playerId, activeAccount?.universe, missions, selectedMission]);
+  const conversionRates = useLiveQuery(() => db.settings.get('conversion_rates'));
 
-    // Close mission modal on Escape key press
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSelectedMission(null);
-      }
+    if (!isInvestmentModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsInvestmentModalOpen(false);
     };
-    if (selectedMission) {
-      window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
-    }
-  }, [selectedMission]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isInvestmentModalOpen]);
+  const [isRecalculating, setIsRecalculating] = useState(false);
 
-  const activeSelectedMission = useMemo(() => {
-    if (!selectedMission) return null;
-    return missions.find(m => m.id === selectedMission.id) || selectedMission;
-  }, [missions, selectedMission]);
+  // Clear expanded mission when switching active account
+  useEffect(() => {
+    if (expandedMissionId && !missions.some(m => m.id === expandedMissionId)) {
+      setExpandedMissionId(null);
+    }
+  }, [activeAccount?.playerId, activeAccount?.universe, missions, expandedMissionId]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterCategory, filterEnvironment, filterStatus, filterMinYield, searchQuery, pageSize, activeAccount?.playerId]);
+
+  const expandedMission = useMemo(() => {
+    if (!expandedMissionId) return null;
+    return missions.find(m => m.id === expandedMissionId) || null;
+  }, [missions, expandedMissionId]);
 
   const linkedCombats = useLiveQuery(async () => {
-    if (!activeSelectedMission?.combatReportIds || activeSelectedMission.combatReportIds.length === 0) return [];
-    return await db.combatReports.bulkGet(activeSelectedMission.combatReportIds);
-  }, [activeSelectedMission?.id, activeSelectedMission?.combatReportIds]) ?? [];
+    if (!expandedMission?.combatReportIds || expandedMission.combatReportIds.length === 0) return [];
+    return await db.combatReports.bulkGet(expandedMission.combatReportIds);
+  }, [expandedMission?.id, expandedMission?.combatReportIds]) ?? [];
 
   const currentAccount = useMemo(() => {
-    if (activeSelectedMission?.playerId) {
-      const match = accounts.find(a => String(a.playerId) === String(activeSelectedMission.playerId));
+    if (expandedMission?.playerId) {
+      const match = accounts.find(a => String(a.playerId) === String(expandedMission.playerId));
       if (match) return match;
     }
     return activeAccount || accounts[0];
-  }, [accounts, activeSelectedMission, activeAccount]);
+  }, [accounts, expandedMission, activeAccount]);
 
-  const [activeGraphTab, setActiveGraphTab] = useState<AnomalyTabId>('info');
+  const [activeGraphTab, setActiveGraphTab] = useState<AnomalyTabId>('resources');
   const [lithiumSubTab, setLithiumSubTab] = useState<'spent' | 'yield'>('spent');
   const [scanSubTab, setScanSubTab] = useState<'graph' | 'advisor' | 'ranking'>('graph');
   const [scanMaxResults, setScanMaxResults] = useState<number>(5);
@@ -741,8 +985,16 @@ export default function Anomalies(): React.JSX.Element {
     rect: DOMRect | null;
   } | null>(null);
 
-  const [hoveredStatus, setHoveredStatus] = useState<{
-    mission: AnomalyMission;
+  const [hoveredShips, setHoveredShips] = useState<{
+    title: string;
+    ships: Record<string, number>;
+    rect: DOMRect;
+  } | null>(null);
+
+  const [hoveredCombat, setHoveredCombat] = useState<{
+    missionName: string;
+    combat: CombatReport;
+    losses: ReturnType<typeof getCombatPlayerAndEnemyLosses>;
     rect: DOMRect;
   } | null>(null);
 
@@ -776,6 +1028,8 @@ export default function Anomalies(): React.JSX.Element {
     new Set(RESOURCE_SERIES.map(r => r.id))
   );
   const [visibleShips, setVisibleShips] = useState<Set<string>>(new Set());
+  const seenShipsRef = React.useRef<Set<string>>(new Set());
+  const [visibleShipsMsu, setVisibleShipsMsu] = useState<Set<string>>(new Set(['metal', 'crystal', 'deuterium', 'totalMsu']));
 
   // Auto-repair existing legacy/corrupted anomaly mission records in Dexie
   useEffect(() => {
@@ -859,9 +1113,22 @@ export default function Anomalies(): React.JSX.Element {
             needsUpdate = true;
           }
 
-          if (m.name?.toLowerCase().includes('rescue') && environment !== 'pve') {
-            environment = 'pve';
-            needsUpdate = true;
+          // Heal any previously misclassified Rescue mission using its exact scanned environment (never force Rescue to PvE)
+          if (m.name?.toLowerCase().includes('rescue') && m.coords) {
+            const cleanTarget = m.coords.replace(/[\[\]\s]/g, '');
+            const matchedEnvScan = allScanned.find(s => {
+              if (!s.environment) return false;
+              if (m.universe && s.universe && !isSameUniverse(s.universe, m.universe)) return false;
+              const scanTarget = s.targetCoords?.replace(/[\[\]\s]/g, '');
+              if (scanTarget !== cleanTarget) return false;
+              if (m.level > 0 && s.level > 0 && m.level !== s.level) return false;
+              if (m.totalWaves > 0 && s.waves > 0 && m.totalWaves !== s.waves) return false;
+              return true;
+            });
+            if (matchedEnvScan && matchedEnvScan.environment !== environment) {
+              environment = matchedEnvScan.environment;
+              needsUpdate = true;
+            }
           }
 
           const derivedTotal = Math.max(
@@ -984,7 +1251,7 @@ export default function Anomalies(): React.JSX.Element {
         if (effCat !== filterCategory) return false;
       }
       if (filterEnvironment !== 'all') {
-        const isPve = m.environment === 'pve' || m.name?.toLowerCase().includes('rescue');
+        const isPve = m.environment === 'pve';
         const effEnv = isPve ? 'pve' : 'pvp';
         if (effEnv !== filterEnvironment) return false;
       }
@@ -1073,7 +1340,7 @@ export default function Anomalies(): React.JSX.Element {
         m.name?.toLowerCase().includes('rescue') ||
         m.name?.toLowerCase().includes('combat') ||
         m.name?.toLowerCase().includes('resource:');
-      const isPve = m.environment === 'pve' || m.name?.toLowerCase().includes('rescue');
+      const isPve = m.environment === 'pve';
 
       if (isPve && isCombat) map[key].pve_combat++;
       else if (!isPve && isCombat) map[key].pvp_combat++;
@@ -1109,7 +1376,7 @@ export default function Anomalies(): React.JSX.Element {
           deut += clean.deuterium;
           msu += Math.round(clean.metal + clean.crystal * 1.5 + clean.deuterium * 3);
         });
-      } else if (m.cumulativeRewards) {
+      } else if (((m.totalClaimedMsu || 0) > 0 || (m.totalClaimedLithium || 0) > 0) && m.cumulativeRewards) {
         const clean = getRawWaveResources(
           m.cumulativeRewards.metal || 0,
           m.cumulativeRewards.crystal || 0,
@@ -1167,7 +1434,7 @@ export default function Anomalies(): React.JSX.Element {
             });
           }
         });
-      } else if (m.cumulativeRewards?.ships) {
+      } else if (((m.totalClaimedMsu || 0) > 0 || (m.totalClaimedLithium || 0) > 0) && m.cumulativeRewards?.ships) {
         Object.entries(m.cumulativeRewards.ships).forEach(([shipName, count]) => {
           if (count > 0) {
             shipSet.add(shipName);
@@ -1177,7 +1444,30 @@ export default function Anomalies(): React.JSX.Element {
       }
     });
 
-    const available = Array.from(shipSet);
+const SHIP_DISPLAY_ORDER = [
+  'small cargo',
+  'large cargo',
+  'light fighter',
+  'heavy fighter',
+  'cruiser',
+  'battleship',
+  'pathfinder',
+  'battlecruiser',
+  'bomber',
+  'destroyer',
+  'reaper',
+  'espionage probe',
+];
+
+function getShipOrderIndex(name: string): number {
+  const idx = SHIP_DISPLAY_ORDER.indexOf(String(name || '').toLowerCase().trim());
+  return idx === -1 ? SHIP_DISPLAY_ORDER.length : idx;
+}
+
+const available = Array.from(shipSet).sort((a, b) => {
+  const diff = getShipOrderIndex(a) - getShipOrderIndex(b);
+  return diff !== 0 ? diff : a.localeCompare(b);
+});
     const data = dateTimeline.map((t) => {
       const row: any = { ...t };
       available.forEach((s) => {
@@ -1189,15 +1479,72 @@ export default function Anomalies(): React.JSX.Element {
     return { shipsData: data, availableShips: available };
   }, [filteredMissions, dateTimeline]);
 
-  // Sync visible ships when availableShips changes
+  const { shipsMsuData, shipsMsuTotals } = useMemo(() => {
+    const map: Record<string, { metal: number; crystal: number; deuterium: number; totalMsu: number }> = {};
+    let totalMetal = 0;
+    let totalCrystal = 0;
+    let totalDeuterium = 0;
+    let totalMsu = 0;
+
+    filteredMissions.forEach((m) => {
+      const d = getMissionDate(m);
+      const key = toLocaleDateKey(d);
+      if (!map[key]) map[key] = { metal: 0, crystal: 0, deuterium: 0, totalMsu: 0 };
+
+      const addShips = (shipsObj: Record<string, number>) => {
+        Object.entries(shipsObj).forEach(([shipName, count]) => {
+          const cnt = Number(count) || 0;
+          if (cnt <= 0) return;
+          const norm = shipName.toLowerCase().trim();
+          const cost = SHIP_COST_MAP[norm];
+          const met = (cost?.metal || 0) * cnt;
+          const cry = (cost?.crystal || 0) * cnt;
+          const deu = (cost?.deuterium || 0) * cnt;
+          const msuUnit = SHIP_MSU_MAP[norm];
+          const msu = msuUnit !== undefined ? msuUnit * cnt : met + cry * 1.5 + deu * 3;
+          map[key].metal += met;
+          map[key].crystal += cry;
+          map[key].deuterium += deu;
+          map[key].totalMsu += msu;
+          totalMetal += met;
+          totalCrystal += cry;
+          totalDeuterium += deu;
+          totalMsu += msu;
+        });
+      };
+
+      const metrics = getUniqueMissionMetrics(m);
+      if (metrics.uniqueWaves.length > 0) {
+        metrics.uniqueWaves.forEach((w) => {
+          if (w.ships) addShips(w.ships);
+        });
+      } else if (((m.totalClaimedMsu || 0) > 0 || (m.totalClaimedLithium || 0) > 0) && m.cumulativeRewards?.ships) {
+        addShips(m.cumulativeRewards.ships);
+      }
+    });
+
+    const data = dateTimeline.map((t) => ({
+      ...t,
+      metal: map[t.date]?.metal || 0,
+      crystal: map[t.date]?.crystal || 0,
+      deuterium: map[t.date]?.deuterium || 0,
+      totalMsu: map[t.date]?.totalMsu || 0,
+    }));
+
+    return { shipsMsuData: data, shipsMsuTotals: { totalMetal, totalCrystal, totalDeuterium, totalMsu } };
+  }, [filteredMissions, dateTimeline]);
+
+  // Sync visible ships only for newly discovered ship types (never re-enable user-hidden series)
   useEffect(() => {
-    if (availableShips.length > 0) {
-      setVisibleShips((prev) => {
-        const next = new Set(prev);
-        availableShips.forEach((s) => next.add(s));
-        return next;
-      });
-    }
+    if (availableShips.length === 0) return;
+    const newlyFound = availableShips.filter((s) => !seenShipsRef.current.has(s));
+    if (newlyFound.length === 0) return;
+    newlyFound.forEach((s) => seenShipsRef.current.add(s));
+    setVisibleShips((prev) => {
+      const next = new Set(prev);
+      newlyFound.forEach((s) => next.add(s));
+      return next;
+    });
   }, [availableShips]);
 
   // 4. Lifeform XP Dataset
@@ -1214,7 +1561,7 @@ export default function Anomalies(): React.JSX.Element {
         metrics.uniqueWaves.forEach((w) => {
           xp += w.lifeformXp || 0;
         });
-      } else if (m.cumulativeRewards) {
+      } else if (((m.totalClaimedMsu || 0) > 0 || (m.totalClaimedLithium || 0) > 0) && m.cumulativeRewards) {
         xp += m.cumulativeRewards.lifeformXp || 0;
       }
       map[key].lifeformXp += xp;
@@ -1240,7 +1587,7 @@ export default function Anomalies(): React.JSX.Element {
         metrics.uniqueWaves.forEach((w) => {
           art += w.artifacts || 0;
         });
-      } else if (m.cumulativeRewards) {
+      } else if (((m.totalClaimedMsu || 0) > 0 || (m.totalClaimedLithium || 0) > 0) && m.cumulativeRewards) {
         art += m.cumulativeRewards.artifacts || 0;
       }
       map[key].artifacts += art;
@@ -1371,19 +1718,22 @@ export default function Anomalies(): React.JSX.Element {
       maxResults: scanMaxResults,
       filterMode: 'all',
       currentScanCost: currentMaxScanCost,
-      currentMaxLevel: totalIasLevels
+      currentMaxLevel: totalIasLevels,
+      economySpeed: ecoSpeed
     });
     const cutoffCombat = solveOptimalCutoffEStar(accountScannedAnomalies, {
       maxResults: scanMaxResults,
       filterMode: 'pvp_combat',
       currentScanCost: currentMaxScanCost,
-      currentMaxLevel: totalIasLevels
+      currentMaxLevel: totalIasLevels,
+      economySpeed: ecoSpeed
     });
     const cutoffDelivery = solveOptimalCutoffEStar(accountScannedAnomalies, {
       maxResults: scanMaxResults,
       filterMode: 'pvp_delivery',
       currentScanCost: currentMaxScanCost,
-      currentMaxLevel: totalIasLevels
+      currentMaxLevel: totalIasLevels,
+      economySpeed: ecoSpeed
     });
 
     const activeCutoff =
@@ -1394,18 +1744,20 @@ export default function Anomalies(): React.JSX.Element {
             maxResults: scanMaxResults,
             filterMode: 'pvp',
             currentScanCost: currentMaxScanCost,
-            currentMaxLevel: totalIasLevels
+            currentMaxLevel: totalIasLevels,
+            economySpeed: ecoSpeed
           })
         : cutoffAll;
 
     const maxResultsCurve = evaluateMaxResultsCurve(accountScannedAnomalies, scanMaxResults, liTotalPerHour, {
       filterMode: scanFilterMode,
       currentScanCost: currentMaxScanCost,
-      currentMaxLevel: totalIasLevels
+      currentMaxLevel: totalIasLevels,
+      economySpeed: ecoSpeed
     });
 
     const slotsEstimate = evaluateConcurrentSlotsNeeded(activeCutoff, scanActiveHours);
-    const normalizedRanking = aggregateNormalizedMissionTypes(accountScannedAnomalies, 5, 150).slice(0, 10);
+    const normalizedRanking = aggregateNormalizedMissionTypes(accountScannedAnomalies, 5, undefined, ecoSpeed).slice(0, 10);
 
     return {
       chartData,
@@ -1469,7 +1821,7 @@ export default function Anomalies(): React.JSX.Element {
         m.name?.toLowerCase().includes('rescue') ||
         m.name?.toLowerCase().includes('combat') ||
         m.name?.toLowerCase().includes('resource:');
-      const isPve = m.environment === 'pve' || m.name?.toLowerCase().includes('rescue');
+      const isPve = m.environment === 'pve';
 
       if (isPve && isCombat) pveCombatCount++;
       else if (!isPve && isCombat) pvpCombatCount++;
@@ -1497,7 +1849,7 @@ export default function Anomalies(): React.JSX.Element {
             });
           }
         });
-      } else if (m.cumulativeRewards) {
+      } else if (((m.totalClaimedMsu || 0) > 0 || (m.totalClaimedLithium || 0) > 0) && m.cumulativeRewards) {
         const clean = getRawWaveResources(
           m.cumulativeRewards.metal || 0,
           m.cumulativeRewards.crystal || 0,
@@ -1588,569 +1940,319 @@ export default function Anomalies(): React.JSX.Element {
     });
   };
 
+  const ongoingMissions = useMemo(() => {
+    return missions.filter((m) => !isMissionEffectivelyCompleted(m, nowSec));
+  }, [missions, nowSec]);
+
+  const eStarCutoff = scanAnalytics.activeCutoff.ready ? scanAnalytics.activeCutoff.eStar : null;
+
+  const sortedMissions = useMemo(() => {
+    const base = filterMinYield && eStarCutoff !== null
+      ? filteredMissions.filter((m) => getUniqueMissionMetrics(m).yieldRatio >= eStarCutoff)
+      : filteredMissions;
+
+    const copy = [...base];
+    copy.sort((a, b) => {
+      const ma = getUniqueMissionMetrics(a);
+      const mb = getUniqueMissionMetrics(b);
+      let va = 0;
+      let vb = 0;
+      switch (sortKey) {
+        case 'date':
+          va = toMs(a.createdAt || a.spawnedTimestamp);
+          vb = toMs(b.createdAt || b.spawnedTimestamp);
+          break;
+        case 'waves':
+          va = a.currentWave || ma.uniqueWaves.length || 0;
+          vb = b.currentWave || mb.uniqueWaves.length || 0;
+          break;
+        case 'gross':
+          va = ma.gross;
+          vb = mb.gross;
+          break;
+        case 'losses':
+          va = ma.losses;
+          vb = mb.losses;
+          break;
+        case 'net':
+          va = ma.net;
+          vb = mb.net;
+          break;
+        case 'lithium':
+          va = ma.netLithium;
+          vb = mb.netLithium;
+          break;
+        case 'yield':
+          va = ma.yieldRatio;
+          vb = mb.yieldRatio;
+          break;
+      }
+      return sortDir === 'asc' ? va - vb : vb - va;
+    });
+    return copy;
+  }, [filteredMissions, filterMinYield, eStarCutoff, sortKey, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedMissions.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedMissions = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return sortedMissions.slice(start, start + pageSize);
+  }, [sortedMissions, safePage, pageSize]);
+
+  const toggleSort = (key: typeof sortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortKey(key);
+      setSortDir('desc');
+    }
+  };
+
+  const handlePlanetSort = (col: typeof planetSortBy) => {
+    if (planetSortBy === col) {
+      setPlanetSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setPlanetSortBy(col);
+      setPlanetSortDir(col === 'coords' ? 'asc' : 'desc');
+    }
+  };
+
+  const sortedPlanets = useMemo(() => {
+    const copy = [...userPlanets];
+    const dir = planetSortDir === 'asc' ? 1 : -1;
+    if (planetSortBy === 'coords') {
+      return planetSortDir === 'asc' ? copy : copy.reverse();
+    }
+    if (planetSortBy === 'total') {
+      const sumAll = (p: any) => ANOMALY_BUILDINGS.reduce((s, b) => s + getPlanetAnomalyLevel(p, b.id), 0);
+      copy.sort((a, b) => (sumAll(a) - sumAll(b)) * dir);
+      return copy;
+    }
+    const techMap: Record<'scanner' | 'metal' | 'crystal' | 'deut' | 'lithium' | 'ships' | 'xpart' | 'convert', number> = {
+      scanner: 45,
+      metal: 4003,
+      crystal: 4004,
+      deut: 4006,
+      lithium: 4002,
+      ships: 4001,
+      xpart: 4005,
+      convert: 4007,
+    };
+    const tid = techMap[planetSortBy];
+    copy.sort((a, b) => (getPlanetAnomalyLevel(a, tid) - getPlanetAnomalyLevel(b, tid)) * dir);
+    return copy;
+  }, [userPlanets, planetSortBy, planetSortDir]);
+
+  const investmentBreakdown = useMemo(
+    () => calculateGameplayInvestments(userPlanets, conversionRates),
+    [userPlanets, conversionRates]
+  );
+
+  const activeTabMeta: Record<AnomalyTabId, { title: string; subtitle: string }> = {
+    overview: { title: 'Anomaly Types Breakdown', subtitle: 'Daily frequency across PvP and PvE missions (30 Days)' },
+    resources: { title: 'Resource Finds & MSU Yield', subtitle: 'Daily loot + harvested debris across all waves' },
+    ships: { title: 'Ships Salvaged', subtitle: 'Daily ships recovered from anomaly waves' },
+    ships_msu: { title: 'Ships Value (MSU)', subtitle: 'Daily metal, crystal, deuterium, and total MSU value of recovered ships' },
+    lifeform_xp: { title: 'Lifeform XP', subtitle: 'Daily lifeform experience gained from anomalies' },
+    artifacts: { title: 'Artifacts Recovered', subtitle: 'Daily artifacts recovered from anomaly missions' },
+    lithium: { title: 'Lithium Fuel Spent', subtitle: 'Daily lithium spent across missions' },
+    lithium_yield: { title: 'Fuel Efficiency & Yield', subtitle: 'Daily MSU return per Lithium invested' },
+    scan_costs: { title: 'Scan Costs & Optimal Cutoff (E*)', subtitle: 'Daily scan spend, E* threshold, and Scanner upgrade ROI' },
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', padding: '24px', height: '100%', overflowY: 'auto' }}>
-      {/* 1. Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div
-            style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '8px',
-              background: 'linear-gradient(135deg, rgba(234, 88, 12, 0.3) 0%, rgba(249, 115, 22, 0.1) 100%)',
-              border: '1px solid rgba(249, 115, 22, 0.4)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 0 15px rgba(249, 115, 22, 0.25)'
-            }}
+    <div className="anomalies-obsidian">
+      <div className="ao-inner">
+        {/* 1. Header */}
+      <header className="ao-header">
+        <div className="ao-title-group">
+          <h1>Project Orion Anomalies</h1>
+          <div className="ao-title-sub">
+            Anomaly dashboard, wave rewards balance sheet, and colony infrastructure.
+          </div>
+        </div>
+        <div className="ao-header-meta">
+          <div className="ao-meta-pill">
+            <span>Planets</span>
+            <strong className="mono">{userPlanets.length}</strong>
+          </div>
+          <div className="ao-meta-pill">
+            <span>Scanner</span>
+            <strong className="mono info">{empireTotals[45] || 0} lvl</strong>
+          </div>
+          {eStarCutoff !== null && (
+            <div className="ao-meta-pill">
+              <span>E* Cutoff</span>
+              <strong className="mono pos">{eStarCutoff.toFixed(1)}x</strong>
+            </div>
+          )}
+          <button
+            type="button"
+            className="ao-meta-pill ao-meta-pill-btn ao-meta-pill-exp"
+            onClick={() => setIsInvestmentModalOpen(true)}
+            title="Inspect Expedition & Orion MSU investment breakdown"
           >
-            <Sparkles size={22} color="#f97316" />
-          </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
-              Project Orion Anomalies
-            </h1>
-            <p style={{ margin: 0, fontSize: '0.85rem', color: '#94a3b8' }}>
-              Deep-space anomaly mission telemetry, wave combat casualties, and reward returns.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Top KPI Command Deck */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
-        {/* KPI 1: Missions Cleared */}
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: '10px',
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#94a3b8', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>
-            <span>Missions Cleared</span>
-            <Crosshair size={16} color="#38bdf8" />
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#f8fafc' }}>
-            {stats.completedCount} <span style={{ fontSize: '0.9rem', color: '#64748b', fontWeight: 600 }}>/ {stats.totalCount}</span>
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#38bdf8' }}>
-            {stats.completionRate.toFixed(1)}% Completion Rate
-          </div>
-        </div>
-
-        {/* KPI 2: Gross Value Won */}
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: '10px',
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#94a3b8', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>
-            <span>Gross Rewards Won</span>
-            <Award size={16} color="#facc15" />
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#facc15' }}>
-            +{formatNumber(stats.totalGrossMsu)} <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>MSU</span>
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-            Resources + Ship Fleets
-          </div>
-        </div>
-
-        {/* KPI 3: Fleet Casualties */}
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: '10px',
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#94a3b8', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>
-            <span>Fleet Casualties</span>
-            <ShieldAlert size={16} color="#f43f5e" />
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#f43f5e' }}>
-            {stats.totalLossesMsu > 0 ? `-${formatNumber(stats.totalLossesMsu)}` : '0'}{' '}
-            <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>MSU</span>
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-            Permanent Wave Losses
-          </div>
-        </div>
-
-        {/* KPI 4: Net Profit */}
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: '10px',
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#94a3b8', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>
-            <span>Net Profit</span>
-            <TrendingUp size={16} color="#34d399" />
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: stats.netProfitMsu >= 0 ? '#34d399' : '#f43f5e' }}>
-            {stats.netProfitMsu >= 0 ? '+' : ''}{formatNumber(stats.netProfitMsu)}{' '}
-            <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>MSU</span>
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-            Gross Won - Casualties
-          </div>
-        </div>
-
-        {/* KPI 5: Fuel Efficiency */}
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: '10px',
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#94a3b8', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>
-            <span>Fuel Efficiency</span>
-            <Sparkles size={16} color="#38bdf8" />
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#38bdf8' }}>
-            {stats.avgYield > 0 ? stats.avgYield.toFixed(1) + 'x' : '-'}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-            {formatNumber(stats.totalLithiumSpent)} Lithium invested
-            {stats.totalCashback > 0 && (
-              <span style={{ color: '#34d399', marginLeft: '6px', fontWeight: 700 }}>
-                (-{formatNumber(stats.totalCashback)} cashback · {stats.cashbackPct.toFixed(1)}%)
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Main Split View: Left (Table 50%) & Right (Graphs 50%) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '16px', alignItems: 'start', width: '100%' }}>
-        
-        {/* --- RIGHT COLUMN: Graphs with Vertical Tabs (Expeditions Architecture) --- */}
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: '10px',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'row',
-            minWidth: 0,
-            minHeight: '760px'
-          }}
-        >
-          {/* Vertical Tabs Sidebar */}
-          <div
-            style={{
-              width: '85px',
-              flexShrink: 0,
-              background: 'rgba(0, 0, 0, 0.35)',
-              borderRight: '1px solid rgba(255, 255, 255, 0.08)',
-              padding: '12px 6px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px'
-            }}
+            <span>Expedition Investments</span>
+            <strong className="mono">{formatNumber(investmentBreakdown.expeditionTotalMsu)} MSU</strong>
+          </button>
+          <button
+            type="button"
+            className="ao-meta-pill ao-meta-pill-btn ao-meta-pill-orion"
+            onClick={() => setIsInvestmentModalOpen(true)}
+            title="Inspect Expedition & Orion MSU investment breakdown"
           >
-            {ANOMALY_TABS.map((tab) => {
-              const isActive = (tab.id === 'lithium' && (activeGraphTab === 'lithium' && lithiumSubTab === 'spent')) ||
-                               (tab.id === 'lithium_yield' && ((activeGraphTab === 'lithium' && lithiumSubTab === 'yield') || activeGraphTab === 'lithium_yield')) ||
-                               (tab.id !== 'lithium' && tab.id !== 'lithium_yield' && activeGraphTab === tab.id);
-              const TabIcon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => {
-                    if (tab.id === 'lithium') {
-                      setActiveGraphTab('lithium');
-                      setLithiumSubTab('spent');
-                    } else if (tab.id === 'lithium_yield') {
-                      setActiveGraphTab('lithium_yield');
-                      setLithiumSubTab('yield');
-                    } else {
-                      setActiveGraphTab(tab.id);
-                    }
-                  }}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '10px 4px',
-                    borderRadius: '8px',
-                    background: isActive
-                      ? 'linear-gradient(135deg, rgba(234, 88, 12, 0.9) 0%, rgba(249, 115, 22, 0.9) 50%, rgba(251, 146, 60, 0.9) 100%)'
-                      : 'rgba(255, 255, 255, 0.03)',
-                    boxShadow: isActive ? '0 0 14px rgba(249, 115, 22, 0.45)' : 'none',
-                    border: isActive ? '1px solid rgba(251, 146, 60, 0.7)' : '1px solid rgba(255, 255, 255, 0.05)',
-                    color: isActive ? '#fff' : 'rgba(255, 255, 255, 0.6)',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                    fontSize: '0.7rem',
-                    fontWeight: isActive ? 800 : 500,
-                    textAlign: 'center',
-                    minHeight: '56px',
-                    gap: '4px'
-                  }}
-                >
-                  <TabIcon size={16} color={isActive ? '#fff' : 'rgba(255, 255, 255, 0.7)'} />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+            <span>Orion Investments</span>
+            <strong className="mono">{formatNumber(investmentBreakdown.orionTotalMsu)} MSU</strong>
+          </button>
+        </div>
+      </header>
 
-          {/* Active Graph Panel */}
-          <div style={{ flex: 1, minWidth: 0, padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '760px', overflowY: 'auto' }}>
-            
-            {/* 1. Tab: Overview */}
-            {/* 0. Tab: Info (Empire Intelligence for Anomaly Buildings) */}
-            {activeGraphTab === 'info' && (
-              <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '14px' }}>
-                {/* Header */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '8px',
-                      background: 'rgba(0, 242, 255, 0.1)',
-                      border: '1px solid rgba(0, 242, 255, 0.3)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}>
-                      <Info size={18} color="#00f2ff" />
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.02em' }}>
-                        Anomaly Infrastructure & Bonuses
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                        Planetary Anomaly Scanners and colony bonus facilities
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'rgba(0, 242, 255, 0.08)', border: '1px solid rgba(0, 242, 255, 0.25)', borderRadius: '6px', padding: '4px 10px' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#00f2ff' }}>
-                      {userPlanets.length} Planets
-                    </span>
-                  </div>
+      <main className="ao-main">
+        {/* 2. Hero Split Row */}
+        <section className="ao-hero-split">
+          {/* Left Stack: Ongoing Operations + Empire Bonus Summary */}
+          <div className="ao-left-stack">
+            {/* Ongoing Operations */}
+            <div className="ao-card">
+              <div className="ao-card-head">
+                <span className="ao-card-title">Ongoing Operations</span>
+                <span className="ao-live-badge">
+                  <span className="ao-live-dot" />
+                  {ongoingMissions.length} Active
+                </span>
+              </div>
+              {ongoingMissions.length === 0 ? (
+                <div className="mut" style={{ fontSize: "12px", padding: "8px 0" }}>
+                  No active anomaly missions right now.
                 </div>
-
-                {/* Empire Cumulative Totals (Bento Grid matching user's console table) */}
-                <div style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                  gap: '8px'
-                }}>
-                  {ANOMALY_BUILDINGS.map(b => {
-                    const totalLvl = empireTotals[b.id] || 0;
+              ) : (
+                <div className="ao-ongoing-list">
+                  {ongoingMissions.map((m) => {
+                    const metrics = getUniqueMissionMetrics(m);
+                    const totalW = Math.max(m.totalWaves || 1, metrics.uniqueWaves.length || 1);
+                    const curW = m.currentWave || metrics.uniqueWaves.length || 0;
+                    const remSec = m.despawnTimestamp ? m.despawnTimestamp - nowSec : 0;
+                    const cleanCoords = m.coords?.replace(/[\[\]]/g, "").trim();
                     return (
                       <div
-                        key={b.id}
-                        style={{
-                          background: 'rgba(0, 0, 0, 0.3)',
-                          border: `1px solid ${totalLvl > 0 ? b.color + '33' : 'rgba(255,255,255,0.06)'}`,
-                          borderRadius: '8px',
-                          padding: '8px 10px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px'
+                        key={m.id}
+                        className="ao-ongoing-item"
+                        onClick={() => {
+                          setExpandedMissionId(m.id);
+                          document.getElementById("ao-mission-ledger")?.scrollIntoView({ behavior: "smooth", block: "start" });
                         }}
                       >
-                        <img
-                          src={b.icon}
-                          alt={b.name}
-                          style={{
-                            width: '30px',
-                            height: '30px',
-                            borderRadius: '6px',
-                            objectFit: 'cover',
-                            border: `1px solid ${b.color}66`,
-                            flexShrink: 0,
-                            opacity: totalLvl > 0 ? 1 : 0.4
-                          }}
-                        />
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ fontSize: '0.66rem', color: '#94a3b8', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {b.shortName}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'baseline', gap: '5px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '0.88rem', fontWeight: 800, color: totalLvl > 0 ? b.color : '#64748b', whiteSpace: 'nowrap' }}>
-                              {b.id === 45
-                                ? `${totalLvl} lvl`
-                                : b.id === 4007
-                                ? `-${(totalLvl * 0.05).toFixed(2)}%`
-                                : `+${(totalLvl * 0.2).toFixed(1)}%`}
+                        <div className="ao-ongoing-top">
+                          <div className="ao-ongoing-name">
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {m.name || "Anomaly"}
                             </span>
-                            {b.type === 'bonus' && (
-                              <span style={{ fontSize: '0.66rem', color: '#64748b', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                                ({totalLvl} lvl)
-                              </span>
-                            )}
+                            {cleanCoords && <span className="coords">[{cleanCoords}]</span>}
                           </div>
+                          <span className="ao-ongoing-timer">
+                            {remSec > 0 ? formatRemainingDuration(remSec) : "Active"}
+                          </span>
+                        </div>
+                        <div className="ao-ongoing-bot">
+                          <div className="ao-wave-segs">
+                            {Array.from({ length: Math.min(totalW, 10) }).map((_, idx) => {
+                              const wNum = idx + 1;
+                              const cls = wNum < curW ? "done" : wNum === curW ? "now" : "";
+                              return <span key={wNum} className={`ao-wave-seg ${cls}`} />;
+                            })}
+                            <span className="mono mut" style={{ fontSize: "11px", marginLeft: "4px" }}>
+                              {curW}/{totalW}
+                            </span>
+                          </div>
+                          <span className={`mono ${metrics.net >= 0 ? "pos" : "neg"}`} style={{ fontSize: "11.5px", fontWeight: 700 }}>
+                            {metrics.net !== 0 ? `${metrics.net >= 0 ? "+" : ""}${formatNumber(metrics.net)}` : "En route"}
+                          </span>
                         </div>
                       </div>
                     );
                   })}
                 </div>
+              )}
+            </div>
 
-                {/* Colonies List Header & Container with shared scroll */}
-                <div style={{ overflowX: 'auto', width: '100%', paddingBottom: '4px' }}>
-                  <div style={{ minWidth: '662px' }}>
-                    {/* Colonies List Header */}
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      padding: '8px 16px',
-                      fontSize: '0.68rem',
-                      fontWeight: 800,
-                      color: '#64748b',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em'
-                    }}>
-                      <div style={{ width: '150px', flexShrink: 0 }}>Planet</div>
-                      <div style={{ width: '16px', flexShrink: 0 }} />
-                      <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>Scanner</div>
-                      <div style={{ width: '24px', flexShrink: 0 }} />
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
-                        <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>Metal</div>
-                        <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>Crystal</div>
-                        <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>Deut</div>
-                        <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>Lithium</div>
-                        <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>Ships</div>
-                        <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>XP / Art</div>
-                        <div style={{ width: '46px', textAlign: 'center', flexShrink: 0 }}>Convert</div>
+            {/* Empire Bonus Summary */}
+            <div className="ao-card">
+              <div className="ao-card-head">
+                <span className="ao-card-title">Empire Bonus Summary</span>
+                <span className="ao-card-sub">{userPlanets.length} colonies</span>
+              </div>
+              <div className="ao-bonus-grid">
+                {ANOMALY_BUILDINGS.map((b) => {
+                  const totalLvl = empireTotals[b.id] || 0;
+                  const valText = b.id === 45
+                    ? `${totalLvl} lvl`
+                    : b.id === 4007
+                    ? `-${(totalLvl * 0.05).toFixed(2)}%`
+                    : `+${(totalLvl * 0.2).toFixed(1)}%`;
+                  return (
+                    <div key={b.id} className="ao-bonus-tile" title={b.description}>
+                      <img
+                        src={b.icon}
+                        alt={b.shortName}
+                        className="ao-bonus-ico"
+                        style={{ opacity: totalLvl > 0 ? 1 : 0.45 }}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ao-bonus-lbl">{b.shortName}</div>
+                        <div className="ao-bonus-val" style={{ color: totalLvl > 0 ? b.color : "var(--oc-text-3)" }}>
+                          {valText}
+                          {b.type === "bonus" && <span className="ao-bonus-lvl">({totalLvl})</span>}
+                        </div>
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
-                    {/* Scrollable Colonies List */}
-                    <div style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '10px',
-                      overflowY: 'auto',
-                      maxHeight: '480px',
-                      paddingRight: '4px'
-                    }}>
-                      {userPlanets.length === 0 ? (
-                        <div style={{ padding: '30px', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
-                          No colony data synchronized yet. Visit your empire or facilities in OGame to synchronize.
-                        </div>
-                      ) : (
-                        userPlanets.map((p, idx) => {
-                          const iasLevel = getPlanetAnomalyLevel(p, 45);
-                          return (
-                            <motion.div
-                              key={p.id || p.coords || idx}
-                              initial={{ opacity: 0, y: 10 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{ delay: idx * 0.02 }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                background: 'rgba(12, 18, 28, 0.7)',
-                                borderRadius: '12px',
-                                border: '1px solid rgba(255, 255, 255, 0.08)',
-                                padding: '12px 16px',
-                                boxShadow: '0 4px 16px rgba(0,0,0,0.3)',
-                                position: 'relative',
-                                minHeight: '68px'
-                              }}
-                            >
-                              {/* Colony Identity */}
-                              <div style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '10px',
-                                width: '150px',
-                                flexShrink: 0,
-                                minWidth: 0
-                              }}>
-                                <div style={{ position: 'relative', flexShrink: 0 }}>
-                                  <img
-                                    src={p.imgUrl || '/icons/planets/dry-large.jpg'}
-                                    style={{
-                                      width: '46px',
-                                      height: '46px',
-                                      borderRadius: '8px',
-                                      border: `1.5px solid ${getLfColor(p.lifeformId)}`,
-                                      opacity: p.lifeformId ? 1 : 0.7,
-                                      objectFit: 'cover'
-                                    }}
-                                    alt=""
-                                  />
-                                  <div style={{
-                                    position: 'absolute',
-                                    bottom: '-4px',
-                                    right: '-4px',
-                                    background: '#000',
-                                    padding: '1px 4px',
-                                    borderRadius: '4px',
-                                    fontSize: '8px',
-                                    fontWeight: 900,
-                                    color: '#00f2ff',
-                                    border: '1px solid rgba(0,242,255,0.4)',
-                                    lineHeight: 1
-                                  }}>
-                                    {p.coords === '0:0:0' ? 'Unknown' : p.coords}
-                                  </div>
-                                </div>
-                                <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                  <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {p.name}
-                                  </div>
-                                  {p.lifeformId ? (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <img src={getLfIcon(p.lifeformId)} style={{ width: '12px', height: '12px', borderRadius: '2px' }} alt="" />
-                                      <span style={{ fontSize: '8px', color: getLfColor(p.lifeformId), fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                        {['Humans', 'Rock\'tal', 'Mechas', 'Kaelesh'][p.lifeformId - 1]}
-                                      </span>
-                                    </div>
-                                  ) : (
-                                    <span style={{ fontSize: '8px', color: '#64748b' }}>No Lifeform</span>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Spacer between Colony and Scanner */}
-                              <div style={{ width: '16px', flexShrink: 0 }} />
-
-                              {/* Scanner Tile */}
-                              <div
-                                style={{ width: '46px', height: '46px', position: 'relative', flexShrink: 0, cursor: 'pointer' }}
-                                onMouseEnter={(e) => {
-                                  setHoveredBuilding({
-                                    building: ANOMALY_BUILDINGS[0],
-                                    level: iasLevel,
-                                    planet: p,
-                                    rect: e.currentTarget.getBoundingClientRect()
-                                  });
-                                }}
-                                onMouseLeave={() => setHoveredBuilding(null)}
-                              >
-                                <img
-                                  src={ANOMALY_BUILDINGS[0].icon}
-                                  alt="Scanner"
-                                  style={{
-                                    width: '46px',
-                                    height: '46px',
-                                    borderRadius: '6px',
-                                    border: `1.5px solid ${iasLevel > 0 ? '#00f2ff88' : 'rgba(255,255,255,0.1)'}`,
-                                    objectFit: 'cover',
-                                    opacity: iasLevel > 0 ? 1 : 0.4,
-                                    filter: iasLevel > 0 ? 'none' : 'grayscale(0.5)'
-                                  }}
-                                />
-                                <div style={{
-                                  position: 'absolute',
-                                  bottom: '-2px',
-                                  right: '-2px',
-                                  background: iasLevel > 0 ? 'rgba(0,0,0,0.95)' : 'rgba(0,0,0,0.6)',
-                                  padding: '1px 5px',
-                                  borderRadius: '3px',
-                                  fontSize: '11px',
-                                  fontWeight: 1000,
-                                  color: iasLevel > 0 ? '#fff' : 'rgba(255,255,255,0.4)',
-                                  border: `1px solid ${iasLevel > 0 ? '#00f2ff' : 'rgba(255,255,255,0.15)'}`,
-                                  boxShadow: '0 2px 6px rgba(0,0,0,0.8)'
-                                }}>
-                                  {iasLevel}
-                                </div>
-                              </div>
-
-                              {/* Vertical Divider in 24px container */}
-                              <div style={{ width: '24px', display: 'flex', justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
-                                <div style={{ width: '1px', height: '36px', background: 'rgba(255,255,255,0.1)' }} />
-                              </div>
-
-                              {/* Bonus Facilities with gap: 12px */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
-                                {ANOMALY_BUILDINGS.slice(1).map(b => {
-                                  const lvl = getPlanetAnomalyLevel(p, b.id);
-                                  return (
-                                    <div
-                                      key={b.id}
-                                      style={{ width: '46px', height: '46px', position: 'relative', flexShrink: 0, cursor: 'pointer' }}
-                                      onMouseEnter={(e) => {
-                                        setHoveredBuilding({
-                                          building: b,
-                                          level: lvl,
-                                          planet: p,
-                                          rect: e.currentTarget.getBoundingClientRect()
-                                        });
-                                      }}
-                                      onMouseLeave={() => setHoveredBuilding(null)}
-                                    >
-                                      <img
-                                        src={b.icon}
-                                        alt={b.name}
-                                        style={{
-                                          width: '46px',
-                                          height: '46px',
-                                          borderRadius: '6px',
-                                          border: `1.5px solid ${lvl > 0 ? b.color + 'aa' : 'rgba(255,255,255,0.1)'}`,
-                                          objectFit: 'cover',
-                                          opacity: lvl > 0 ? 1 : 0.35,
-                                          filter: lvl > 0 ? 'none' : 'grayscale(0.6)'
-                                        }}
-                                      />
-                                      <div style={{
-                                        position: 'absolute',
-                                        bottom: '-2px',
-                                        right: '-2px',
-                                        background: lvl > 0 ? 'rgba(0,0,0,0.95)' : 'rgba(0,0,0,0.6)',
-                                        padding: '1px 5px',
-                                        borderRadius: '3px',
-                                        fontSize: '11px',
-                                        fontWeight: 1000,
-                                        color: lvl > 0 ? '#fff' : 'rgba(255,255,255,0.3)',
-                                        border: `1px solid ${lvl > 0 ? b.color : 'rgba(255,255,255,0.15)'}`,
-                                        boxShadow: '0 2px 6px rgba(0,0,0,0.8)'
-                                      }}>
-                                        {lvl}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </motion.div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
+          {/* Right Column: Unified 8-Tab Chart Sheet */}
+          <div className="ao-card ao-chart-sheet">
+            <div className="ao-chart-head">
+              <div>
+                <div className="ao-card-title" style={{ fontSize: "14px" }}>
+                  {activeTabMeta[activeGraphTab].title}
+                </div>
+                <div className="ao-card-sub" style={{ marginTop: "2px" }}>
+                  {activeTabMeta[activeGraphTab].subtitle}
                 </div>
               </div>
-            )}
+              <div className="ao-chart-tabs">
+                {ANOMALY_TABS.map((tab) => {
+                  const isActive =
+                    (tab.id === "lithium" && activeGraphTab === "lithium" && lithiumSubTab === "spent") ||
+                    (tab.id === "lithium_yield" && ((activeGraphTab === "lithium" && lithiumSubTab === "yield") || activeGraphTab === "lithium_yield")) ||
+                    (tab.id !== "lithium" && tab.id !== "lithium_yield" && activeGraphTab === tab.id);
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={`ao-chart-tab ${isActive ? "active" : ""}`}
+                      onClick={() => {
+                        if (tab.id === "lithium") {
+                          setActiveGraphTab("lithium");
+                          setLithiumSubTab("spent");
+                        } else if (tab.id === "lithium_yield") {
+                          setActiveGraphTab("lithium_yield");
+                          setLithiumSubTab("yield");
+                        } else {
+                          setActiveGraphTab(tab.id);
+                        }
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
+            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "12px" }}>
             {activeGraphTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -2359,7 +2461,7 @@ export default function Anomalies(): React.JSX.Element {
                             return (
                               <Area
                                 key={shipName}
-                                name={shipName}
+                                name={formatShipTitle(shipName)}
                                 type="monotone"
                                 dataKey={shipName}
                                 stackId="1"
@@ -2382,10 +2484,11 @@ export default function Anomalies(): React.JSX.Element {
                   </div>
 
                   {/* Legends & Toggles */}
-                  <div style={{ width: '145px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '420px', overflowY: 'auto' }}>
+                  <div style={{ width: '170px', display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '420px', overflowY: 'auto' }}>
                     {availableShips.map((shipName, idx) => {
                       const clr = getShipColor(shipName, idx);
                       const isVis = visibleShips.has(shipName);
+                      const titleName = formatShipTitle(shipName);
                       return (
                         <div
                           key={shipName}
@@ -2393,8 +2496,8 @@ export default function Anomalies(): React.JSX.Element {
                           style={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '8px',
-                            padding: '6px 8px',
+                            gap: '7px',
+                            padding: '4px 8px',
                             borderRadius: '6px',
                             cursor: 'pointer',
                             background: isVis ? 'rgba(255,255,255,0.06)' : 'transparent',
@@ -2403,9 +2506,14 @@ export default function Anomalies(): React.JSX.Element {
                             userSelect: 'none'
                           }}
                         >
-                          <div style={{ width: '9px', height: '9px', borderRadius: '2px', background: clr, opacity: isVis ? 1 : 0.3, flexShrink: 0 }} />
-                          <span style={{ fontSize: '0.7rem', color: isVis ? '#fff' : 'rgba(255,255,255,0.3)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {shipName}
+                          <div style={{ width: '8px', height: '8px', borderRadius: '2px', background: clr, opacity: isVis ? 1 : 0.3, flexShrink: 0 }} />
+                          <img
+                            src={getShipIconUrl(shipName)}
+                            alt={titleName}
+                            style={{ width: '15px', height: '15px', borderRadius: '3px', objectFit: 'cover', flexShrink: 0, opacity: isVis ? 1 : 0.35 }}
+                          />
+                          <span style={{ fontSize: '0.68rem', lineHeight: 1.15, color: isVis ? '#fff' : 'rgba(255,255,255,0.3)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {titleName}
                           </span>
                         </div>
                       );
@@ -2425,7 +2533,100 @@ export default function Anomalies(): React.JSX.Element {
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(56,189,248,0.25)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
                     <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Top Ship Class</div>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>{graphSummaries.topShip}</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>{formatShipTitle(graphSummaries.topShip)}</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 3b. Tab: Ships MSU */}
+            {activeGraphTab === 'ships_msu' && (
+              <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Layers size={18} color="#facc15" />
+                    <span style={{ fontSize: '0.92rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.02em' }}>
+                      Ships Resource &amp; MSU Breakdown
+                    </span>
+                  </div>
+                  <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                    Daily Metal, Crystal, Deuterium &amp; Resource Units (MSU) (30 Days)
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', flex: 1, gap: '14px', minHeight: '380px' }}>
+                  <div style={{ flex: 1, minWidth: 0, minHeight: '380px' }}>
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0} debounce={50}>
+                      <AreaChart data={shipsMsuData}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
+                        <XAxis dataKey="displayDate" axisLine={false} tickLine={false} tick={{ fill: 'rgba(255,255,255,0.5)', fontSize: 10 }} dy={8} minTickGap={25} />
+                        <YAxis axisLine={false} tickLine={false} tick={{ fill: 'rgba(255,255,255,0.5)', fontSize: 11 }} tickFormatter={formatYAxis} width={50} />
+                        <Tooltip content={<CustomTooltip />} cursor={{ stroke: 'rgba(255,255,255,0.2)', strokeWidth: 1 }} />
+                        <Area name="Metal" type="monotone" dataKey="metal" stroke="#E6953C" fill="#E6953C" fillOpacity={visibleShipsMsu.has('metal') ? 0.22 : 0} strokeOpacity={visibleShipsMsu.has('metal') ? 1 : 0} strokeWidth={2} hide={!visibleShipsMsu.has('metal')} />
+                        <Area name="Crystal" type="monotone" dataKey="crystal" stroke="#38bdf8" fill="#38bdf8" fillOpacity={visibleShipsMsu.has('crystal') ? 0.22 : 0} strokeOpacity={visibleShipsMsu.has('crystal') ? 1 : 0} strokeWidth={2} hide={!visibleShipsMsu.has('crystal')} />
+                        <Area name="Deuterium" type="monotone" dataKey="deuterium" stroke="#34d399" fill="#34d399" fillOpacity={visibleShipsMsu.has('deuterium') ? 0.22 : 0} strokeOpacity={visibleShipsMsu.has('deuterium') ? 1 : 0} strokeWidth={2} hide={!visibleShipsMsu.has('deuterium')} />
+                        <Area name="Resource Units (MSU)" type="monotone" dataKey="totalMsu" stroke="#facc15" fill="#facc15" fillOpacity={visibleShipsMsu.has('totalMsu') ? 0.12 : 0} strokeOpacity={visibleShipsMsu.has('totalMsu') ? 1 : 0} strokeWidth={2.5} hide={!visibleShipsMsu.has('totalMsu')} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  {/* Right-side Legend & Toggles */}
+                  <div style={{ width: '170px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {[
+                      { id: 'metal', label: 'Metal', color: '#E6953C' },
+                      { id: 'crystal', label: 'Crystal', color: '#38bdf8' },
+                      { id: 'deuterium', label: 'Deuterium', color: '#34d399' },
+                      { id: 'totalMsu', label: 'Resource Units (MSU)', color: '#facc15' },
+                    ].map((item) => {
+                      const isVis = visibleShipsMsu.has(item.id);
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => setVisibleShipsMsu((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.id)) next.delete(item.id);
+                            else next.add(item.id);
+                            return next;
+                          })}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '6px 8px',
+                            borderRadius: '6px',
+                            cursor: 'pointer',
+                            background: isVis ? 'rgba(255,255,255,0.06)' : 'transparent',
+                            border: '1px solid rgba(255,255,255,0.06)',
+                            transition: 'all 0.2s',
+                            userSelect: 'none'
+                          }}
+                        >
+                          <div style={{ width: '9px', height: '9px', borderRadius: '2px', background: item.color, opacity: isVis ? 1 : 0.3, flexShrink: 0 }} />
+                          <span style={{ fontSize: '0.7rem', color: isVis ? '#fff' : 'rgba(255,255,255,0.3)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {item.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginTop: 'auto' }}>
+                  <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(230,149,60,0.28)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Metal</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#E6953C' }}>+{formatNumber(shipsMsuTotals.totalMetal)}</div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(56,189,248,0.28)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Crystal</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>+{formatNumber(shipsMsuTotals.totalCrystal)}</div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(52,211,153,0.28)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Deuterium</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#34d399' }}>+{formatNumber(shipsMsuTotals.totalDeuterium)}</div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(250,204,21,0.3)', borderRadius: '6px', padding: '8px 10px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Total MSU</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#facc15' }}>+{formatNumber(shipsMsuTotals.totalMsu)}</div>
                   </div>
                 </div>
               </div>
@@ -3090,942 +3291,949 @@ export default function Anomalies(): React.JSX.Element {
                 )}
               </div>
             )}
-
           </div>
         </div>
+        </section>
 
-        {/* --- LEFT COLUMN: Filters + Ledger Table --- */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
-          {/* Filters Bar */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              background: 'rgba(15, 23, 42, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: '10px',
-              padding: '10px 14px',
-              flexWrap: 'wrap',
-              gap: '10px'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              {/* Category Filter */}
-              <div style={{ display: 'flex', background: 'rgba(0, 0, 0, 0.4)', borderRadius: '6px', padding: '2px' }}>
-                {(['all', 'combat', 'delivery'] as const).map((cat) => (
-                  <button
-                    key={cat}
-                    onClick={() => setFilterCategory(cat)}
-                    style={{
-                      background: filterCategory === cat ? 'rgba(56, 189, 248, 0.2)' : 'transparent',
-                      border: filterCategory === cat ? '1px solid rgba(56, 189, 248, 0.5)' : '1px solid transparent',
-                      borderRadius: '4px',
-                      color: filterCategory === cat ? '#38bdf8' : '#94a3b8',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      padding: '3px 8px',
-                      cursor: 'pointer',
-                      textTransform: 'capitalize'
-                    }}
-                  >
-                    {cat === 'all' ? 'All Types' : cat}
-                  </button>
-                ))}
-              </div>
-
-              {/* Environment Filter */}
-              <div style={{ display: 'flex', background: 'rgba(0, 0, 0, 0.4)', borderRadius: '6px', padding: '2px' }}>
-                {(['all', 'pvp', 'pve'] as const).map((env) => (
-                  <button
-                    key={env}
-                    onClick={() => setFilterEnvironment(env)}
-                    style={{
-                      background: filterEnvironment === env ? 'rgba(249, 115, 22, 0.2)' : 'transparent',
-                      border: filterEnvironment === env ? '1px solid rgba(249, 115, 22, 0.5)' : '1px solid transparent',
-                      borderRadius: '4px',
-                      color: filterEnvironment === env ? '#fb923c' : '#94a3b8',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      padding: '3px 8px',
-                      cursor: 'pointer',
-                      textTransform: 'uppercase'
-                    }}
-                  >
-                    {env === 'all' ? 'All Modes' : env}
-                  </button>
-                ))}
-              </div>
-
-              {/* Status Filter */}
-              <div style={{ display: 'flex', background: 'rgba(0, 0, 0, 0.4)', borderRadius: '6px', padding: '2px' }}>
-                {(['all', 'completed', 'in_progress'] as const).map((st) => (
-                  <button
-                    key={st}
-                    onClick={() => setFilterStatus(st)}
-                    style={{
-                      background: filterStatus === st ? (st === 'in_progress' ? 'rgba(64, 224, 208, 0.2)' : 'rgba(52, 211, 153, 0.2)') : 'transparent',
-                      border: filterStatus === st ? (st === 'in_progress' ? '1px solid rgba(64, 224, 208, 0.5)' : '1px solid rgba(52, 211, 153, 0.5)') : '1px solid transparent',
-                      borderRadius: '4px',
-                      color: filterStatus === st ? (st === 'in_progress' ? '#40e0d0' : '#34d399') : '#94a3b8',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      padding: '3px 8px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {st === 'all' ? 'All Status' : st === 'completed' ? 'Done' : 'Ongoing'}
-                  </button>
-                ))}
-              </div>
+        {/* 3. Full-Width Mission Ledger (Clean Table) */}
+        <section id="ao-mission-ledger" className="ledger-section">
+          <div className="ledger-bar">
+            <div className="ledger-title">
+              <h2>Missions</h2>
+              <span className="ledger-count">
+                {sortedMissions.length} ·{" "}
+                <span className={stats.netProfitMsu >= 0 ? "pos" : "neg"}>
+                  {stats.netProfitMsu >= 0 ? "+" : ""}{formatNumber(stats.netProfitMsu)}
+                </span>
+              </span>
             </div>
 
-            {/* Search */}
-            <input
-              type="text"
-              placeholder="Search missions..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                background: 'rgba(0, 0, 0, 0.35)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                borderRadius: '6px',
-                color: '#f8fafc',
-                fontSize: '0.75rem',
-                padding: '5px 10px',
-                outline: 'none',
-                width: '160px'
-              }}
-            />
+            <div className="ledger-controls">
+              <div className="seg-ctrl" role="group" aria-label="Mission type">
+                {(["all", "combat", "delivery"] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={filterCategory === cat ? "active" : ""}
+                    onClick={() => setFilterCategory(cat)}
+                  >
+                    {cat === "all" ? "All" : cat === "combat" ? "Combat" : "Delivery"}
+                  </button>
+                ))}
+              </div>
+
+              <div className="seg-ctrl" role="group" aria-label="Environment">
+                {(["all", "pvp", "pve"] as const).map((env) => (
+                  <button
+                    key={env}
+                    type="button"
+                    className={filterEnvironment === env ? "active" : ""}
+                    onClick={() => setFilterEnvironment(env)}
+                  >
+                    {env === "all" ? "Any" : env.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+
+              <div className="seg-ctrl" role="group" aria-label="Status">
+                {(["all", "in_progress", "completed"] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={filterStatus === st ? "active" : ""}
+                    onClick={() => setFilterStatus(st)}
+                  >
+                    {st === "all" ? "All Status" : st === "in_progress" ? "Ongoing" : "Done"}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                className={`ep-filter-btn ${filterMinYield ? "active" : ""}`}
+                disabled={eStarCutoff === null}
+                title={eStarCutoff !== null ? `Filter missions meeting E* cutoff (${eStarCutoff.toFixed(1)}x)` : "Scan more anomalies to unlock E* cutoff"}
+                onClick={() => setFilterMinYield((v) => !v)}
+              >
+                E*+
+              </button>
+
+              <div className="seg-ctrl" role="group" aria-label="Rows per page">
+                {([10, 25, 50] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    className={pageSize === sz ? "active" : ""}
+                    onClick={() => setPageSize(sz)}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+
+              <input
+                type="text"
+                className="search-input"
+                placeholder="Search or coords..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
           </div>
 
-          {/* Table Card */}
-          <div
-            style={{
-              background: 'rgba(15, 23, 42, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: '10px',
-              overflow: 'hidden'
-            }}
-          >
-            <div style={{ overflowX: 'auto', maxHeight: '720px', overflowY: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
-                <thead>
-                  <tr style={{ background: 'rgba(0, 0, 0, 0.4)', color: '#94a3b8', borderBottom: '1px solid rgba(255, 255, 255, 0.08)', position: 'sticky', top: 0, zIndex: 5 }}>
-                    <th style={{ padding: '10px 6px', width: '36px', fontWeight: 700, textAlign: 'center' }} title="Status" aria-label="Status"></th>
-                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>DATE</th>
-                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>TARGET</th>
-                    <th style={{ padding: '10px 8px', fontWeight: 700, textAlign: 'center' }}>LEVEL</th>
-                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>TYPE</th>
-                    <th style={{ padding: '10px 8px', fontWeight: 700 }}>WAVES</th>
-                    <th style={{ padding: '10px 8px', fontWeight: 700, textAlign: 'right' }}>NET PROFIT</th>
-                    <th style={{ padding: '10px 8px', fontWeight: 700, textAlign: 'right' }}>LITHIUM</th>
-                    <th style={{ padding: '10px 10px 10px 8px', fontWeight: 700, textAlign: 'right' }}>YIELD</th>
+          <div className="clean-table-wrap">
+            <table className="clean-table">
+              <thead>
+                <tr>
+                  <th style={{ width: "28px" }} />
+                  <th
+                    className={`sortable ${sortKey === "date" ? "sort-active" : ""}`}
+                    onClick={() => toggleSort("date")}
+                  >
+                    Mission {sortKey === "date" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+                  </th>
+                  <th>Loot</th>
+                  <th
+                    className={`r sortable ${sortKey === "waves" ? "sort-active" : ""}`}
+                    onClick={() => toggleSort("waves")}
+                  >
+                    Waves {sortKey === "waves" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+                  </th>
+                  <th
+                    className={`r sortable ${sortKey === "gross" ? "sort-active" : ""}`}
+                    onClick={() => toggleSort("gross")}
+                  >
+                    Loot MSU {sortKey === "gross" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+                  </th>
+                  <th
+                    className={`r sortable ${sortKey === "losses" ? "sort-active" : ""}`}
+                    onClick={() => toggleSort("losses")}
+                  >
+                    Losses {sortKey === "losses" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+                  </th>
+                  <th
+                    className={`r sortable ${sortKey === "net" ? "sort-active" : ""}`}
+                    onClick={() => toggleSort("net")}
+                  >
+                    Profit {sortKey === "net" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+                  </th>
+                  <th
+                    className={`r sortable ${sortKey === "lithium" ? "sort-active" : ""}`}
+                    onClick={() => toggleSort("lithium")}
+                  >
+                    <img className="li-ico" src="/icons/misc/lithium-large.png" alt="Lithium" style={{ marginRight: "4px" }} />
+                    Lithium {sortKey === "lithium" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+                  </th>
+                  <th
+                    className={`r sortable ${sortKey === "yield" ? "sort-active" : ""}`}
+                    onClick={() => toggleSort("yield")}
+                  >
+                    Yield {sortKey === "yield" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedMissions.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} style={{ padding: "36px", textAlign: "center", color: "var(--oc-text-3)" }}>
+                      No anomaly mission telemetry recorded for this filter.
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {filteredMissions.length === 0 ? (
-                    <tr>
-                      <td colSpan={9} style={{ padding: '36px', textAlign: 'center', color: '#64748b' }}>
-                        No anomaly mission telemetry recorded yet. Visit the in-game Missions tab to log active anomalies!
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredMissions.map((m) => {
-                      const metrics = getUniqueMissionMetrics(m);
-                      const net = metrics.net;
-                      const yieldVal = metrics.yieldRatio;
-                      const isCompleted = isMissionEffectivelyCompleted(m, nowSec);
+                ) : (
+                  paginatedMissions.map((m) => {
+                    const metrics = getUniqueMissionMetrics(m);
+                    const isExpanded = expandedMissionId === m.id;
+                    const isCompleted = isMissionEffectivelyCompleted(m, nowSec);
+                    const isPve = m.environment === "pve";
+                    const isCombat =
+                      m.category === "combat" ||
+                      (m.fleetLossesMsu || 0) > 0 ||
+                      (m.combatReportIds && m.combatReportIds.length > 0) ||
+                      m.name?.toLowerCase().includes("rescue") ||
+                      m.name?.toLowerCase().includes("combat") ||
+                      m.name?.toLowerCase().includes("resource:");
+                    const cleanTargetCoords = m.coords?.replace(/[\[\]]/g, "").trim();
+                    const remSec = m.despawnTimestamp ? m.despawnTimestamp - nowSec : 0;
+                    const isDefeat = metrics.gross <= 0 && metrics.losses > 0;
+                    const dotClass = !isCompleted ? "live" : isDefeat ? "defeat" : "done";
 
-                      const isPve = m.environment === 'pve' || m.name?.toLowerCase().includes('rescue');
-                      const isCombat = m.category === 'combat' ||
-                                       (m.fleetLossesMsu || 0) > 0 ||
-                                       (m.combatReportIds && m.combatReportIds.length > 0) ||
-                                       m.name?.toLowerCase().includes('rescue') ||
-                                       m.name?.toLowerCase().includes('combat') ||
-                                       m.name?.toLowerCase().includes('resource:');
+                    const shipsMsu = Object.entries(metrics.ships || {}).reduce((acc, [s, c]) => {
+                      const unit = SHIP_MSU_MAP[s] || SHIP_MSU_MAP[s.toLowerCase()] || 0;
+                      return acc + c * unit;
+                    }, 0);
+                    const mixDenom = Math.max(1, metrics.metal + metrics.crystal * 1.5 + metrics.deuterium * 3 + shipsMsu);
+                    const pctMetal = (metrics.metal / mixDenom) * 100;
+                    const pctCrystal = ((metrics.crystal * 1.5) / mixDenom) * 100;
+                    const pctDeut = ((metrics.deuterium * 3) / mixDenom) * 100;
+                    const pctShips = (shipsMsu / mixDenom) * 100;
 
-                      const cleanTargetCoords = m.coords?.replace(/[\[\]]/g, '').trim();
+                    const totalShipsCount = Object.values(metrics.ships || {}).reduce((s, v) => s + v, 0);
+                    const totalWavesCount = Math.max(m.totalWaves || 1, metrics.uniqueWaves.length || 1);
+                    const curWavesCount = m.currentWave || metrics.uniqueWaves.length || 0;
+                    const scanDurationSec = !isCompleted ? findMatchingScanDurationSec(m, accountScannedAnomalies) : null;
+                    const progressPct = getMissionProgressPct(m, nowSec, isCompleted, scanDurationSec);
+                    const beatsEStar = eStarCutoff !== null && metrics.yieldRatio >= eStarCutoff;
 
-                      return (
+                    const { byWave, unmatched } = isExpanded
+                      ? matchCombatsToWaves(metrics.uniqueWaves, linkedCombats, m.waveArrivalTimes)
+                      : { byWave: new Map<number, CombatReport[]>(), unmatched: [] as CombatReport[] };
+
+                    const totalEnemyKilledMsu = isExpanded
+                      ? linkedCombats.reduce((sum, c) => sum + (c ? getCombatPlayerAndEnemyLosses(c).enemyDestroyedMsu : 0), 0)
+                      : 0;
+
+                    return (
+                      <React.Fragment key={m.id}>
                         <tr
-                          key={m.id}
-                          style={{
-                            borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
-                            transition: 'all 0.15s ease',
-                            opacity: isCompleted ? 0.55 : 1,
-                            background: isCompleted ? 'rgba(16, 185, 129, 0.03)' : 'rgba(251, 191, 36, 0.08)',
-                            boxShadow: isCompleted ? 'none' : 'inset 3px 0 0 #fbbf24',
-                            cursor: 'pointer'
-                          }}
-                          onClick={() => setSelectedMission(m)}
-                          onMouseEnter={(e) => { e.currentTarget.style.background = isCompleted ? 'rgba(16, 185, 129, 0.08)' : 'rgba(251, 191, 36, 0.15)'; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.background = isCompleted ? 'rgba(16, 185, 129, 0.03)' : 'rgba(251, 191, 36, 0.08)'; }}
+                          className={`m-row ${isExpanded ? "expanded" : ""}`}
+                          onClick={() => setExpandedMissionId(isExpanded ? null : m.id)}
                         >
-                          {/* Status */}
-                          <td style={{ padding: '10px 6px', width: '36px', textAlign: 'center' }}>
-                            <span
-                              aria-label={isCompleted ? 'Completed' : 'Ongoing'}
-                              onMouseEnter={(e) => setHoveredStatus({ mission: m, rect: e.currentTarget.getBoundingClientRect() })}
-                              onMouseLeave={() => setHoveredStatus(null)}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                width: '24px',
-                                height: '24px',
-                                borderRadius: '6px',
-                                background: isCompleted ? 'rgba(52, 211, 153, 0.12)' : 'rgba(251, 191, 36, 0.16)',
-                                color: isCompleted ? '#34d399' : '#fbbf24',
-                                border: `1px solid ${isCompleted ? 'rgba(52, 211, 153, 0.28)' : 'rgba(251, 191, 36, 0.42)'}`,
-                                boxShadow: isCompleted ? 'none' : '0 0 8px rgba(251, 191, 36, 0.22)'
-                              }}
-                            >
-                              {isCompleted ? <CheckCircle2 size={14} strokeWidth={2.4} /> : <Hourglass size={13} strokeWidth={2.4} />}
-                            </span>
+                          <td className="chev-cell">
+                            <span className="chev-icon">›</span>
                           </td>
-
-                          {/* Date */}
-                          <td style={{ padding: '10px 8px', color: '#94a3b8' }}>
-                            {formatDate(m.createdAt || m.spawnedTimestamp)}
-                          </td>
-
-                          {/* Target Anomaly */}
-                          <td style={{ padding: '10px 8px' }}>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                              {/* Destination Anomaly */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                <img
-                                  src="https://gf2.geo.gfsrv.net/cdn44/7ef2d95e5a8c85f029967869e8ac5b.png"
-                                  alt="Anomaly"
-                                  title={`${m.name || 'Anomaly'} [${cleanTargetCoords || ''}] (${isPve ? 'PvE' : 'PvP'})`}
-                                  style={{
-                                    width: '20px',
-                                    height: '20px',
-                                    objectFit: 'contain',
-                                    flexShrink: 0,
-                                    filter: isPve
-                                      ? 'none'
-                                      : 'sepia(1) saturate(700%) hue-rotate(-25deg) brightness(1.05)'
-                                  }}
-                                />
-                                <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-                                  <span style={{ fontWeight: 700, color: '#f8fafc', fontSize: '0.78rem' }}>
-                                    {m.name || 'Anomaly'}
-                                  </span>
-                                  {cleanTargetCoords && (
-                                    <span style={{ fontSize: '0.68rem', color: '#38bdf8' }}>
-                                      [{cleanTargetCoords}]
-                                    </span>
+                          <td className={!isCompleted ? "m-live-cell" : undefined}>
+                            {!isCompleted && (
+                              <span className="m-live-particles" aria-hidden="true">
+                                {Array.from({ length: LIVE_PARTICLE_COUNT }).map((_, i) => (
+                                  <span key={i} className={`m-p m-p-${i + 1}`} />
+                                ))}
+                              </span>
+                            )}
+                            <div className="m-cell">
+                              <img
+                                className={`anom-ico ${isPve ? "pve" : "pvp"}`}
+                                src="/icons/misc/anomaly-medium.png"
+                                alt={isPve ? "PvE" : "PvP"}
+                              />
+                              {dotClass === "done" ? (
+                                <Check size={13} strokeWidth={2.75} className="s-status-ico done" />
+                              ) : dotClass === "live" ? (
+                                <Hourglass size={13} strokeWidth={2.2} className="s-status-ico live" />
+                              ) : (
+                                <span className={`s-dot ${dotClass}`} />
+                              )}
+                              <div>
+                                <div className="m-name">{m.name || "Anomaly"}</div>
+                                <div className="m-meta">
+                                  {cleanTargetCoords ? `${cleanTargetCoords} · ` : ""}
+                                  {m.level > 0 ? `Lv ${m.level} · ` : ""}
+                                  {isPve ? "PvE" : "PvP"} {isCombat ? "Combat" : "Delivery"} ·{" "}
+                                  {!isCompleted && remSec > 0 ? (
+                                    <span className="live-time">{formatRemainingDuration(remSec)} left</span>
+                                  ) : (
+                                    formatDate(m.createdAt || m.spawnedTimestamp)
                                   )}
                                 </div>
                               </div>
                             </div>
                           </td>
-
-                          {/* Mission Level */}
-                          <td style={{ padding: '10px 8px', textAlign: 'center' }}>
-                            {m.level > 0 ? (
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 800,
-                                  padding: '2px 6px',
-                                  borderRadius: '4px',
-                                  ...getLevelBadgeStyle(m.level)
-                                }}
-                              >
-                                Lv {m.level}
-                              </span>
-                            ) : (
-                              <span style={{ color: '#64748b', fontSize: '0.72rem' }}>-</span>
-                            )}
-                          </td>
-
-                          {/* Type Badges */}
-                          <td style={{ padding: '10px 8px' }}>
-                            <div style={{ display: 'flex', gap: '3px' }}>
-                              <span
-                                style={{
-                                  fontSize: '0.65rem',
-                                  fontWeight: 800,
-                                  padding: '1px 5px',
-                                  borderRadius: '3px',
-                                  background: isPve ? 'rgba(56, 189, 248, 0.15)' : 'rgba(244, 63, 94, 0.15)',
-                                  color: isPve ? '#38bdf8' : '#f43f5e',
-                                  border: isPve ? '1px solid rgba(56, 189, 248, 0.3)' : '1px solid rgba(244, 63, 94, 0.3)',
-                                  textTransform: 'uppercase'
-                                }}
-                              >
-                                {isPve ? 'PvE' : 'PvP'}
-                              </span>
-                              <span
-                                style={{
-                                  fontSize: '0.65rem',
-                                  fontWeight: 700,
-                                  padding: '1px 5px',
-                                  borderRadius: '3px',
-                                  background: isCombat ? 'rgba(234, 88, 12, 0.15)' : 'rgba(52, 211, 153, 0.15)',
-                                  color: isCombat ? '#fb923c' : '#34d399',
-                                  border: isCombat ? '1px solid rgba(234, 88, 12, 0.3)' : '1px solid rgba(52, 211, 153, 0.3)',
-                                  textTransform: 'capitalize'
-                                }}
-                              >
-                                {isCombat ? 'Combat' : 'Delivery'}
-                              </span>
+                          <td className="mix-cell">
+                            <div className="mix-bar">
+                              {pctMetal > 0 && <span style={{ width: `${pctMetal}%`, background: "var(--oc-metal)" }} />}
+                              {pctCrystal > 0 && <span style={{ width: `${pctCrystal}%`, background: "var(--oc-crystal)" }} />}
+                              {pctDeut > 0 && <span style={{ width: `${pctDeut}%`, background: "var(--oc-deut)" }} />}
+                              {pctShips > 0 && <span style={{ width: `${pctShips}%`, background: "var(--oc-ships)" }} />}
+                            </div>
+                            <div className="mix-sub">
+                              {metrics.lifeformXp > 0 || metrics.artifacts > 0 ? (
+                                <>
+                                  {metrics.lifeformXp > 0 && (
+                                    <span className="xp-c">+{formatNumber(metrics.lifeformXp)} XP</span>
+                                  )}
+                                  {metrics.lifeformXp > 0 && metrics.artifacts > 0 && " · "}
+                                  {metrics.artifacts > 0 && (
+                                    <span className="ships-c">+{formatNumber(metrics.artifacts)} Art</span>
+                                  )}
+                                </>
+                              ) : isDefeat ? (
+                                <span className="neg">Defeat</span>
+                              ) : metrics.gross === 0 && !isCompleted ? (
+                                "In transit"
+                              ) : metrics.metal > 0 && metrics.crystal === 0 && metrics.deuterium === 0 && totalShipsCount === 0 ? (
+                                "Metal only"
+                              ) : metrics.crystal > 0 && metrics.metal === 0 && metrics.deuterium === 0 && totalShipsCount === 0 ? (
+                                "Crystal only"
+                              ) : metrics.deuterium > 0 && metrics.metal === 0 && metrics.crystal === 0 && totalShipsCount === 0 ? (
+                                "Deut only"
+                              ) : (
+                                "Resources"
+                              )}
                             </div>
                           </td>
-
-                          {/* Waves Progress */}
-                          <td style={{ padding: '10px 8px', fontWeight: 700, color: '#38bdf8' }}>
-                            {m.currentWave || 1} / {m.totalWaves || 1}
-                          </td>
-
-                          {/* Net Profit */}
-                          <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 800, color: net >= 0 ? '#34d399' : '#f43f5e' }}>
-                            <div>{net >= 0 ? '+' : ''}{formatNumber(net)}</div>
-                            {(metrics.lifeformXp > 0 || metrics.artifacts > 0) && (
-                              <div style={{ fontSize: '0.65rem', fontWeight: 700, display: 'flex', justifyContent: 'flex-end', gap: '4px', marginTop: '2px' }}>
-                                {metrics.lifeformXp > 0 && <span style={{ color: '#c084fc' }}>+{formatNumber(metrics.lifeformXp)} XP</span>}
-                                {metrics.artifacts > 0 && <span style={{ color: '#facc15' }}>+{formatNumber(metrics.artifacts)} Art</span>}
-                              </div>
+                          <td className="r" style={{ whiteSpace: "nowrap" }}>
+                            {curWavesCount}/{totalWavesCount}
+                            {progressPct !== null && (
+                              <span className="m-wave-pct"> ({progressPct}% complete)</span>
                             )}
                           </td>
-
-                          {/* Lithium Spent */}
-                          <td style={{ padding: '10px 8px', textAlign: 'right', color: metrics.lithium > 0 ? '#94a3b8' : '#64748b' }}>
-                            <div>{formatNumber(metrics.lithium)}</div>
-                            {metrics.cashback > 0 && (
-                              <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#34d399', marginTop: '2px' }}>
-                                -{formatNumber(metrics.cashback)} cashback
-                              </div>
+                          <td className="r">
+                            {metrics.gross > 0 ? `+${formatNumber(metrics.gross)}` : <span className="mut">—</span>}
+                          </td>
+                          <td className={`r ${metrics.losses > 0 ? "neg" : "mut"}`}>
+                            {metrics.losses > 0 ? `-${formatNumber(metrics.losses)}` : "—"}
+                          </td>
+                          <td className={`r ${metrics.net >= 0 ? "pos" : "neg"}`} style={{ fontWeight: 700 }}>
+                            {metrics.net !== 0 ? `${metrics.net >= 0 ? "+" : ""}${formatNumber(metrics.net)}` : <span className="mut">—</span>}
+                          </td>
+                          <td className="r">
+                            {metrics.netLithium > 0 ? (
+                              <>
+                                <div>{formatNumber(metrics.netLithium)}</div>
+                                {metrics.cashback > 0 && (
+                                  <div className="pos" style={{ fontSize: "10px" }}>
+                                    -{formatNumber(metrics.cashback)} back
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <span className="mut">—</span>
                             )}
                           </td>
-
-                          {/* Fuel Yield Ratio */}
-                          <td style={{ padding: '10px 10px 10px 8px', textAlign: 'right', fontWeight: 800, color: yieldVal > 0 ? '#38bdf8' : '#64748b' }}>
-                            {yieldVal > 0 ? yieldVal.toFixed(1) + 'x' : '-'}
+                          <td className="r">
+                            {metrics.yieldRatio > 0 ? (
+                              <span className="yield-cell">
+                                <span className={`yield-dot ${beatsEStar ? "ep" : "sub"}`} />
+                                <span className={beatsEStar ? "pos" : ""}>{metrics.yieldRatio.toFixed(1)}x</span>
+                              </span>
+                            ) : (
+                              <span className="mut">—</span>
+                            )}
                           </td>
                         </tr>
+
+                        {isExpanded && (
+                          <tr className="detail-row">
+                            <td colSpan={9}>
+                              <div className="o1-tear">
+                                {/* Left Summary Column */}
+                                <div className="o1-left">
+                                  <div className="o1-kicker">
+                                    <span>TOTAL LOOT</span>
+                                    <span className="mono pos">
+                                      {metrics.yieldRatio > 0 ? `${metrics.yieldRatio.toFixed(1)}x` : "—"}
+                                    </span>
+                                  </div>
+                                  <div className={`o1-big-num ${metrics.net >= 0 ? "pos" : "neg"}`}>
+                                    {metrics.net >= 0 ? "+" : ""}{formatNumber(metrics.net)}
+                                    <span className="o1-big-sub">MSU profit</span>
+                                  </div>
+                                  <div className="mix-bar" style={{ width: "100%", height: "6px" }}>
+                                    {pctMetal > 0 && <span style={{ width: `${pctMetal}%`, background: "var(--oc-metal)" }} />}
+                                    {pctCrystal > 0 && <span style={{ width: `${pctCrystal}%`, background: "var(--oc-crystal)" }} />}
+                                    {pctDeut > 0 && <span style={{ width: `${pctDeut}%`, background: "var(--oc-deut)" }} />}
+                                    {pctShips > 0 && <span style={{ width: `${pctShips}%`, background: "var(--oc-ships)" }} />}
+                                  </div>
+
+                                  <div className="o1-kv-list">
+                                    <div className="o1-kv">
+                                      <span className="k">
+                                        <img className="res-ico" src="/icons/resources/metal-icon-medium.jpg" alt="" /> Metal
+                                      </span>
+                                      <span className="v">{formatNumber(metrics.metal)}</span>
+                                    </div>
+                                    <div className="o1-kv">
+                                      <span className="k">
+                                        <img className="res-ico" src="/icons/resources/crystal-icon-medium.jpg" alt="" /> Crystal
+                                      </span>
+                                      <span className="v">{formatNumber(metrics.crystal)}</span>
+                                    </div>
+                                    <div className="o1-kv">
+                                      <span className="k">
+                                        <img className="res-ico" src="/icons/resources/deuterium-icon-medium.jpg" alt="" /> Deuterium
+                                      </span>
+                                      <span className="v">{formatNumber(metrics.deuterium)}</span>
+                                    </div>
+                                    <div className="o1-kv">
+                                      <span className="k">
+                                        <img className="res-ico" src="/icons/misc/ships-native-small.png" alt="" /> Ships ({totalShipsCount.toLocaleString()})
+                                      </span>
+                                      <span className="v ships-c">{shipsMsu > 0 ? `+${formatNumber(shipsMsu)}` : "—"}</span>
+                                    </div>
+                                    <div className="o1-kv">
+                                      <span className="k">
+                                        <img className="res-ico" src="/icons/ships/recycler-large.jpg" alt="" /> Debris
+                                      </span>
+                                      <span className="v info">{metrics.debrisMsu > 0 ? `+${formatNumber(metrics.debrisMsu)}` : "—"}</span>
+                                    </div>
+                                    <div className="o1-kv">
+                                      <span className="k">
+                                        <img className="res-ico" src="/icons/lifeforms/xp-native-large.png" alt="" /> Lifeform XP
+                                      </span>
+                                      <span className="v xp-c">{metrics.lifeformXp > 0 ? `+${formatNumber(metrics.lifeformXp)}` : "—"}</span>
+                                    </div>
+                                    <div className="o1-kv">
+                                      <span className="k">
+                                        <img className="res-ico" src="/icons/lifeforms/artifact-native-large.png" alt="" /> Artifacts
+                                      </span>
+                                      <span className="v ships-c">{metrics.artifacts > 0 ? `+${formatNumber(metrics.artifacts)}` : "—"}</span>
+                                    </div>
+                                    <div className="o1-kv sep">
+                                      <span className="k">
+                                        <img className="li-ico" src="/icons/misc/lithium-large.png" alt="" /> Lithium spent
+                                      </span>
+                                      <span className="v info">{formatNumber(metrics.netLithium)}</span>
+                                    </div>
+                                    <div className="o1-kv">
+                                      <span className="k">Ship losses</span>
+                                      <span className={`v ${metrics.losses > 0 ? "neg" : "mut"}`}>
+                                        {metrics.losses > 0 ? `-${formatNumber(metrics.losses)}` : "—"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Right Column: Wave-Aligned Breakdown + Battles */}
+                                <div className="o1-right">
+                                  <div className="o1-kicker" style={{ marginBottom: "8px" }}>
+                                    <span>WAVES &amp; BATTLES ({curWavesCount}/{totalWavesCount})</span>
+                                    <span style={{ textTransform: "none", letterSpacing: 0 }}>
+                                      Hover ships or battles
+                                    </span>
+                                  </div>
+
+                                  <table className="wave-grid-tbl">
+                                    <thead>
+                                      <tr>
+                                        <th>Wave</th>
+                                        <th className="r">
+                                          <img className="li-ico" src="/icons/misc/lithium-large.png" alt="" style={{ marginRight: "4px" }} />
+                                          Lithium
+                                        </th>
+                                        <th className="r">
+                                          <img className="res-ico" src="/icons/resources/metal-icon-medium.jpg" alt="" style={{ marginRight: "4px" }} />
+                                          Metal
+                                        </th>
+                                        <th className="r">
+                                          <img className="res-ico" src="/icons/resources/crystal-icon-medium.jpg" alt="" style={{ marginRight: "4px" }} />
+                                          Crystal
+                                        </th>
+                                        <th className="r">
+                                          <img className="res-ico" src="/icons/resources/deuterium-icon-medium.jpg" alt="" style={{ marginRight: "4px" }} />
+                                          Deut
+                                        </th>
+                                        <th className="r">
+                                          <img className="ship-hdr-ico" src="/icons/misc/ships-native-small.png" alt="" style={{ marginRight: "4px" }} />
+                                          Ships Found
+                                        </th>
+                                        <th className="r msu-col">MSU</th>
+                                        <th className="btl-col">Battle</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {metrics.uniqueWaves.map((w) => {
+                                        const cleanRes = getRawWaveResources(
+                                          w.metal || 0,
+                                          w.crystal || 0,
+                                          w.deuterium || 0,
+                                          w.msuValue || 0,
+                                          w.ships,
+                                          false
+                                        );
+                                        const shipEntries = Object.entries(w.ships || {}).filter(([, c]) => c > 0);
+                                        const waveKey = `${m.id}_w${w.waveNumber}`;
+                                        const trayOpen = Boolean(expandedShipWaves[waveKey]);
+                                        const waveCombats = byWave.get(w.waveNumber) || [];
+
+                                        return (
+                                          <React.Fragment key={w.waveNumber}>
+                                            <tr>
+                                              <td>
+                                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontWeight: 700 }}>
+                                                  <span className="s-dot done" style={{ width: "6px", height: "6px" }} />
+                                                  W{w.waveNumber}
+                                                </span>
+                                              </td>
+                                              <td className="r info">
+                                                {w.lithiumCost && w.lithiumCost > 0 ? formatNumber(w.lithiumCost) : <span className="mut">—</span>}
+                                              </td>
+                                              <td className="r">{cleanRes.metal > 0 ? formatNumber(cleanRes.metal) : <span className="mut">—</span>}</td>
+                                              <td className="r">{cleanRes.crystal > 0 ? formatNumber(cleanRes.crystal) : <span className="mut">—</span>}</td>
+                                              <td className="r">{cleanRes.deuterium > 0 ? formatNumber(cleanRes.deuterium) : <span className="mut">—</span>}</td>
+                                              <td className="r">
+                                                {shipEntries.length === 0 ? (
+                                                  <span className="mut">—</span>
+                                                ) : (
+                                                  <div
+                                                    className="ship-cluster"
+                                                    onMouseEnter={(e) =>
+                                                      setHoveredShips({
+                                                        title: `Wave ${w.waveNumber} Ships`,
+                                                        ships: w.ships || {},
+                                                        rect: e.currentTarget.getBoundingClientRect()
+                                                      })
+                                                    }
+                                                    onMouseLeave={() => setHoveredShips(null)}
+                                                  >
+                                                    {shipEntries.slice(0, 2).map(([sName, count]) => (
+                                                      <span key={sName} className="ship-chip">
+                                                        <img
+                                                          src={getShipIconUrl(sName)}
+                                                          alt={sName}
+                                                          onError={(e) => {
+                                                            (e.target as HTMLImageElement).src = "/icons/misc/ships-native-small.png";
+                                                          }}
+                                                        />
+                                                        {count.toLocaleString()}
+                                                      </span>
+                                                    ))}
+                                                    {shipEntries.length > 2 && (
+                                                      <button
+                                                        type="button"
+                                                        className="ship-more-btn"
+                                                        onClick={(e) => {
+                                                          e.stopPropagation();
+                                                          setExpandedShipWaves((prev) => ({ ...prev, [waveKey]: !prev[waveKey] }));
+                                                        }}
+                                                      >
+                                                        {trayOpen ? "Hide" : `+${shipEntries.length - 2}`}
+                                                      </button>
+                                                    )}
+                                                  </div>
+                                                )}
+                                              </td>
+                                              <td className="r msu-col" style={{ fontWeight: 700 }}>
+                                                +{formatNumber(w.msuValue || 0)}
+                                              </td>
+                                              <td className="btl-col">
+                                                {waveCombats.length === 0 ? (
+                                                  <span className="mut">—</span>
+                                                ) : (
+                                                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                                                    {waveCombats.map((combat) => {
+                                                      const cLosses = getCombatPlayerAndEnemyLosses(combat);
+                                                      const isLoss = cLosses.isLoss;
+                                                      const cls = isLoss ? "defeat" : cLosses.playerLossesMsu > 0 ? "losses" : "flawless";
+                                                      const dotCls = isLoss ? "defeat" : cLosses.playerLossesMsu > 0 ? "live" : "done";
+                                                      return (
+                                                        <div
+                                                          key={combat.messageId}
+                                                          className={`btl-card ${cls}`}
+                                                          onMouseEnter={(e) =>
+                                                            setHoveredCombat({
+                                                              missionName: m.name || "Anomaly",
+                                                              combat,
+                                                              losses: cLosses,
+                                                              rect: e.currentTarget.getBoundingClientRect()
+                                                            })
+                                                          }
+                                                          onMouseLeave={() => setHoveredCombat(null)}
+                                                        >
+                                                          <span className="btl-name">
+                                                            <span className={`s-dot ${dotCls}`} />
+                                                            {m.name || "Anomaly"}
+                                                          </span>
+                                                          <span className="btl-status">
+                                                            {isLoss
+                                                              ? `Defeat · -${formatNumber(cLosses.playerLossesMsu)} Losses`
+                                                              : cLosses.playerLossesMsu > 0
+                                                              ? `-${formatNumber(cLosses.playerLossesMsu)} Losses`
+                                                              : "Flawless"}
+                                                          </span>
+                                                        </div>
+                                                      );
+                                                    })}
+                                                  </div>
+                                                )}
+                                              </td>
+                                            </tr>
+
+                                            {trayOpen && shipEntries.length > 2 && (
+                                              <tr>
+                                                <td colSpan={8} style={{ padding: "6px 8px" }}>
+                                                  <div className="ship-tray-grid">
+                                                    {shipEntries.map(([sName, count]) => (
+                                                      <div key={sName} className="ship-tray-item">
+                                                        <span className="lhs">
+                                                          <img
+                                                            src={getShipIconUrl(sName)}
+                                                            alt={sName}
+                                                            onError={(e) => {
+                                                              (e.target as HTMLImageElement).src = "/icons/misc/ships-native-small.png";
+                                                            }}
+                                                          />
+                                                          <span>{sName}</span>
+                                                        </span>
+                                                        <span className="mono ships-c" style={{ fontWeight: 700 }}>
+                                                          {count.toLocaleString()}
+                                                        </span>
+                                                      </div>
+                                                    ))}
+                                                  </div>
+                                                </td>
+                                              </tr>
+                                            )}
+                                          </React.Fragment>
+                                        );
+                                      })}
+
+                                      {/* Unmatched combats (e.g. 0 waves claimed / fleet wiped out) */}
+                                      {unmatched.map((combat) => {
+                                        const cLosses = getCombatPlayerAndEnemyLosses(combat);
+                                        const isLoss = cLosses.isLoss;
+                                        const cls = isLoss ? "defeat" : cLosses.playerLossesMsu > 0 ? "losses" : "flawless";
+                                        const dotCls = isLoss ? "defeat" : cLosses.playerLossesMsu > 0 ? "live" : "done";
+                                        return (
+                                          <tr key={combat.messageId}>
+                                            <td className="mut">—</td>
+                                            <td className="r mut">—</td>
+                                            <td className="r mut">—</td>
+                                            <td className="r mut">—</td>
+                                            <td className="r mut">—</td>
+                                            <td className="r mut">—</td>
+                                            <td className="r msu-col mut">—</td>
+                                            <td className="btl-col">
+                                              <div
+                                                className={`btl-card ${cls}`}
+                                                onMouseEnter={(e) =>
+                                                  setHoveredCombat({
+                                                    missionName: m.name || "Anomaly",
+                                                    combat,
+                                                    losses: cLosses,
+                                                    rect: e.currentTarget.getBoundingClientRect()
+                                                  })
+                                                }
+                                                onMouseLeave={() => setHoveredCombat(null)}
+                                              >
+                                                <span className="btl-name">
+                                                  <span className={`s-dot ${dotCls}`} />
+                                                  {m.name || "Anomaly"}
+                                                </span>
+                                                <span className="btl-status">
+                                                  {isLoss
+                                                    ? `Defeat · -${formatNumber(cLosses.playerLossesMsu)} Losses`
+                                                    : cLosses.playerLossesMsu > 0
+                                                    ? `-${formatNumber(cLosses.playerLossesMsu)} Losses`
+                                                    : "Flawless"}
+                                                </span>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+
+                                      {/* Collected Debris Row */}
+                                      {metrics.debrisMsu > 0 && (
+                                        <tr className="df-row">
+                                          <td className="info" style={{ fontWeight: 700 }}>Collected Debris</td>
+                                          <td className="r mut">—</td>
+                                          <td className="r mut">—</td>
+                                          <td className="r mut">—</td>
+                                          <td className="r mut">—</td>
+                                          <td className="r mut">—</td>
+                                          <td className="r msu-col info" style={{ fontWeight: 700 }}>
+                                            +{formatNumber(metrics.debrisMsu)}
+                                          </td>
+                                          <td className="btl-col" />
+                                        </tr>
+                                      )}
+
+                                      {/* Total Row */}
+                                      <tr className="sum-row">
+                                        <td>Total</td>
+                                        <td className="r info">{formatNumber(metrics.netLithium)}</td>
+                                        <td className="r">{formatNumber(metrics.metal)}</td>
+                                        <td className="r">{formatNumber(metrics.crystal)}</td>
+                                        <td className="r">{formatNumber(metrics.deuterium)}</td>
+                                        <td
+                                          className="r ships-c"
+                                          onMouseEnter={(e) => {
+                                            if (totalShipsCount > 0) {
+                                              setHoveredShips({
+                                                title: "Total Ships Found",
+                                                ships: metrics.ships || {},
+                                                rect: e.currentTarget.getBoundingClientRect()
+                                              });
+                                            }
+                                          }}
+                                          onMouseLeave={() => setHoveredShips(null)}
+                                        >
+                                          {totalShipsCount > 0 ? totalShipsCount.toLocaleString() : <span className="mut">—</span>}
+                                        </td>
+                                        <td className="r msu-col pos">+{formatNumber(metrics.gross)}</td>
+                                        <td className="btl-col">
+                                          {linkedCombats.length > 0 ? (
+                                            <span className="mono" style={{ fontSize: "11px" }}>
+                                              <span className="info">{formatNumber(totalEnemyKilledMsu)} killed</span>
+                                              {metrics.losses > 0 && (
+                                                <>
+                                                  {" · "}
+                                                  <span className="neg">-{formatNumber(metrics.losses)} lost</span>
+                                                </>
+                                              )}
+                                            </span>
+                                          ) : (
+                                            <span className="mut">—</span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination Bar */}
+          <div className="pager-bar">
+            <div className="pager-info">
+              {sortedMissions.length === 0
+                ? "Showing 0 missions"
+                : `Showing ${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, sortedMissions.length)} of ${sortedMissions.length} missions`}
+            </div>
+            <div className="pager-btns">
+              <button
+                type="button"
+                className="pager-btn"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Prev
+              </button>
+              {Array.from({ length: totalPages }).map((_, idx) => {
+                const pNum = idx + 1;
+                if (totalPages > 7 && Math.abs(pNum - safePage) > 2 && pNum !== 1 && pNum !== totalPages) {
+                  if (pNum === 2 || pNum === totalPages - 1) {
+                    return (
+                      <span key={pNum} className="mut" style={{ padding: "0 4px" }}>
+                        …
+                      </span>
+                    );
+                  }
+                  return null;
+                }
+                return (
+                  <button
+                    key={pNum}
+                    type="button"
+                    className={`pager-btn ${pNum === safePage ? "active" : ""}`}
+                    onClick={() => setPage(pNum)}
+                  >
+                    {pNum}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="pager-btn"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 4. Full-Width Colony Infrastructure Matrix */}
+        <section className="ledger-section">
+            <div className="infra-head">
+              <div>
+                <div className="ao-card-title" style={{ fontSize: "14px" }}>
+                  Colony Infrastructure Matrix
+                </div>
+                <div className="ao-card-sub" style={{ marginTop: "2px" }}>
+                  {sortedPlanets.length} planets · Hover any facility tile for colony effect and empire cumulative impact
+                </div>
+              </div>
+            </div>
+
+          {sortedPlanets.length === 0 ? (
+            <div className="mut" style={{ padding: "28px", textAlign: "center", fontSize: "12px" }}>
+              No colony data synchronized yet. Visit your empire or facilities in OGame to synchronize.
+            </div>
+          ) : (
+            <div className="infra-table-wrap">
+              <table className="infra-table">
+                <thead>
+                  <tr>
+                    {(
+                      [
+                        { id: "coords", label: "Colony", cls: "l" },
+                        { id: "scanner", label: "Scanner", cls: "" },
+                        { id: "metal", label: "Metal", cls: "" },
+                        { id: "crystal", label: "Crystal", cls: "" },
+                        { id: "deut", label: "Deuterium", cls: "" },
+                        { id: "lithium", label: "Lithium", cls: "" },
+                        { id: "ships", label: "Ships", cls: "" },
+                        { id: "xpart", label: "XP & Art", cls: "" },
+                        { id: "convert", label: "Convert", cls: "" },
+                        { id: "total", label: "Total Lvls", cls: "r" },
+                      ] as const
+                    ).map((col) => {
+                      const active = planetSortBy === col.id;
+                      return (
+                        <th
+                          key={col.id}
+                          className={col.cls}
+                          onClick={() => handlePlanetSort(col.id)}
+                          style={{
+                            cursor: "pointer",
+                            userSelect: "none",
+                            color: active ? "#f8fafc" : undefined,
+                          }}
+                        >
+                          {col.label}
+                          {active ? (planetSortDir === "asc" ? " ↑" : " ↓") : ""}
+                        </th>
                       );
-                    })
-                  )}
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedPlanets.map((p, idx) => {
+                    const totalPlanetLvls = ANOMALY_BUILDINGS.reduce((sum, b) => sum + getPlanetAnomalyLevel(p, b.id), 0);
+                    const lfName = p.lifeformId ? ['Humans', "Rock'tal", 'Mechas', 'Kaelesh'][p.lifeformId - 1] : '';
+                    return (
+                      <tr key={p.id || p.coords || idx}>
+                        <td className="l">
+                          <div className="infra-colony">
+                            <img
+                              className="infra-planet-ico"
+                              src={p.imgUrl || '/icons/planets/dry-large.jpg'}
+                              alt=""
+                            />
+                            <div>
+                              <div className="infra-planet-name">{p.name}</div>
+                              <div className="infra-planet-meta">
+                                [{p.coords === '0:0:0' ? 'Unknown' : p.coords}]
+                                {lfName && (
+                                  <span style={{ color: getLfColor(p.lifeformId), marginLeft: '5px', fontFamily: 'var(--oc-font-sans)', fontWeight: 600 }}>
+                                    {lfName}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        {ANOMALY_BUILDINGS.map((b) => {
+                          const lvl = getPlanetAnomalyLevel(p, b.id);
+                          return (
+                            <td key={b.id}>
+                              <div
+                                className={`infra-tile ${lvl > 0 ? '' : 'dim'}`}
+                                onMouseEnter={(e) =>
+                                  setHoveredBuilding({
+                                    building: b,
+                                    level: lvl,
+                                    planet: p,
+                                    rect: e.currentTarget.getBoundingClientRect()
+                                  })
+                                }
+                                onMouseLeave={() => setHoveredBuilding(null)}
+                              >
+                                <img src={b.icon} alt={b.shortName} />
+                                <span className="infra-lvl-badge">{lvl}</span>
+                              </div>
+                            </td>
+                          );
+                        })}
+                        <td className="r">{totalPlanetLvls}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
-          </div>
-        </div>
+          )}
+        </section>
+      </main>
       </div>
 
-      {/* 4. Mission Details Modal */}
-      <AnimatePresence>
-        {activeSelectedMission && (
-          <div
-            style={{
-              position: 'fixed',
-              inset: 0,
-              zIndex: 1000,
-              background: 'rgba(3, 7, 18, 0.82)',
-              backdropFilter: 'blur(8px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '20px'
-            }}
-            onClick={() => setSelectedMission(null)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
-              style={{
-                width: '100%',
-                maxWidth: '820px',
-                maxHeight: '88vh',
-                background: 'linear-gradient(180deg, #0e1726 0%, #090e17 100%)',
-                border: '1px solid rgba(56, 189, 248, 0.22)',
-                borderRadius: '16px',
-                boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.05)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden'
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Modal Header */}
-              <div
-                style={{
-                  padding: '18px 24px',
-                  background: 'linear-gradient(180deg, rgba(17, 27, 44, 0.95) 0%, rgba(13, 21, 35, 0.95) 100%)',
-                  borderBottom: '1px solid rgba(255, 255, 255, 0.07)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '16px'
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.01em' }}>
-                      {activeSelectedMission.name || 'Anomaly Mission'}
-                    </h2>
+      {/* Hover Tooltip: Ships Breakdown */}
+      {hoveredShips && (() => {
+        const entries = Object.entries(hoveredShips.ships || {}).filter(([, c]) => c > 0);
+        if (entries.length === 0) return null;
+        const left = Math.min(Math.max(12, hoveredShips.rect.left), window.innerWidth - 280);
+        const top = Math.min(hoveredShips.rect.bottom + 8, window.innerHeight - 240);
+        return (
+          <div className="lab-tooltip" style={{ left, top }}>
+            <div className="tt-head">
+              <span>{hoveredShips.title}</span>
+              <span className="mono ships-c">
+                {entries.reduce((s, [, c]) => s + c, 0).toLocaleString()}
+              </span>
+            </div>
+            {entries.map(([sName, count]) => (
+              <div key={sName} className="tt-row">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--oc-text-2)" }}>
+                  <img
+                    src={getShipIconUrl(sName)}
+                    alt=""
+                    style={{ width: "16px", height: "16px", borderRadius: "3px", objectFit: "cover" }}
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src = "/icons/misc/ships-native-small.png";
+                    }}
+                  />
+                  {formatShipTitle(sName)}
+                </span>
+                <span className="mono ships-c" style={{ fontWeight: 700 }}>{count.toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
-                    {activeSelectedMission.level > 0 && (
-                      <span
-                        style={{
-                          fontSize: '0.72rem',
-                          padding: '2px 8px',
-                          borderRadius: '5px',
-                          fontWeight: 800,
-                          letterSpacing: '0.02em',
-                          ...getLevelBadgeStyle(activeSelectedMission.level)
-                        }}
-                      >
-                        Level {activeSelectedMission.level}
-                      </span>
-                    )}
-
-                    {activeSelectedMission.environment && (
-                      <span
-                        style={{
-                          fontSize: '0.68rem',
-                          padding: '2px 7px',
-                          borderRadius: '4px',
-                          fontWeight: 700,
-                          background: 'rgba(255, 255, 255, 0.06)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          color: '#94a3b8',
-                          letterSpacing: '0.04em'
-                        }}
-                      >
-                        {activeSelectedMission.environment.toUpperCase()}
-                      </span>
-                    )}
-
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        padding: '2px 8px',
-                        borderRadius: '12px',
-                        background: isMissionEffectivelyCompleted(activeSelectedMission, nowSec)
-                          ? 'rgba(16, 185, 129, 0.12)'
-                          : 'rgba(251, 191, 36, 0.14)',
-                        border: `1px solid ${
-                          isMissionEffectivelyCompleted(activeSelectedMission, nowSec)
-                            ? 'rgba(16, 185, 129, 0.3)'
-                            : 'rgba(251, 191, 36, 0.4)'
-                        }`,
-                        color: isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? '#34d399' : '#fbbf24',
-                        letterSpacing: '0.04em'
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: '6px',
-                          height: '6px',
-                          borderRadius: '50%',
-                          background: isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? '#34d399' : '#fbbf24',
-                          boxShadow: `0 0 6px ${isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? '#34d399' : '#fbbf24'}`
+      {/* Hover Tooltip: Combat Breakdown (no Trade/Rounds) */}
+      {hoveredCombat && (() => {
+        const { missionName, losses, rect } = hoveredCombat;
+        const isLoss = losses.isLoss;
+        const lostEntries = Object.entries(losses.playerLostShips || {}).filter(([, c]) => c > 0);
+        const left = Math.min(Math.max(12, rect.left), window.innerWidth - 300);
+        const top = Math.min(rect.bottom + 8, window.innerHeight - 260);
+        return (
+          <div className="lab-tooltip" style={{ left, top }}>
+            <div className="tt-head">
+              <span className={isLoss ? "neg" : losses.playerLossesMsu > 0 ? "live" : "pos"}>
+                {isLoss ? "Defeat" : "Victory"}
+              </span>
+              <span className="mono mut">
+                {losses.playerLossesMsu > 0 ? `-${formatNumber(losses.playerLossesMsu)} lost` : "Flawless"}
+              </span>
+            </div>
+            <div style={{ fontWeight: 700, marginBottom: "6px", color: "var(--oc-text)" }}>{missionName}</div>
+            <div className="tt-row">
+              <span className="mut">Enemy killed</span>
+              <span className="mono info" style={{ fontWeight: 700 }}>{formatNumber(losses.enemyDestroyedMsu)} MSU</span>
+            </div>
+            <div className="tt-row">
+              <span className="mut">Ships lost</span>
+              <span className={`mono ${losses.playerLossesMsu > 0 ? "neg" : "pos"}`} style={{ fontWeight: 700 }}>
+                {losses.playerLossesMsu > 0 ? `-${formatNumber(losses.playerLossesMsu)} MSU` : "0 MSU"}
+              </span>
+            </div>
+            {lostEntries.length > 0 && (
+              <>
+                <div className="tt-sep" />
+                {lostEntries.map(([sName, count]) => (
+                  <div key={sName} className="tt-row">
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--oc-text-2)" }}>
+                      <img
+                        src={getShipIconUrl(sName)}
+                        alt=""
+                        style={{ width: "16px", height: "16px", borderRadius: "3px", objectFit: "cover" }}
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = "/icons/misc/ships-native-small.png";
                         }}
                       />
-                      {isMissionEffectivelyCompleted(activeSelectedMission, nowSec) ? 'COMPLETED' : 'ONGOING'}
+                      {sName}
                     </span>
+                    <span className="mono neg" style={{ fontWeight: 700 }}>-{count.toLocaleString()}</span>
                   </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px', fontSize: '0.78rem', color: '#94a3b8' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      <Crosshair size={13} color="#38bdf8" />
-                      <span style={{ color: '#64748b' }}>Target:</span>
-                      <strong style={{ color: '#e2e8f0' }}>[{activeSelectedMission.coords}]</strong>
-                    </span>
-
-                    {(activeSelectedMission.createdAt || activeSelectedMission.spawnedTimestamp) && (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <Clock size={13} color="#64748b" />
-                        <span>{formatDate(activeSelectedMission.createdAt || activeSelectedMission.spawnedTimestamp)}</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setSelectedMission(null)}
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(255, 255, 255, 0.08)',
-                    color: '#94a3b8',
-                    cursor: 'pointer',
-                    padding: '6px',
-                    borderRadius: '8px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    transition: 'all 0.15s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
-                    e.currentTarget.style.color = '#f8fafc';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)';
-                    e.currentTarget.style.color = '#94a3b8';
-                  }}
-                  title="Close (Esc)"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              {/* Modal Body */}
-              <div
-                style={{
-                  padding: '22px 24px',
-                  overflowY: 'auto',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '20px'
-                }}
-              >
-                {(() => {
-                  const metrics = getUniqueMissionMetrics(activeSelectedMission);
-                  return (
-                    <>
-                      {/* Summary KPI Balance Sheet */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
-                        {/* Total Loot */}
-                        <div
-                          style={{
-                            background: 'linear-gradient(180deg, rgba(20, 28, 44, 0.7) 0%, rgba(12, 18, 30, 0.85) 100%)',
-                            border: '1px solid rgba(255, 255, 255, 0.07)',
-                            borderTop: '2px solid rgba(250, 204, 21, 0.45)',
-                            borderRadius: '10px',
-                            padding: '12px 14px',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)'
-                          }}
-                        >
-                          <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700, letterSpacing: '0.04em' }}>TOTAL LOOT</div>
-                          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#facc15', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
-                            +{formatNumber(metrics.gross)} MSU
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: metrics.debrisMsu > 0 ? '#38bdf8' : '#64748b', marginTop: '3px' }}>
-                            {metrics.debrisMsu > 0 ? `(includes +${formatNumber(metrics.debrisMsu)} debris)` : 'Direct rewards'}
-                          </div>
-                        </div>
-
-                        {/* Fleet Losses */}
-                        <div
-                          style={{
-                            background: 'linear-gradient(180deg, rgba(20, 28, 44, 0.7) 0%, rgba(12, 18, 30, 0.85) 100%)',
-                            border: '1px solid rgba(255, 255, 255, 0.07)',
-                            borderTop: metrics.losses > 0 ? '2px solid rgba(244, 63, 94, 0.45)' : '2px solid rgba(16, 185, 129, 0.35)',
-                            borderRadius: '10px',
-                            padding: '12px 14px',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)'
-                          }}
-                        >
-                          <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700, letterSpacing: '0.04em' }}>FLEET LOSSES</div>
-                          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: metrics.losses > 0 ? '#fb7185' : '#64748b', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
-                            {metrics.losses > 0 ? `-${formatNumber(metrics.losses)} MSU` : '0 MSU'}
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: metrics.losses > 0 ? '#fda4af' : '#34d399', marginTop: '3px' }}>
-                            {metrics.losses > 0 ? 'Casualties suffered' : 'Flawless (No losses)'}
-                          </div>
-                        </div>
-
-                        {/* Net Profit */}
-                        <div
-                          style={{
-                            background: 'linear-gradient(180deg, rgba(20, 28, 44, 0.7) 0%, rgba(12, 18, 30, 0.85) 100%)',
-                            border: '1px solid rgba(255, 255, 255, 0.07)',
-                            borderTop: metrics.net >= 0 ? '2px solid rgba(52, 211, 153, 0.45)' : '2px solid rgba(244, 63, 94, 0.45)',
-                            borderRadius: '10px',
-                            padding: '12px 14px',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)'
-                          }}
-                        >
-                          <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700, letterSpacing: '0.04em' }}>NET PROFIT</div>
-                          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: metrics.net >= 0 ? '#34d399' : '#f43f5e', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
-                            {metrics.net >= 0 ? '+' : ''}{formatNumber(metrics.net)} MSU
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '3px' }}>
-                            After losses & costs
-                          </div>
-                        </div>
-
-                        {/* Fuel Efficiency */}
-                        <div
-                          style={{
-                            background: 'linear-gradient(180deg, rgba(20, 28, 44, 0.7) 0%, rgba(12, 18, 30, 0.85) 100%)',
-                            border: '1px solid rgba(255, 255, 255, 0.07)',
-                            borderTop: '2px solid rgba(56, 189, 248, 0.45)',
-                            borderRadius: '10px',
-                            padding: '12px 14px',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)'
-                          }}
-                        >
-                          <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700, letterSpacing: '0.04em' }}>FUEL EFFICIENCY</div>
-                          <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#38bdf8', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
-                            {metrics.yieldRatio > 0 ? metrics.yieldRatio.toFixed(1) + 'x' : '-'}
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '3px' }}>
-                            {metrics.lithium > 0 ? `${formatNumber(metrics.lithium)} Lithium used` : 'No fuel recorded'}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Special Loot Badges (Lifeform XP & Artifacts) */}
-                      {(metrics.lifeformXp > 0 || metrics.artifacts > 0) && (
-                        <div style={{ display: 'flex', gap: '12px' }}>
-                          {metrics.lifeformXp > 0 && (
-                            <div
-                              style={{
-                                flex: 1,
-                                background: 'linear-gradient(180deg, rgba(168, 85, 247, 0.12) 0%, rgba(147, 51, 234, 0.06) 100%)',
-                                border: '1px solid rgba(168, 85, 247, 0.3)',
-                                borderRadius: '8px',
-                                padding: '10px 14px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between'
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <img
-                                  src="/icons/resources/lifeform-icon-medium.jpg"
-                                  alt="Lifeform XP"
-                                  style={{ width: '22px', height: '22px', borderRadius: '4px', objectFit: 'cover' }}
-                                />
-                                <span style={{ fontSize: '0.8rem', color: '#e9d5ff', fontWeight: 700 }}>Lifeform Experience</span>
-                              </div>
-                              <span style={{ fontSize: '1rem', color: '#c084fc', fontWeight: 800 }}>+{metrics.lifeformXp.toLocaleString()} XP</span>
-                            </div>
-                          )}
-
-                          {metrics.artifacts > 0 && (
-                            <div
-                              style={{
-                                flex: 1,
-                                background: 'linear-gradient(180deg, rgba(250, 204, 21, 0.12) 0%, rgba(234, 179, 8, 0.06) 100%)',
-                                border: '1px solid rgba(250, 204, 21, 0.3)',
-                                borderRadius: '8px',
-                                padding: '10px 14px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between'
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <img
-                                  src="/icons/lifeforms/artifact-icon-large.png"
-                                  alt="Artifacts"
-                                  style={{ width: '22px', height: '22px', borderRadius: '4px', objectFit: 'contain' }}
-                                />
-                                <span style={{ fontSize: '0.8rem', color: '#fef08a', fontWeight: 700 }}>Ancient Artifacts</span>
-                              </div>
-                              <span style={{ fontSize: '1rem', color: '#facc15', fontWeight: 800 }}>+{metrics.artifacts.toLocaleString()}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Section 1: Wave Rewards */}
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <h3 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 800, color: '#f8fafc', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                              Wave Rewards
-                            </h3>
-                            <span style={{ fontSize: '0.72rem', color: '#94a3b8', background: 'rgba(255,255,255,0.06)', padding: '2px 8px', borderRadius: '10px' }}>
-                              {metrics.uniqueWaves.length} {metrics.uniqueWaves.length === 1 ? 'wave' : 'waves'}
-                            </span>
-                          </div>
-                        </div>
-
-                        {metrics.uniqueWaves.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            {metrics.uniqueWaves.map((w, idx) => {
-                              const waveCostDisplay = (w.lithiumCost && w.lithiumCost >= 1000) ? w.lithiumCost : (metrics.canonicalWaveCost > 0 ? metrics.canonicalWaveCost : w.lithiumCost);
-                              return (
-                                <div
-                                  key={idx}
-                                  style={{
-                                    background: 'linear-gradient(180deg, rgba(16, 24, 40, 0.6) 0%, rgba(11, 17, 30, 0.75) 100%)',
-                                    border: '1px solid rgba(255, 255, 255, 0.06)',
-                                    borderRadius: '10px',
-                                    padding: '12px 16px',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: '10px',
-                                    boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
-                                  }}
-                                >
-                                  {/* Wave header line */}
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                      <span
-                                        style={{
-                                          fontWeight: 800,
-                                          fontSize: '0.8rem',
-                                          color: '#38bdf8',
-                                          background: 'rgba(56, 189, 248, 0.12)',
-                                          border: '1px solid rgba(56, 189, 248, 0.25)',
-                                          padding: '2px 9px',
-                                          borderRadius: '5px'
-                                        }}
-                                      >
-                                        Wave {w.waveNumber}
-                                      </span>
-                                      {w.claimedAt && (
-                                        <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                                          {formatDate(w.claimedAt)}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                                      {waveCostDisplay > 0 && (
-                                        <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                                          Costs: <strong style={{ color: '#e2e8f0' }}>{formatNumber(waveCostDisplay)}</strong> Lith
-                                        </span>
-                                      )}
-                                      <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#facc15', fontVariantNumeric: 'tabular-nums' }}>
-                                        +{formatNumber(w.msuValue)} MSU
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  {/* Resource and item badges */}
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-                                    <AnomalyResourcePill type="metal" amount={w.metal} />
-                                    <AnomalyResourcePill type="crystal" amount={w.crystal} />
-                                    <AnomalyResourcePill type="deuterium" amount={w.deuterium} />
-
-                                    {w.ships && Object.entries(w.ships).map(([sName, sCount]) => (
-                                      <AnomalyShipPill key={sName} name={sName} count={sCount} />
-                                    ))}
-
-                                    {w.lifeformXp > 0 && (
-                                      <div
-                                        style={{
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '6px',
-                                          padding: '3px 8px',
-                                          borderRadius: '6px',
-                                          background: 'rgba(168, 85, 247, 0.1)',
-                                          border: '1px solid rgba(168, 85, 247, 0.25)',
-                                          fontSize: '0.78rem',
-                                          fontWeight: 600,
-                                          color: '#e9d5ff'
-                                        }}
-                                      >
-                                        <img
-                                          src="/icons/resources/lifeform-icon-medium.jpg"
-                                          alt="XP"
-                                          style={{ width: '18px', height: '18px', borderRadius: '3px', objectFit: 'cover' }}
-                                        />
-                                        <span>+{w.lifeformXp.toLocaleString()} XP</span>
-                                      </div>
-                                    )}
-
-                                    {w.artifacts > 0 && (
-                                      <div
-                                        style={{
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '6px',
-                                          padding: '3px 8px',
-                                          borderRadius: '6px',
-                                          background: 'rgba(250, 204, 21, 0.1)',
-                                          border: '1px solid rgba(250, 204, 21, 0.25)',
-                                          fontSize: '0.78rem',
-                                          fontWeight: 600,
-                                          color: '#fef08a'
-                                        }}
-                                      >
-                                        <img
-                                          src="/icons/lifeforms/artifact-icon-large.png"
-                                          alt="Artifacts"
-                                          style={{ width: '18px', height: '18px', borderRadius: '3px', objectFit: 'contain' }}
-                                        />
-                                        <span>+{w.artifacts.toLocaleString()} Artifacts</span>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div style={{ padding: '16px', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', textAlign: 'center', color: '#64748b', fontSize: '0.8rem' }}>
-                            No individual wave rewards claimed on this browser yet. Cumulative rewards are tracked on the mission summary.
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  );
-                })()}
-
-                {/* Section 3: Wave Battles */}
-                {activeSelectedMission.combatReportIds && activeSelectedMission.combatReportIds.length > 0 && (
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <h3 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 800, color: '#f8fafc', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                          Wave Battles
-                        </h3>
-                        <span style={{ fontSize: '0.72rem', color: '#94a3b8', background: 'rgba(255,255,255,0.06)', padding: '2px 8px', borderRadius: '10px' }}>
-                          {activeSelectedMission.combatReportIds.length} {activeSelectedMission.combatReportIds.length === 1 ? 'battle' : 'battles'}
-                        </span>
-                      </div>
-
-                      {activeSelectedMission.fleetLossesMsu > 0 ? (
-                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fb7185', background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.25)', padding: '2px 8px', borderRadius: '4px' }}>
-                          Total Losses: -{formatNumber(activeSelectedMission.fleetLossesMsu)} MSU
-                        </span>
-                      ) : (
-                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#34d399', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.25)', padding: '2px 8px', borderRadius: '4px' }}>
-                          Flawless (No losses)
-                        </span>
-                      )}
-                    </div>
-
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      {activeSelectedMission.combatReportIds.map((msgId) => {
-                        const combat = linkedCombats.find(c => c && String(c.messageId) === String(msgId));
-                        const breakdown = combat
-                          ? getCombatPlayerAndEnemyLosses(combat, currentAccount?.playerId || activeSelectedMission.playerId, currentAccount?.playerName)
-                          : null;
-
-                        const outcome = breakdown ? (
-                          breakdown.isWin
-                            ? { label: 'VICTORY', color: '#34d399', bg: 'rgba(16, 185, 129, 0.15)', border: 'rgba(16, 185, 129, 0.35)' }
-                            : breakdown.isLoss
-                            ? { label: 'DEFEAT', color: '#fb7185', bg: 'rgba(244, 63, 94, 0.15)', border: 'rgba(244, 63, 94, 0.35)' }
-                            : { label: 'DRAW', color: '#fbbf24', bg: 'rgba(245, 158, 11, 0.15)', border: 'rgba(245, 158, 11, 0.35)' }
-                        ) : null;
-
-                        const lostShipsEntries = breakdown ? Object.entries(breakdown.playerLostShips) : [];
-                        const isWin = breakdown?.isWin ?? false;
-                        const isLoss = breakdown?.isLoss ?? false;
-                        const isDraw = breakdown ? (!isWin && !isLoss) : false;
-
-                        const battleBg = isLoss
-                          ? 'linear-gradient(180deg, rgba(244, 63, 94, 0.08) 0%, rgba(32, 12, 18, 0.75) 100%)'
-                          : isDraw
-                          ? 'linear-gradient(180deg, rgba(245, 158, 11, 0.08) 0%, rgba(28, 20, 10, 0.75) 100%)'
-                          : isWin
-                          ? 'linear-gradient(180deg, rgba(16, 185, 129, 0.07) 0%, rgba(10, 24, 20, 0.75) 100%)'
-                          : 'linear-gradient(180deg, rgba(16, 24, 40, 0.6) 0%, rgba(11, 17, 30, 0.75) 100%)';
-
-                        const battleBorder = isLoss
-                          ? 'rgba(244, 63, 94, 0.25)'
-                          : isDraw
-                          ? 'rgba(245, 158, 11, 0.25)'
-                          : isWin
-                          ? 'rgba(16, 185, 129, 0.22)'
-                          : 'rgba(255, 255, 255, 0.07)';
-
-                        const opponentClean = breakdown?.opponentName
-                          ? (breakdown.opponentName.toLowerCase() === 'deep space' ? 'Hostile Wave' : breakdown.opponentName)
-                          : 'Hostile Wave';
-
-                        return (
-                          <div
-                            key={msgId}
-                            style={{
-                              padding: '12px 16px',
-                              background: battleBg,
-                              border: `1px solid ${battleBorder}`,
-                              borderRadius: '10px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '12px',
-                              boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
-                            }}
-                          >
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                {outcome && (
-                                  <span
-                                    style={{
-                                      fontSize: '0.7rem',
-                                      fontWeight: 800,
-                                      color: outcome.color,
-                                      background: outcome.bg,
-                                      border: `1px solid ${outcome.border}`,
-                                      padding: '2px 7px',
-                                      borderRadius: '4px',
-                                      letterSpacing: '0.04em'
-                                    }}
-                                  >
-                                    {outcome.label}
-                                  </span>
-                                )}
-                                <span style={{ fontSize: '0.8rem', color: '#e2e8f0', fontWeight: 600 }}>
-                                  Encounter vs <strong style={{ color: '#f8fafc' }}>{opponentClean}</strong>
-                                </span>
-                              </div>
-                              {combat && (
-                                <div style={{ fontSize: '0.72rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <span>{formatDate(combat.timestamp)}</span>
-                                  {combat.coords && <span>• [{combat.coords}]</span>}
-                                </div>
-                              )}
-                            </div>
-
-                            <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '3px' }}>
-                              {breakdown ? (
-                                breakdown.playerLossesMsu > 0 ? (
-                                  <>
-                                    <span style={{ color: '#fb7185', fontWeight: 800, fontSize: '0.92rem', fontVariantNumeric: 'tabular-nums' }}>
-                                      -{formatNumber(breakdown.playerLossesMsu)} MSU
-                                    </span>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'flex-end' }}>
-                                      {lostShipsEntries.map(([sName, sCount]) => (
-                                        <AnomalyShipPill key={sName} name={sName} count={sCount} hideName prefix="-" />
-                                      ))}
-                                    </div>
-                                  </>
-                                ) : (
-                                  <span style={{ color: '#34d399', fontWeight: 700, fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                    <CheckCircle2 size={13} color="#34d399" />
-                                    0 Casualties (Flawless)
-                                  </span>
-                                )
-                              ) : (
-                                <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>
-                                  Fleet losses deducted
-                                </span>
-                              )}
-                              {breakdown && breakdown.enemyDestroyedMsu > 0 && (
-                                <span style={{ fontSize: '0.72rem', color: '#38bdf8' }}>
-                                  +{formatNumber(breakdown.enemyDestroyedMsu)} MSU enemy destroyed
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </motion.div>
+                ))}
+              </>
+            )}
           </div>
-        )}
-      </AnimatePresence>
+        );
+      })()}
+
       {/* Floating Anomaly Building Tooltip */}
       <AnimatePresence>
         {hoveredBuilding && (() => {
@@ -4145,67 +4353,128 @@ export default function Anomalies(): React.JSX.Element {
         })()}
       </AnimatePresence>
 
-      {/* Styled Status Tooltip */}
+      {/* Split Gameplay Investment Breakdown Modal */}
       <AnimatePresence>
-        {hoveredStatus && (() => {
-          const { mission: m, rect } = hoveredStatus;
-          const isCompleted = isMissionEffectivelyCompleted(m, nowSec);
-          const remainingSec = m.despawnTimestamp ? m.despawnTimestamp - nowSec : 0;
-          const completedAtTs =
-            (m.despawnTimestamp && nowSec >= m.despawnTimestamp && m.status !== 'completed')
-              ? m.despawnTimestamp
-              : (m.updatedAt || m.despawnTimestamp || m.createdAt || m.spawnedTimestamp);
-          const accentColor = isCompleted ? '#34d399' : '#fbbf24';
-          const borderColor = isCompleted ? 'rgba(52, 211, 153, 0.38)' : 'rgba(251, 191, 36, 0.45)';
-          const top = Math.max(12, Math.min(rect.top + rect.height / 2 - 22, window.innerHeight - 80));
-          const left = Math.min(rect.right + 10, window.innerWidth - 250);
-
-          return (
+        {isInvestmentModalOpen && (
+          <motion.div
+            className="ao-inv-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            onClick={() => setIsInvestmentModalOpen(false)}
+          >
             <motion.div
-              key="anomaly-status-tooltip"
-              initial={{ opacity: 0, x: -4, scale: 0.97 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -4, scale: 0.97 }}
-              transition={{ duration: 0.12 }}
-              style={{
-                position: 'fixed',
-                top: `${top}px`,
-                left: `${left}px`,
-                zIndex: 9999,
-                pointerEvents: 'none',
-                background: 'rgba(10, 15, 30, 0.96)',
-                backdropFilter: 'blur(12px)',
-                border: `1px solid ${borderColor}`,
-                borderRadius: '8px',
-                padding: '7px 11px',
-                boxShadow: '0 10px 26px rgba(0, 0, 0, 0.6)',
-                whiteSpace: 'nowrap'
-              }}
+              className="ao-inv-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="ao-inv-modal-title"
+              initial={{ opacity: 0, y: 10, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.985 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                {isCompleted ? (
-                  <CheckCircle2 size={13} strokeWidth={2.5} color={accentColor} />
-                ) : (
-                  <Hourglass size={13} strokeWidth={2.5} color={accentColor} />
-                )}
-                <span style={{ fontSize: '0.73rem', fontWeight: 800, color: accentColor, letterSpacing: '0.03em' }}>
-                  {isCompleted ? 'Completed' : 'Ongoing'}
-                </span>
-                <span style={{ color: '#475569', fontSize: '0.72rem' }}>—</span>
-                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
-                  {isCompleted
-                    ? (completedAtTs ? `at ${formatDate(completedAtTs)}` : 'finished')
-                    : (remainingSec > 0 ? `ends in ${formatRemainingDuration(remainingSec)}` : 'active')}
-                </span>
-              </div>
-              {!isCompleted && m.despawnTimestamp && remainingSec > 0 && (
-                <div style={{ marginTop: '3px', paddingLeft: '20px', fontSize: '0.67rem', color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
-                  Ends at {formatDate(m.despawnTimestamp)}
+              <div className="ao-inv-header">
+                <div>
+                  <h2 id="ao-inv-modal-title" className="ao-inv-title">
+                    Empire Gameplay Investments
+                  </h2>
+                  <div className="ao-inv-sub">
+                    Cumulative construction &amp; research spend across {userPlanets.length} planets · Rates {investmentBreakdown.rates.metal}:{investmentBreakdown.rates.crystal}:{investmentBreakdown.rates.deuterium}
+                  </div>
                 </div>
-              )}
+                <button
+                  type="button"
+                  className="ao-inv-close"
+                  onClick={() => setIsInvestmentModalOpen(false)}
+                  aria-label="Close investments breakdown"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="ao-inv-split">
+                {(
+                  [
+                    {
+                      key: 'exp',
+                      title: 'Expedition Investments',
+                      totalLabel: 'Total Expedition Investment',
+                      totalMsu: investmentBreakdown.expeditionTotalMsu,
+                      items: investmentBreakdown.expedition,
+                      paneCls: 'ao-inv-pane-exp',
+                    },
+                    {
+                      key: 'orion',
+                      title: 'Orion Investments',
+                      totalLabel: 'Total Orion Investment',
+                      totalMsu: investmentBreakdown.orionTotalMsu,
+                      items: investmentBreakdown.orion,
+                      paneCls: 'ao-inv-pane-orion',
+                    },
+                  ] as const
+                ).map((pane) => {
+                  const activeItems = pane.items.filter((i) => i.applies);
+                  const inactiveItems = pane.items.filter((i) => !i.applies);
+                  return (
+                    <section key={pane.key} className={`ao-inv-pane ${pane.paneCls}`}>
+                      <div className="ao-inv-pane-head">
+                        <span className="ao-inv-pane-title">{pane.title}</span>
+                        <span className="ao-inv-pane-meta">{activeItems.length} active</span>
+                      </div>
+                      <div className="ao-inv-list">
+                        {activeItems.map((item) => (
+                          <div key={item.key} className="ao-inv-row">
+                            <div className="ao-inv-item-left">
+                              <img src={item.icon} alt={item.name} className="ao-inv-icon" />
+                              <div className="ao-inv-item-text">
+                                <span className="ao-inv-item-name">{item.name}</span>
+                                {item.note && <span className="ao-inv-item-note">{item.note}</span>}
+                              </div>
+                            </div>
+                            <div className="ao-inv-item-right">
+                              <span className="ao-inv-lvl mono">Lv {item.totalLevels}</span>
+                              <span className="ao-inv-msu mono">{formatNumber(item.msu)} MSU</span>
+                            </div>
+                          </div>
+                        ))}
+                        {inactiveItems.length > 0 && (
+                          <>
+                            <div className="ao-inv-divider">
+                              <span>No investment / Doesn&apos;t Apply</span>
+                            </div>
+                            {inactiveItems.map((item) => (
+                              <div key={item.key} className="ao-inv-row empty">
+                                <div className="ao-inv-item-left">
+                                  <img src={item.icon} alt={item.name} className="ao-inv-icon" />
+                                  <div className="ao-inv-item-text">
+                                    <span className="ao-inv-item-name">{item.name}</span>
+                                    {item.note && <span className="ao-inv-item-note">{item.note}</span>}
+                                  </div>
+                                </div>
+                                <div className="ao-inv-item-right">
+                                  <span className="ao-inv-lvl mono">Lv {item.totalLevels}</span>
+                                  <span className="ao-inv-msu mono">—</span>
+                                </div>
+                              </div>
+                            ))}
+                          </>
+                        )}
+                      </div>
+                      <div className="ao-inv-total">
+                        <span className="ao-inv-total-label">{pane.totalLabel}</span>
+                        <strong className="ao-inv-total-val mono">
+                          {formatNumber(pane.totalMsu)} MSU
+                        </strong>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
             </motion.div>
-          );
-        })()}
+          </motion.div>
+        )}
       </AnimatePresence>
 
     </div>

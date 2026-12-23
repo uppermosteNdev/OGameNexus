@@ -587,6 +587,9 @@ export interface ScrapedServerData {
     cargoHyperspaceTechMultiplier: number;
     researchDurationDivisor?: number;
     explorerBonusIncreasedResearchSpeed?: number;
+    debrisFactor?: number;
+    debrisInDeuterium?: boolean;
+    globalDeuteriumSaveFactor?: number;
 }
 
 export function parseServerDataXml(xml: string): ScrapedServerData {
@@ -609,7 +612,21 @@ export function parseServerDataXml(xml: string): ScrapedServerData {
         bonusFields: getVal('bonusFields'),
         cargoHyperspaceTechMultiplier: getVal('cargoHyperspaceTechMultiplier'),
         researchDurationDivisor: getVal('researchDurationDivisor') || 1,
-        explorerBonusIncreasedResearchSpeed: getVal('explorerBonusIncreasedResearchSpeed') || 0.25
+        explorerBonusIncreasedResearchSpeed: getVal('explorerBonusIncreasedResearchSpeed') || 0.25,
+        debrisFactor: (() => {
+            const match = xml.match(/<debrisFactor>\s*([0-9.]+)\s*<\/debrisFactor>/i);
+            const v = match ? parseFloat(match[1]) : NaN;
+            return !isNaN(v) && v >= 0 && v <= 1 ? v : 0.3;
+        })(),
+        debrisInDeuterium: (() => {
+            const match = xml.match(/<debrisInDeuterium>\s*([01]|true|false)\s*<\/debrisInDeuterium>/i);
+            return match ? (match[1] === '1' || match[1].toLowerCase() === 'true') : true;
+        })(),
+        globalDeuteriumSaveFactor: (() => {
+            const match = xml.match(/<globalDeuteriumSaveFactor>\s*([0-9.]+)\s*<\/globalDeuteriumSaveFactor>/i);
+            const v = match ? parseFloat(match[1]) : NaN;
+            return !isNaN(v) && v > 0 && v <= 1 ? v : 1;
+        })()
     };
 }
 

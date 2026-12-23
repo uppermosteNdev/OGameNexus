@@ -39,12 +39,18 @@ import {
     updateCloudSyncConfig,
     getLocalAccountRecordCounts,
     fetchCloudSyncStatus,
+    isE2eeVaultUnlocked,
     syncAllOptedInAccounts,
     removeAccountFromCloud,
     CloudSyncConfig,
     LocalAccountRecordCounts,
     CloudAccountStatusDto,
 } from '../../utils/cloudSyncClient';
+import { CloudSyncE2eePanel } from '../components/CloudSyncE2eePanel';
+import {
+    flushDirtySyncQueue,
+    queueStrandedAnomaliesForManualSync,
+} from '../../background/cloudSyncScheduler';
 import { SyncCategory } from '../../utils/cloudSyncMerge';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
@@ -101,6 +107,8 @@ const Settings: React.FC = () => {
     const [pendingQueueByAccount, setPendingQueueByAccount] = useState<Record<string, number>>({});
     const [confirmRemoveCloudKey, setConfirmRemoveCloudKey] = useState<string | null>(null);
     const [cooldownNowTick, setCooldownNowTick] = useState(Date.now());
+    const [isE2eeUnlocked, setIsE2eeUnlocked] = useState(true);
+    const [signOutWarningMode, setSignOutWarningMode] = useState<null | 'current' | 'all'>(null);
 
     // Live 1s UI countdown tick while manual-sync cooldown is active (pure local UI state, zero polling)
     React.useEffect(() => {
@@ -171,23 +179,34 @@ const Settings: React.FC = () => {
             }
             setPendingQueueByAccount(qMap);
 
+            let effectiveCfg = cfg;
+            if (fetchRemoteStatus) {
+                await fetchCloudSyncStatus(false).catch(() => null);
+                effectiveCfg = await getCloudSyncConfig();
+                setSyncConfig(effectiveCfg);
+            }
+
             setOptInSelectedAccounts((prev) => {
                 const next = { ...prev };
                 for (const la of localCounts) {
                     const k = accountSyncKey(la.universeId, la.playerId);
-                    if (next[k] === undefined) next[k] = cfg.accounts[k]?.enabled ?? false;
+                    if (next[k] === undefined) {
+                        const localTotal =
+                            (la.expeditions || 0) +
+                            (la.discoveries || 0) +
+                            (la.anomalies || 0) +
+                            (la.combats || 0) +
+                            (la.debris || 0);
+                        next[k] = effectiveCfg.accounts[k]?.enabled ?? localTotal > 0;
+                    }
                 }
-                for (const ca of cfg.cachedCloudAccounts) {
+                for (const ca of effectiveCfg.cachedCloudAccounts) {
                     const k = accountSyncKey(ca.universeId, ca.playerId);
-                    if (next[k] === undefined) next[k] = cfg.accounts[k]?.enabled ?? false;
+                    if (next[k] === undefined) next[k] = effectiveCfg.accounts[k]?.enabled ?? true;
                 }
                 return next;
             });
-
-            if (fetchRemoteStatus) {
-                await fetchCloudSyncStatus(false).catch(() => null);
-                setSyncConfig(await getCloudSyncConfig());
-            }
+            setIsE2eeUnlocked(await isE2eeVaultUnlocked().catch(() => false));
         } catch (err) {
             console.warn('[Settings] refreshSyncData warning:', err);
         }
@@ -351,7 +370,7 @@ const Settings: React.FC = () => {
             if (res.status === 'signed_in') {
                 setAccount(res.user);
                 setShowFallbackPanel(false);
-                showToast(`Signed in as ${res.user.email}`);
+                showToast(`Signed in as ${res.user.email || res.user.name || 'Nexus Cloud'}`);
                 await refreshCloudState(true);
             } else if (res.status === 'fallback_required') {
                 setFallbackStartUrl(res.startUrl);
@@ -375,7 +394,7 @@ const Settings: React.FC = () => {
                 setAccount(res.user);
                 setFallbackCode('');
                 setShowFallbackPanel(false);
-                showToast(`Signed in as ${res.user.email}`);
+                showToast(`Signed in as ${res.user.email || res.user.name || 'Nexus Cloud'}`);
                 await refreshCloudState(true);
             } else {
                 setAuthError(res.error);
@@ -385,7 +404,9 @@ const Settings: React.FC = () => {
         }
     };
 
-    const handleSignOutCurrent = async () => {
+    const isE2eeEncrypted = (syncConfig.e2ee?.encryptionVersion ?? account?.encryptionVersion ?? 0) === 1;
+
+    const performSignOutCurrent = async () => {
         setIsAuthBusy(true);
         setAuthError(null);
         try {
@@ -399,7 +420,7 @@ const Settings: React.FC = () => {
         }
     };
 
-    const handleSignOutAll = async () => {
+    const performSignOutAll = async () => {
         setIsAuthBusy(true);
         setAuthError(null);
         try {
@@ -411,6 +432,22 @@ const Settings: React.FC = () => {
         } finally {
             setIsAuthBusy(false);
         }
+    };
+
+    const handleSignOutCurrent = async () => {
+        if (isE2eeEncrypted && isE2eeUnlocked) {
+            setSignOutWarningMode('current');
+            return;
+        }
+        await performSignOutCurrent();
+    };
+
+    const handleSignOutAll = async () => {
+        if (isE2eeEncrypted && isE2eeUnlocked) {
+            setSignOutWarningMode('all');
+            return;
+        }
+        await performSignOutAll();
     };
 
     const handleRevokeDevice = async (sessionId: string) => {
@@ -642,20 +679,62 @@ const Settings: React.FC = () => {
         setIsSyncingNow(true);
         setSyncProgressMsg('Flushing pending deltas...');
         try {
+            let flushError: string | null = null;
+            let portFailed = false;
+
             if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-                await new Promise<void>((resolve) => {
-                    chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_FLUSH_DIRTY' }, () => {
-                        void chrome.runtime?.lastError;
-                        resolve();
-                    });
+                const bgRes = await new Promise<{ ok: boolean; error?: string; portFailed?: boolean }>((resolve) => {
+                    try {
+                        chrome.runtime.sendMessage({ type: 'CLOUD_SYNC_FLUSH_DIRTY' }, (resp: any) => {
+                            const lastErr = chrome.runtime?.lastError;
+                            if (lastErr) {
+                                resolve({ ok: false, error: lastErr.message, portFailed: true });
+                                return;
+                            }
+                            if (resp && resp.success === false) {
+                                resolve({ ok: false, error: resp.error || 'Failed to push pending changes' });
+                                return;
+                            }
+                            resolve({ ok: Boolean(resp?.success) });
+                        });
+                    } catch (e: any) {
+                        resolve({ ok: false, error: e?.message, portFailed: true });
+                    }
                 });
+                if (!bgRes.ok) {
+                    if (bgRes.portFailed || !bgRes.error) {
+                        portFailed = true;
+                    } else {
+                        flushError = bgRes.error;
+                    }
+                }
+            } else {
+                portFailed = true;
             }
+
+            if (portFailed) {
+                try {
+                    await queueStrandedAnomaliesForManualSync();
+                    await flushDirtySyncQueue(true);
+                } catch (err: any) {
+                    flushError = err?.message || 'Failed to push pending changes';
+                }
+            }
+
             const res = await syncAllOptedInAccounts((msg) => setSyncProgressMsg(msg));
+            const combinedErrors = flushError ? [flushError, ...res.errors] : res.errors;
+            if (flushError) {
+                await updateCloudSyncConfig((prev) => ({
+                    ...prev,
+                    lastSyncError: combinedErrors[0],
+                }));
+            }
+
             await refreshSyncData(false);
             setCooldownNowTick(Date.now());
             window.setTimeout(() => setCooldownNowTick(Date.now()), MANUAL_SYNC_COOLDOWN_MS + 100);
-            if (res.errors.length > 0) {
-                setAuthError(res.errors[0]);
+            if (combinedErrors.length > 0) {
+                setAuthError(combinedErrors[0]);
             } else {
                 showToast(`Synced ${res.syncedCount} account${res.syncedCount === 1 ? '' : 's'}.`);
             }
@@ -1289,8 +1368,8 @@ const Settings: React.FC = () => {
                                                 <div className="nx-avatar-fallback">{account.name?.[0]?.toUpperCase() || 'N'}</div>
                                             )}
                                             <div style={{ minWidth: 0 }}>
-                                                <div className="nx-cloud-name">{account.name}</div>
-                                                <div className="nx-cloud-email">{account.email}</div>
+                                                <div className="nx-cloud-name">{account.name || 'Nexus Cloud'}</div>
+                                                <div className="nx-cloud-email">{account.email || 'Zero-Knowledge Cloud Account'}</div>
                                             </div>
                                         </div>
                                         <span className="nx-pill connected">
@@ -1309,6 +1388,15 @@ const Settings: React.FC = () => {
                                             </div>
                                         </div>
                                     )}
+
+                                    <CloudSyncE2eePanel
+                                        isEncrypted={isE2eeEncrypted}
+                                        isUnlocked={isE2eeUnlocked}
+                                        hasLegacyAccounts={syncConfig.cachedCloudAccounts.length > 0}
+                                        onStatusChanged={() => refreshSyncData(true)}
+                                        onToast={(msg) => showToast(msg)}
+                                        onError={(msg) => setAuthError(msg)}
+                                    />
 
                                     <div className="nx-tower-section">
                                         {syncConfig.quotas && (
@@ -1338,16 +1426,18 @@ const Settings: React.FC = () => {
                                             type="button"
                                             className="nx-btn nx-btn-primary"
                                             style={{ width: '100%' }}
-                                            disabled={isSyncingNow || cooldownLeft > 0}
+                                            disabled={isSyncingNow || cooldownLeft > 0 || (isE2eeEncrypted && !isE2eeUnlocked)}
                                             onClick={handleManualSyncNow}
                                         >
                                             <RefreshCw size={14} className={isSyncingNow ? 'nx-spin' : undefined} />
                                             <span>
-                                                {isSyncingNow
-                                                    ? 'Syncing changes...'
-                                                    : cooldownLeft > 0
-                                                        ? `Sync Now (${cooldownLeft}s)`
-                                                        : 'Sync Now'}
+                                                {isE2eeEncrypted && !isE2eeUnlocked
+                                                    ? 'Unlock Vault to Sync'
+                                                    : isSyncingNow
+                                                        ? 'Syncing changes...'
+                                                        : cooldownLeft > 0
+                                                            ? `Sync Now (${cooldownLeft}s)`
+                                                            : 'Sync Now'}
                                             </span>
                                         </button>
                                     </div>
@@ -1463,8 +1553,8 @@ const Settings: React.FC = () => {
                                         <div className="nx-avatar-fallback">{account.name?.[0]?.toUpperCase() || 'N'}</div>
                                     )}
                                     <div style={{ minWidth: 0 }}>
-                                        <div className="nx-cloud-name">{account.name}</div>
-                                        <div className="nx-cloud-email">{account.email}</div>
+                                        <div className="nx-cloud-name">{account.name || 'Nexus Cloud'}</div>
+                                        <div className="nx-cloud-email">{account.email || 'Zero-Knowledge Cloud Account'}</div>
                                     </div>
                                 </div>
                                 <span className="nx-pill connected">
@@ -1485,76 +1575,107 @@ const Settings: React.FC = () => {
                             )}
 
                             <div className="nx-panel-body" style={{ borderBottom: '1px solid var(--nx-border-hairline)' }}>
-                                <div style={{ fontSize: '13.5px', fontWeight: 600, marginBottom: '4px' }}>
-                                    Enable Automatic Cloud Sync
-                                </div>
-                                <p style={{ margin: '0 0 14px', fontSize: '12.5px', color: 'var(--nx-text-secondary)', lineHeight: 1.5 }}>
-                                    Sync Expeditions, Lifeform Discoveries, Anomalies (including Orion scanner history), Combat Reports, and Debris Harvests across your browsers using compressed D1/R2 storage. Game cookies, inbox text, and raw combat HTML never leave your device.
-                                </p>
-
-                                <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--nx-text-secondary)', marginBottom: '8px' }}>
-                                    Categories to sync
-                                </div>
-                                <div className="nx-sync-modules" style={{ marginBottom: '14px' }}>
-                                    {([
-                                        { id: 'expeditions', label: 'Expeditions' },
-                                        { id: 'discoveries', label: 'Lifeform Discoveries' },
-                                        { id: 'anomalies', label: 'Anomalies & Orion' },
-                                        { id: 'combats', label: 'Combat Reports' },
-                                        { id: 'debris', label: 'Debris Harvests' },
-                                    ] as Array<{ id: SyncCategory; label: string }>).map((cat) => (
-                                        <button
-                                            key={cat.id}
-                                            type="button"
-                                            className={`nx-mod-chip ${optInCategories[cat.id] ? 'active' : ''}`}
-                                            onClick={() => setOptInCategories((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))}
-                                        >
-                                            <span>{cat.label}</span>
-                                        </button>
-                                    ))}
-                                </div>
-
-                                {mergedSyncRows.length > 0 && (
+                                {isE2eeEncrypted && !isE2eeUnlocked ? (
+                                    <CloudSyncE2eePanel
+                                        onboardingMode
+                                        isEncrypted
+                                        isUnlocked={false}
+                                        hasLegacyAccounts={syncConfig.cachedCloudAccounts.length > 0}
+                                        onStatusChanged={() => refreshSyncData(true)}
+                                        onToast={(msg) => showToast(msg)}
+                                        onError={(msg) => setAuthError(msg)}
+                                    />
+                                ) : (
                                     <>
-                                        <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--nx-text-secondary)', marginBottom: '8px' }}>
-                                            Accounts to include ({Object.values(optInSelectedAccounts).filter(Boolean).length} selected)
+                                        <div style={{ fontSize: '13.5px', fontWeight: 600, marginBottom: '4px' }}>
+                                            Enable Encrypted Cloud Sync
                                         </div>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px' }}>
-                                            {mergedSyncRows.map((row) => (
-                                                <label className="nx-optin-row" key={row.key}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={optInSelectedAccounts[row.key] ?? false}
-                                                            onChange={(e) =>
-                                                                setOptInSelectedAccounts((prev) => ({ ...prev, [row.key]: e.target.checked }))
-                                                            }
-                                                        />
-                                                        <div>
-                                                            <div style={{ fontSize: '13px', fontWeight: 500 }}>
-                                                                {row.playerName} <span style={{ color: 'var(--nx-text-tertiary)' }}>· {row.universeName}</span>
-                                                            </div>
-                                                            <div className="nx-sync-acc-counts">
-                                                                Expeditions {row.local?.expeditions || 0} · Discoveries {row.local?.discoveries || 0} · Anomalies {row.local?.anomalies || 0} · Combats {row.local?.combats || 0} · Debris {row.local?.debris || 0}
-                                                                {row.cloud ? `  |  Cloud: ${row.cloud.categories.expeditions?.recordCount || 0} / ${row.cloud.categories.discoveries?.recordCount || 0} / ${row.cloud.categories.anomalies?.recordCount || 0} / ${row.cloud.categories.combats?.recordCount || 0} / ${row.cloud.categories.debris?.recordCount || 0}` : ''}
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </label>
+                                        <p style={{ margin: '0 0 14px', fontSize: '12.5px', color: 'var(--nx-text-secondary)', lineHeight: 1.5 }}>
+                                            Sync Expeditions, Lifeform Discoveries, Anomalies (including Orion scanner history), Combat Reports, and Debris Harvests across your browsers using client-side <strong>AES-256-GCM</strong> encryption. Game cookies, inbox text, and raw combat HTML never leave your device.
+                                        </p>
+
+                                        <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--nx-text-secondary)', marginBottom: '8px' }}>
+                                            Categories to sync
+                                        </div>
+                                        <div className="nx-sync-modules" style={{ marginBottom: '14px' }}>
+                                            {([
+                                                { id: 'expeditions', label: 'Expeditions' },
+                                                { id: 'discoveries', label: 'Lifeform Discoveries' },
+                                                { id: 'anomalies', label: 'Anomalies & Orion' },
+                                                { id: 'combats', label: 'Combat Reports' },
+                                                { id: 'debris', label: 'Debris Harvests' },
+                                            ] as Array<{ id: SyncCategory; label: string }>).map((cat) => (
+                                                <button
+                                                    key={cat.id}
+                                                    type="button"
+                                                    className={`nx-mod-chip ${optInCategories[cat.id] ? 'active' : ''}`}
+                                                    onClick={() => setOptInCategories((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))}
+                                                >
+                                                    <span>{cat.label}</span>
+                                                </button>
                                             ))}
+                                        </div>
+
+                                        {mergedSyncRows.length > 0 && (
+                                            <>
+                                                <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--nx-text-secondary)', marginBottom: '8px' }}>
+                                                    Accounts to include ({Object.values(optInSelectedAccounts).filter(Boolean).length} selected)
+                                                </div>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px' }}>
+                                                    {mergedSyncRows.map((row) => (
+                                                        <label className="nx-optin-row" key={row.key}>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={optInSelectedAccounts[row.key] ?? false}
+                                                                    onChange={(e) =>
+                                                                        setOptInSelectedAccounts((prev) => ({ ...prev, [row.key]: e.target.checked }))
+                                                                    }
+                                                                />
+                                                                <div>
+                                                                    <div style={{ fontSize: '13px', fontWeight: 500 }}>
+                                                                        {row.playerName} <span style={{ color: 'var(--nx-text-tertiary)' }}>· {row.universeName}</span>
+                                                                    </div>
+                                                                    <div className="nx-sync-acc-counts">
+                                                                        Expeditions {row.local?.expeditions || 0} · Discoveries {row.local?.discoveries || 0} · Anomalies {row.local?.anomalies || 0} · Combats {row.local?.combats || 0} · Debris {row.local?.debris || 0}
+                                                                        {row.cloud ? `  |  Cloud: ${row.cloud.categories.expeditions?.recordCount || 0} / ${row.cloud.categories.discoveries?.recordCount || 0} / ${row.cloud.categories.anomalies?.recordCount || 0} / ${row.cloud.categories.combats?.recordCount || 0} / ${row.cloud.categories.debris?.recordCount || 0}` : ''}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </label>
+                                                    ))}
+                                                </div>
+                                            </>
+                                        )}
+
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                                            <CloudSyncE2eePanel
+                                                onboardingMode
+                                                isEncrypted={false}
+                                                isUnlocked
+                                                hasLegacyAccounts={syncConfig.cachedCloudAccounts.length > 0}
+                                                onboardingSelection={{
+                                                    categories: optInCategories,
+                                                    accounts: optInSelectedAccounts,
+                                                }}
+                                                setupDisabled={isSyncingNow || !Object.values(optInCategories).some(Boolean)}
+                                                onStatusChanged={() => refreshSyncData(true)}
+                                                onToast={(msg) => showToast(msg)}
+                                                onError={(msg) => setAuthError(msg)}
+                                            />
+                                            {syncConfig.cachedCloudAccounts.length > 0 && syncConfig.e2ee?.legacyV0Allowed !== false && (
+                                                <button
+                                                    type="button"
+                                                    className="nx-text-link"
+                                                    disabled={isSyncingNow || !Object.values(optInCategories).some(Boolean)}
+                                                    onClick={handleEnableCloudSync}
+                                                >
+                                                    {isSyncingNow ? (syncProgressMsg || 'Syncing...') : 'Or enable Standard Sync (v0) without upgrading yet'}
+                                                </button>
+                                            )}
                                         </div>
                                     </>
                                 )}
-
-                                <button
-                                    type="button"
-                                    className="nx-btn nx-btn-primary"
-                                    disabled={isSyncingNow || !Object.values(optInCategories).some(Boolean)}
-                                    onClick={handleEnableCloudSync}
-                                >
-                                    <RefreshCw size={14} className={isSyncingNow ? 'nx-spin' : undefined} />
-                                    <span>{isSyncingNow ? (syncProgressMsg || 'Syncing...') : 'Enable Cloud Sync & Sync Now'}</span>
-                                </button>
                             </div>
 
                             <div className="nx-sub-header">
@@ -1649,7 +1770,7 @@ const Settings: React.FC = () => {
                                         <strong>
                                             <ShieldCheck size={13} /> Stored on Nexus Cloud
                                         </strong>
-                                        Google ID, display name, email, avatar URL, browser label, and a hashed session token.
+                                        Salted hash of your Google ID, end-to-end encrypted gameplay backups (AES-256-GCM), browser label, and hashed session token. Your Google email, name, and avatar stay local.
                                     </div>
                                     <div className="nx-privacy-box never">
                                         <strong>
@@ -1975,6 +2096,67 @@ const Settings: React.FC = () => {
             )}
 
             {/* Delete Cloud Account Modal */}
+            {signOutWarningMode && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(2, 6, 14, 0.78)',
+                        backdropFilter: 'blur(4px)',
+                        zIndex: 9999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '20px',
+                    }}
+                >
+                    <div
+                        style={{
+                            width: '100%',
+                            maxWidth: '440px',
+                            background: 'var(--nx-surface, #0c1526)',
+                            border: '1px solid rgba(251, 191, 36, 0.45)',
+                            borderRadius: '14px',
+                            padding: '22px',
+                            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.65)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '14px',
+                        }}
+                    >
+                        <h3 style={{ margin: 0, fontSize: '16px', color: '#fff' }}>
+                            Save Your Recovery Key First
+                        </h3>
+                        <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.5, color: '#cbd5e1' }}>
+                            Signing out removes your encryption key from this browser. Make sure you saved your{' '}
+                            <code>NX-</code> recovery key — you will need it to unlock Cloud Sync when you sign back in.
+                        </p>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                            <button
+                                type="button"
+                                className="nx-btn nx-btn-ghost nx-btn-sm"
+                                onClick={() => setSignOutWarningMode(null)}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="nx-btn nx-btn-primary nx-btn-sm"
+                                onClick={async () => {
+                                    const mode = signOutWarningMode;
+                                    setSignOutWarningMode(null);
+                                    if (mode === 'all') await performSignOutAll();
+                                    else await performSignOutCurrent();
+                                }}
+                            >
+                                I have my key — Sign Out
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {showDeleteModal && (
                 <div className="nx-modal-backdrop" onClick={() => setShowDeleteModal(false)}>
                     <div className="nx-modal-card" onClick={(e) => e.stopPropagation()}>

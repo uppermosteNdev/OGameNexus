@@ -1,0 +1,1786 @@
+/* Scoped Obsidian Carbon design system for Anomalies dashboard */
+.anomalies-obsidian {
+  --oc-canvas: #090a0d;
+  --oc-surface: #111317;
+  --oc-surface-2: #16181e;
+  --oc-surface-3: #1d2028;
+  --oc-inset: #0c0e13;
+  --oc-border: rgba(255, 255, 255, 0.08);
+  --oc-border-strong: rgba(255, 255, 255, 0.16);
+  --oc-text: #f4f5f7;
+  --oc-text-2: #a3aab8;
+  --oc-text-3: #7f8796;
+  --oc-pos: #34d399;
+  --oc-neg: #f87171;
+  --oc-live: #fbbf24;
+  --oc-info: #7dd3fc;
+  --oc-accent: #fbbf24;
+  --oc-accent-dim: rgba(251, 191, 36, 0.12);
+  --oc-metal: #e6953c;
+  --oc-crystal: #4caee6;
+  --oc-deut: #43d159;
+  --oc-ships: #e5c04b;
+  --oc-xp: #c084fc;
+  --oc-radius: 10px;
+  --oc-radius-sm: 6px;
+  --oc-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --oc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  color: var(--oc-text);
+  font-family: var(--oc-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  background: transparent;
+  min-height: 100%;
+  padding: 22px 32px 56px;
+}
+
+.anomalies-obsidian .ao-inner {
+  max-width: 1480px;
+  margin: 0 auto;
+}
+
+.anomalies-obsidian *,
+.anomalies-obsidian *::before,
+.anomalies-obsidian *::after {
+  box-sizing: border-box;
+}
+
+.anomalies-obsidian .mono {
+  font-family: var(--oc-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Header */
+.anomalies-obsidian .ao-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.anomalies-obsidian .ao-title-group h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--oc-text);
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.anomalies-obsidian .ao-title-sub {
+  font-size: 12px;
+  color: var(--oc-text-3);
+  margin-top: 2px;
+}
+
+.anomalies-obsidian .ao-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.anomalies-obsidian .ao-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--oc-radius-sm);
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border);
+  font-size: 11px;
+  color: var(--oc-text-2);
+}
+
+.anomalies-obsidian .ao-meta-pill strong {
+  color: var(--oc-text);
+  font-weight: 600;
+}
+
+.anomalies-obsidian .ao-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--oc-radius-sm);
+  background: var(--oc-surface-2);
+  border: 1px solid var(--oc-border);
+  color: var(--oc-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.anomalies-obsidian .ao-action-btn:hover {
+  color: var(--oc-text);
+  border-color: var(--oc-border-strong);
+  background: var(--oc-surface-3);
+}
+
+.anomalies-obsidian .ao-action-btn.spinning svg {
+  animation: ao-spin 1s linear infinite;
+}
+
+@keyframes ao-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Main container & Hero split */
+.anomalies-obsidian .ao-main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.anomalies-obsidian .ao-hero-split {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 16px;
+  align-items: stretch;
+}
+
+@media (max-width: 1160px) {
+  .anomalies-obsidian .ao-hero-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.anomalies-obsidian .ao-left-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Card surface */
+.anomalies-obsidian .ao-card {
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius);
+  padding: 16px 18px;
+  position: relative;
+}
+
+.anomalies-obsidian .ao-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.anomalies-obsidian .ao-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--oc-text);
+  letter-spacing: -0.01em;
+}
+
+.anomalies-obsidian .ao-card-sub {
+  font-size: 11px;
+  color: var(--oc-text-3);
+}
+
+/* Ongoing Operations */
+.anomalies-obsidian .ao-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--oc-live);
+}
+
+.anomalies-obsidian .ao-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--oc-live);
+  box-shadow: 0 0 6px var(--oc-live);
+}
+
+.anomalies-obsidian .ao-ongoing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.anomalies-obsidian .ao-ongoing-item {
+  background: var(--oc-surface-2);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius-sm);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.anomalies-obsidian .ao-ongoing-item:hover {
+  border-color: var(--oc-border-strong);
+  background: var(--oc-surface-3);
+}
+
+.anomalies-obsidian .ao-ongoing-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.anomalies-obsidian .ao-ongoing-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--oc-text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.anomalies-obsidian .ao-ongoing-name span.coords {
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  color: var(--oc-info);
+  font-weight: 500;
+}
+
+.anomalies-obsidian .ao-ongoing-timer {
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  color: var(--oc-live);
+  white-space: nowrap;
+}
+
+.anomalies-obsidian .ao-ongoing-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.anomalies-obsidian .ao-wave-segs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.anomalies-obsidian .ao-wave-seg {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.anomalies-obsidian .ao-wave-seg.done {
+  background: var(--oc-pos);
+}
+
+.anomalies-obsidian .ao-wave-seg.now {
+  background: var(--oc-live);
+}
+
+/* Empire Bonus Summary */
+.anomalies-obsidian .ao-bonus-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.anomalies-obsidian .ao-bonus-tile {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  background: var(--oc-surface-2);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius-sm);
+}
+
+.anomalies-obsidian .ao-bonus-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.anomalies-obsidian .ao-bonus-lbl {
+  font-size: 11px;
+  color: var(--oc-text-3);
+  line-height: 1.2;
+}
+
+.anomalies-obsidian .ao-bonus-val {
+  font-family: var(--oc-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  margin-top: 1px;
+}
+
+.anomalies-obsidian .ao-bonus-lvl {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--oc-text-3);
+  margin-left: 4px;
+}
+
+/* Chart Sheet */
+.anomalies-obsidian .ao-chart-sheet {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.anomalies-obsidian .ao-chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.anomalies-obsidian .ao-chart-tabs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  background: var(--oc-inset);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius-sm);
+}
+
+.anomalies-obsidian .ao-chart-tab {
+  padding: 5px 9px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--oc-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+}
+
+.anomalies-obsidian .ao-chart-tab:hover {
+  color: var(--oc-text-2);
+}
+
+.anomalies-obsidian .ao-chart-tab.active {
+  background: var(--oc-surface-3);
+  color: var(--oc-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.anomalies-obsidian .ao-chart-box {
+  width: 100%;
+  height: 290px;
+  min-height: 260px;
+}
+
+.anomalies-obsidian .ao-chart-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.anomalies-obsidian .ao-sum-pill {
+  background: var(--oc-surface-2);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius-sm);
+  padding: 8px 12px;
+}
+
+.anomalies-obsidian .ao-sum-lbl {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--oc-text-3);
+  margin-bottom: 2px;
+}
+
+.anomalies-obsidian .ao-sum-val {
+  font-family: var(--oc-font-mono);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* Ledger Section (Clean Table) */
+.anomalies-obsidian .ledger-section {
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius);
+  overflow: visible;
+}
+
+.anomalies-obsidian .ledger-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--oc-border);
+}
+
+.anomalies-obsidian .ledger-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.anomalies-obsidian .ledger-title h2 {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--oc-text);
+  margin: 0;
+}
+
+.anomalies-obsidian .ledger-count {
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  color: var(--oc-text-3);
+  padding: 2px 8px;
+  background: var(--oc-inset);
+  border: 1px solid var(--oc-border);
+  border-radius: 4px;
+}
+
+.anomalies-obsidian .ledger-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.anomalies-obsidian .seg-ctrl {
+  display: inline-flex;
+  background: var(--oc-inset);
+  border: 1px solid var(--oc-border);
+  border-radius: 5px;
+  padding: 2px;
+}
+
+.anomalies-obsidian .seg-ctrl button {
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: var(--oc-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.anomalies-obsidian .seg-ctrl button:hover {
+  color: var(--oc-text-2);
+}
+
+.anomalies-obsidian .seg-ctrl button.active {
+  background: var(--oc-surface-3);
+  color: var(--oc-text);
+}
+
+.anomalies-obsidian .ep-filter-btn {
+  padding: 5px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-inset);
+  color: var(--oc-text-3);
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.anomalies-obsidian .ep-filter-btn.active {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--oc-pos);
+}
+
+.anomalies-obsidian .search-input {
+  background: var(--oc-inset);
+  border: 1px solid var(--oc-border);
+  border-radius: 5px;
+  padding: 5px 10px;
+  color: var(--oc-text);
+  font-size: 11.5px;
+  width: 195px;
+  outline: none;
+  transition: border-color 0.14s ease;
+}
+
+.anomalies-obsidian .search-input::placeholder {
+  color: var(--oc-text-3);
+}
+
+.anomalies-obsidian .search-input:focus {
+  border-color: var(--oc-border-strong);
+}
+
+/* Clean Table */
+.anomalies-obsidian .clean-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.anomalies-obsidian table.clean-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.anomalies-obsidian table.clean-table th {
+  text-align: left;
+  padding: 9px 12px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--oc-text-3);
+  border-bottom: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.anomalies-obsidian table.clean-table th.r {
+  text-align: right;
+}
+
+.anomalies-obsidian table.clean-table th.sortable {
+  cursor: pointer;
+}
+
+.anomalies-obsidian table.clean-table th.sortable:hover {
+  color: var(--oc-text-2);
+}
+
+.anomalies-obsidian table.clean-table th.sort-active {
+  color: var(--oc-text);
+}
+
+.anomalies-obsidian table.clean-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--oc-border);
+  vertical-align: middle;
+}
+
+.anomalies-obsidian table.clean-table td.r {
+  text-align: right;
+  font-family: var(--oc-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.anomalies-obsidian table.clean-table tr.m-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.anomalies-obsidian table.clean-table tr.m-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.anomalies-obsidian table.clean-table tr.m-row.expanded {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.anomalies-obsidian table.clean-table tr.m-row.expanded td {
+  border-bottom-color: transparent;
+}
+
+.anomalies-obsidian .chev-cell {
+  width: 28px;
+  padding-right: 0 !important;
+  color: var(--oc-text-3);
+  text-align: center;
+}
+
+.anomalies-obsidian .chev-icon {
+  display: inline-block;
+  transition: transform 0.15s ease;
+  font-size: 13px;
+}
+
+.anomalies-obsidian tr.m-row.expanded .chev-icon {
+  transform: rotate(90deg);
+  color: var(--oc-text);
+}
+
+/* Anomaly mission icon */
+.anomalies-obsidian .anom-ico {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 5px;
+  transition: transform 0.12s ease;
+}
+
+.anomalies-obsidian .anom-ico.pvp {
+  filter: sepia(1) saturate(4.2) hue-rotate(-14deg) brightness(1.08);
+}
+
+.anomalies-obsidian tr.m-row:hover .anom-ico {
+  transform: scale(1.06);
+}
+
+.anomalies-obsidian .m-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: relative;
+  z-index: 1;
+}
+
+.anomalies-obsidian td.m-live-cell {
+  position: relative;
+}
+
+.anomalies-obsidian .m-live-particles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 72%, transparent 100%);
+}
+
+.anomalies-obsidian .m-p {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: ao-particle-drift var(--p-dur, 5.2s) linear var(--p-delay, 0s) infinite;
+}
+
+.anomalies-obsidian .m-p::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--p-sz, 2px);
+  height: var(--p-sz, 2px);
+  border-radius: 50%;
+  background: var(--p-col, rgba(251, 191, 36, 0.9));
+  box-shadow: 0 0 var(--p-glow, 4px) var(--p-col, rgba(251, 191, 36, 0.6));
+  transform: translateY(-50%);
+}
+
+.anomalies-obsidian .m-p-1 { top: 18%; --p-sz: 2px;   --p-dur: 5.3s; --p-delay: -1.1s; --p-dy-mid: -3px; --p-dy: 1px;  --p-op: 0.42; --p-glow: 4px; --p-col: rgba(251, 191, 36, 0.95); }
+.anomalies-obsidian .m-p-2 { top: 34%; --p-sz: 1.5px; --p-dur: 6.7s; --p-delay: -4.2s; --p-dy-mid: 2px;  --p-dy: -2px; --p-op: 0.28; --p-glow: 2px; --p-col: rgba(253, 230, 138, 0.9); }
+.anomalies-obsidian .m-p-3 { top: 52%; --p-sz: 2.5px; --p-dur: 4.9s; --p-delay: -2.6s; --p-dy-mid: -2px; --p-dy: 2px;  --p-op: 0.36; --p-glow: 5px; --p-col: rgba(251, 191, 36, 0.85); }
+.anomalies-obsidian .m-p-4 { top: 71%; --p-sz: 1.5px; --p-dur: 7.3s; --p-delay: -0.5s; --p-dy-mid: 3px;  --p-dy: -1px; --p-op: 0.26; --p-glow: 3px; --p-col: rgba(253, 230, 138, 0.85); }
+.anomalies-obsidian .m-p-5 { top: 84%; --p-sz: 2px;   --p-dur: 6.1s; --p-delay: -3.4s; --p-dy-mid: -2px; --p-dy: 1px;  --p-op: 0.34; --p-glow: 4px; --p-col: rgba(251, 191, 36, 0.9); }
+.anomalies-obsidian .m-p-6 { top: 24%; --p-sz: 1.5px; --p-dur: 7.9s; --p-delay: -5.8s; --p-dy-mid: 2px;  --p-dy: 4px;  --p-op: 0.22; --p-glow: 2px; --p-col: rgba(255, 255, 255, 0.75); }
+.anomalies-obsidian .m-p-7 { top: 44%; --p-sz: 2px;   --p-dur: 5.9s; --p-delay: -0.9s; --p-dy-mid: 1px;  --p-dy: -3px; --p-op: 0.32; --p-glow: 3px; --p-col: rgba(253, 224, 71, 0.85); }
+.anomalies-obsidian .m-p-8 { top: 63%; --p-sz: 2.5px; --p-dur: 8.3s; --p-delay: -4.9s; --p-dy-mid: -3px; --p-dy: 0px;  --p-op: 0.24; --p-glow: 5px; --p-col: rgba(251, 191, 36, 0.8); }
+.anomalies-obsidian .m-p-9 { top: 77%; --p-sz: 1.5px; --p-dur: 4.3s; --p-delay: -2.1s; --p-dy-mid: -1px; --p-dy: 2px;  --p-op: 0.30; --p-glow: 2px; --p-col: rgba(253, 230, 138, 0.9); }
+
+@keyframes ao-particle-drift {
+  0% {
+    transform: translate3d(-3%, 0, 0);
+    opacity: 0;
+  }
+  14% {
+    opacity: var(--p-op, 0.32);
+  }
+  50% {
+    transform: translate3d(42%, var(--p-dy-mid, 0px), 0);
+    opacity: calc(var(--p-op, 0.32) * 0.85);
+  }
+  82% {
+    opacity: calc(var(--p-op, 0.32) * 0.45);
+  }
+  100% {
+    transform: translate3d(88%, var(--p-dy, 0px), 0);
+    opacity: 0;
+  }
+}
+
+.anomalies-obsidian .m-wave-pct {
+  color: rgba(251, 191, 36, 0.88);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.anomalies-obsidian .s-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.anomalies-obsidian .s-dot.done {
+  background: var(--oc-pos);
+}
+
+.anomalies-obsidian .s-status-ico {
+  flex-shrink: 0;
+}
+
+.anomalies-obsidian .s-status-ico.done {
+  color: var(--oc-pos);
+}
+
+.anomalies-obsidian .s-status-ico.live {
+  color: var(--oc-live);
+  animation: ao-ico-live-pulse 2.6s ease-in-out infinite;
+}
+
+@keyframes ao-ico-live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.anomalies-obsidian .s-dot.live {
+  background: var(--oc-live);
+  box-shadow: 0 0 6px var(--oc-live);
+  animation: ao-live-blink 2.6s ease-in-out infinite;
+}
+
+@keyframes ao-live-blink {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 7px var(--oc-live);
+  }
+  50% {
+    opacity: 0.22;
+    transform: scale(0.84);
+    box-shadow: 0 0 1px rgba(251, 191, 36, 0.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anomalies-obsidian .s-dot.live,
+  .anomalies-obsidian .s-status-ico.live {
+    animation: ao-live-blink-reduced 4s ease-in-out infinite;
+  }
+
+  .anomalies-obsidian .m-live-particles {
+    display: none;
+  }
+
+  @keyframes ao-live-blink-reduced {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
+}
+
+.anomalies-obsidian .s-dot.defeat {
+  background: var(--oc-neg);
+}
+
+.anomalies-obsidian .m-name {
+  font-weight: 600;
+  color: var(--oc-text);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.anomalies-obsidian .m-meta {
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  color: var(--oc-text-3);
+  margin-top: 2px;
+}
+
+.anomalies-obsidian .m-meta .live-time {
+  color: var(--oc-live);
+}
+
+/* Loot Mix Bar */
+.anomalies-obsidian .mix-cell {
+  min-width: 145px;
+}
+
+.anomalies-obsidian .mix-bar {
+  display: flex;
+  width: 120px;
+  height: 5px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  gap: 1px;
+}
+
+.anomalies-obsidian .mix-bar > span {
+  height: 100%;
+  display: block;
+}
+
+.anomalies-obsidian .mix-sub {
+  font-family: var(--oc-font-mono);
+  font-size: 10.5px;
+  color: var(--oc-text-3);
+  margin-top: 4px;
+}
+
+/* Lithium Icon (matches #7dd3fc sky blue) */
+.anomalies-obsidian .li-ico {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+  vertical-align: -2px;
+  filter: brightness(0) saturate(100%) invert(78%) sepia(54%) saturate(1100%) hue-rotate(162deg) brightness(102%) contrast(98%);
+}
+
+.anomalies-obsidian .res-ico {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+  vertical-align: -2px;
+  border-radius: 2px;
+}
+
+.anomalies-obsidian .ship-hdr-ico {
+  width: 14px;
+  height: 14px;
+  object-fit: cover;
+  vertical-align: -2px;
+  border-radius: 3px;
+}
+
+/* Yield cell */
+.anomalies-obsidian .yield-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.anomalies-obsidian .yield-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.anomalies-obsidian .yield-dot.ep {
+  background: var(--oc-pos);
+}
+
+.anomalies-obsidian .yield-dot.sub {
+  background: var(--oc-text-3);
+}
+
+/* Expanded Editorial Tear-Sheet */
+.anomalies-obsidian tr.detail-row > td {
+  padding: 0 !important;
+  background: var(--oc-inset);
+  border-bottom: 1px solid var(--oc-border-strong);
+}
+
+.anomalies-obsidian .o1-tear {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  border-top: 1px solid var(--oc-border);
+}
+
+@media (max-width: 1020px) {
+  .anomalies-obsidian .o1-tear {
+    grid-template-columns: 1fr;
+  }
+}
+
+.anomalies-obsidian .o1-left {
+  padding: 16px 18px;
+  border-right: 1px solid var(--oc-border);
+  background: rgba(255, 255, 255, 0.012);
+}
+
+@media (max-width: 1020px) {
+  .anomalies-obsidian .o1-left {
+    border-right: none;
+    border-bottom: 1px solid var(--oc-border);
+  }
+}
+
+.anomalies-obsidian .o1-right {
+  padding: 16px 18px;
+  overflow-x: auto;
+}
+
+.anomalies-obsidian .o1-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--oc-text-3);
+  margin-bottom: 6px;
+}
+
+.anomalies-obsidian .o1-big-num {
+  font-family: var(--oc-font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+
+.anomalies-obsidian .o1-big-sub {
+  font-family: var(--oc-font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--oc-text-3);
+  margin-left: 6px;
+}
+
+.anomalies-obsidian .o1-kv-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.anomalies-obsidian .o1-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  padding: 2px 0;
+}
+
+.anomalies-obsidian .o1-kv .k {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--oc-text-2);
+}
+
+.anomalies-obsidian .o1-kv .v {
+  font-family: var(--oc-font-mono);
+  font-weight: 600;
+}
+
+.anomalies-obsidian .o1-kv.sep {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--oc-border);
+}
+
+/* Wave-aligned nested table */
+.anomalies-obsidian table.clean-table table.wave-grid-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl th {
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--oc-text-3);
+  background: transparent;
+  border-bottom: 1px solid var(--oc-border);
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl th.r {
+  text-align: right;
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl td {
+  padding: 8px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  vertical-align: middle;
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl td.r {
+  text-align: right;
+  font-family: var(--oc-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl th.msu-col,
+.anomalies-obsidian table.clean-table table.wave-grid-tbl td.msu-col {
+  padding-right: 12px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl th.btl-col,
+.anomalies-obsidian table.clean-table table.wave-grid-tbl td.btl-col {
+  padding-left: 14px;
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl tr.df-row td {
+  background: rgba(125, 211, 252, 0.02);
+}
+
+.anomalies-obsidian table.clean-table table.wave-grid-tbl tr.sum-row td {
+  border-top: 1px solid var(--oc-border-strong);
+  border-bottom: none;
+  padding-top: 9px;
+  font-weight: 700;
+}
+
+/* Ship cluster + tray */
+.anomalies-obsidian .ship-cluster {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.anomalies-obsidian .ship-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--oc-surface-2);
+  border: 1px solid var(--oc-border);
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--oc-ships);
+  cursor: default;
+}
+
+.anomalies-obsidian .ship-chip img {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.anomalies-obsidian .ship-more-btn {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(229, 192, 75, 0.35);
+  background: rgba(229, 192, 75, 0.1);
+  color: var(--oc-ships);
+  font-family: var(--oc-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.anomalies-obsidian .ship-more-btn:hover {
+  background: rgba(229, 192, 75, 0.18);
+}
+
+.anomalies-obsidian .ship-tray-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border);
+  border-radius: 6px;
+}
+
+.anomalies-obsidian .ship-tray-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  background: var(--oc-surface-2);
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.anomalies-obsidian .ship-tray-item .lhs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--oc-text-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anomalies-obsidian .ship-tray-item img {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+/* Quiet Wins, Loud Losses battle cards */
+.anomalies-obsidian .btl-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+  cursor: default;
+  min-width: 240px;
+}
+
+.anomalies-obsidian .btl-card.flawless {
+  border-color: rgba(52, 211, 153, 0.28);
+  background: rgba(52, 211, 153, 0.05);
+}
+
+.anomalies-obsidian .btl-card.losses {
+  border-color: rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.05);
+}
+
+.anomalies-obsidian .btl-card.defeat {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.06);
+}
+
+.anomalies-obsidian .btl-name {
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--oc-text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.anomalies-obsidian .btl-status {
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.anomalies-obsidian .btl-card.flawless .btl-status {
+  color: var(--oc-pos);
+}
+
+.anomalies-obsidian .btl-card.losses .btl-status {
+  color: var(--oc-live);
+}
+
+.anomalies-obsidian .btl-card.defeat .btl-status {
+  color: var(--oc-neg);
+}
+
+/* Pagination bar */
+.anomalies-obsidian .pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+  border-bottom-left-radius: var(--oc-radius);
+  border-bottom-right-radius: var(--oc-radius);
+}
+
+.anomalies-obsidian .pager-info {
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  color: var(--oc-text-3);
+}
+
+.anomalies-obsidian .pager-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.anomalies-obsidian .pager-btn {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-inset);
+  color: var(--oc-text-2);
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.anomalies-obsidian .pager-btn:hover:not(:disabled) {
+  border-color: var(--oc-border-strong);
+  color: var(--oc-text);
+}
+
+.anomalies-obsidian .pager-btn.active {
+  background: var(--oc-surface-3);
+  border-color: var(--oc-border-strong);
+  color: var(--oc-text);
+}
+
+.anomalies-obsidian .pager-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Colony Infrastructure Matrix (vertical table) */
+.anomalies-obsidian .infra-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--oc-border);
+}
+
+.anomalies-obsidian .infra-sort-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.anomalies-obsidian .infra-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.anomalies-obsidian table.infra-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.anomalies-obsidian table.infra-table th {
+  text-align: center;
+  padding: 9px 10px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--oc-text-3);
+  border-bottom: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+  white-space: nowrap;
+}
+
+.anomalies-obsidian table.infra-table th.l {
+  text-align: left;
+  padding-left: 16px;
+}
+
+.anomalies-obsidian table.infra-table th.r {
+  text-align: right;
+  padding-right: 16px;
+}
+
+.anomalies-obsidian table.infra-table td {
+  padding: 10px 10px;
+  border-bottom: 1px solid var(--oc-border);
+  vertical-align: middle;
+  text-align: center;
+}
+
+.anomalies-obsidian table.infra-table tr:last-child td {
+  border-bottom: none;
+}
+
+.anomalies-obsidian table.infra-table tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.anomalies-obsidian table.infra-table td.l {
+  text-align: left;
+  padding-left: 16px;
+}
+
+.anomalies-obsidian table.infra-table td.r {
+  text-align: right;
+  padding-right: 16px;
+  font-family: var(--oc-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--oc-text-2);
+}
+
+.anomalies-obsidian .infra-colony {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.anomalies-obsidian .infra-planet-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.anomalies-obsidian .infra-planet-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--oc-text);
+  line-height: 1.25;
+}
+
+.anomalies-obsidian .infra-planet-meta {
+  font-family: var(--oc-font-mono);
+  font-size: 11px;
+  color: var(--oc-info);
+  margin-top: 1px;
+}
+
+.anomalies-obsidian .infra-tile {
+  position: relative;
+  display: inline-flex;
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--oc-border-strong);
+  background: var(--oc-inset);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.anomalies-obsidian .infra-tile:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.anomalies-obsidian .infra-tile.dim {
+  opacity: 0.42;
+  border-color: var(--oc-border);
+}
+
+.anomalies-obsidian .infra-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.anomalies-obsidian .infra-lvl-badge {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(9, 10, 13, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-family: var(--oc-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  color: var(--oc-text);
+  text-align: center;
+}
+
+/* Floating Hover Popover */
+.anomalies-obsidian .lab-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  background: #14171f;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-width: 215px;
+  max-width: 290px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  font-size: 11.5px;
+  color: var(--oc-text);
+}
+
+.anomalies-obsidian .tt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--oc-border);
+  font-weight: 700;
+}
+
+.anomalies-obsidian .tt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 11px;
+}
+
+.anomalies-obsidian .tt-sep {
+  border-top: 1px solid var(--oc-border);
+  margin: 6px 0;
+}
+
+/* Utility text colors */
+.anomalies-obsidian .pos { color: var(--oc-pos); }
+.anomalies-obsidian .neg { color: var(--oc-neg); }
+.anomalies-obsidian .live { color: var(--oc-live); }
+.anomalies-obsidian .info { color: var(--oc-info); }
+.anomalies-obsidian .mut { color: var(--oc-text-3); }
+.anomalies-obsidian .metal-c { color: var(--oc-metal); }
+.anomalies-obsidian .crystal-c { color: var(--oc-crystal); }
+.anomalies-obsidian .deut-c { color: var(--oc-deut); }
+.anomalies-obsidian .ships-c { color: var(--oc-ships); }
+.anomalies-obsidian .xp-c { color: var(--oc-xp); }
+
+/* Clickable Investment Header Pills */
+.anomalies-obsidian .ao-meta-pill-btn {
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+
+.anomalies-obsidian .ao-meta-pill-btn:hover {
+  background: var(--oc-surface-2);
+  border-color: var(--oc-border-strong);
+}
+
+.anomalies-obsidian .ao-meta-pill-btn:active {
+  transform: translateY(1px);
+}
+
+.anomalies-obsidian .ao-meta-pill-btn:focus-visible {
+  outline: 2px solid var(--oc-info);
+  outline-offset: 2px;
+}
+
+.anomalies-obsidian .ao-meta-pill-exp {
+  background: rgba(45, 212, 191, 0.08);
+  border-color: rgba(45, 212, 191, 0.28);
+  color: #99f6e4;
+}
+
+.anomalies-obsidian .ao-meta-pill-exp strong {
+  color: #2dd4bf;
+}
+
+.anomalies-obsidian .ao-meta-pill-exp:hover {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: rgba(45, 212, 191, 0.45);
+}
+
+.anomalies-obsidian .ao-meta-pill-orion {
+  background: rgba(250, 204, 21, 0.08);
+  border-color: rgba(250, 204, 21, 0.28);
+  color: #fef08a;
+}
+
+.anomalies-obsidian .ao-meta-pill-orion strong {
+  color: #facc15;
+}
+
+.anomalies-obsidian .ao-meta-pill-orion:hover {
+  background: rgba(250, 204, 21, 0.14);
+  border-color: rgba(250, 204, 21, 0.45);
+}
+
+/* Gameplay Investments Split Modal */
+.anomalies-obsidian .ao-inv-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(4, 6, 10, 0.76);
+  backdrop-filter: blur(6px);
+}
+
+.anomalies-obsidian .ao-inv-modal {
+  width: min(940px, 100%);
+  max-height: min(86vh, 780px);
+  display: flex;
+  flex-direction: column;
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border-strong);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.anomalies-obsidian .ao-inv-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--oc-border);
+}
+
+.anomalies-obsidian .ao-inv-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--oc-text);
+}
+
+.anomalies-obsidian .ao-inv-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--oc-text-3);
+}
+
+.anomalies-obsidian .ao-inv-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-surface-2);
+  color: var(--oc-text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.anomalies-obsidian .ao-inv-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--oc-border-strong);
+  color: var(--oc-text);
+}
+
+.anomalies-obsidian .ao-inv-close:focus-visible {
+  outline: 2px solid var(--oc-info);
+  outline-offset: 2px;
+}
+
+.anomalies-obsidian .ao-inv-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.anomalies-obsidian .ao-inv-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.anomalies-obsidian .ao-inv-pane:first-child {
+  border-right: 1px solid var(--oc-border);
+}
+
+.anomalies-obsidian .ao-inv-pane-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 20px 10px;
+  border-bottom: 1px solid var(--oc-border);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.anomalies-obsidian .ao-inv-pane-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--oc-text);
+  letter-spacing: -0.01em;
+}
+
+.anomalies-obsidian .ao-inv-pane-meta {
+  font-size: 11px;
+  color: var(--oc-text-3);
+}
+
+.anomalies-obsidian .ao-inv-list {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 14px;
+  flex: 1;
+}
+
+.anomalies-obsidian .ao-inv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  transition: background-color 0.12s ease;
+}
+
+.anomalies-obsidian .ao-inv-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.anomalies-obsidian .ao-inv-row.empty {
+  opacity: 0.48;
+}
+
+.anomalies-obsidian .ao-inv-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 6px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--oc-text-3);
+  letter-spacing: 0.01em;
+}
+
+.anomalies-obsidian .ao-inv-divider::before,
+.anomalies-obsidian .ao-inv-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--oc-border);
+}
+
+.anomalies-obsidian .ao-inv-pane-exp .ao-inv-pane-head {
+  background: rgba(45, 212, 191, 0.05);
+}
+
+.anomalies-obsidian .ao-inv-pane-exp .ao-inv-pane-title,
+.anomalies-obsidian .ao-inv-pane-exp .ao-inv-total-val {
+  color: #2dd4bf;
+}
+
+.anomalies-obsidian .ao-inv-pane-exp .ao-inv-total {
+  background: rgba(45, 212, 191, 0.045);
+}
+
+.anomalies-obsidian .ao-inv-pane-orion .ao-inv-pane-head {
+  background: rgba(250, 204, 21, 0.05);
+}
+
+.anomalies-obsidian .ao-inv-pane-orion .ao-inv-pane-title,
+.anomalies-obsidian .ao-inv-pane-orion .ao-inv-total-val {
+  color: #facc15;
+}
+
+.anomalies-obsidian .ao-inv-pane-orion .ao-inv-total {
+  background: rgba(250, 204, 21, 0.045);
+}
+
+.anomalies-obsidian .ao-inv-item-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.anomalies-obsidian .ao-inv-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--oc-border);
+  flex-shrink: 0;
+}
+
+.anomalies-obsidian .ao-inv-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.anomalies-obsidian .ao-inv-item-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--oc-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.anomalies-obsidian .ao-inv-item-note {
+  font-size: 10.5px;
+  color: var(--oc-text-3);
+  margin-top: 1px;
+}
+
+.anomalies-obsidian .ao-inv-item-right {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.anomalies-obsidian .ao-inv-lvl {
+  font-size: 11px;
+  color: var(--oc-text-3);
+  min-width: 44px;
+  text-align: right;
+}
+
+.anomalies-obsidian .ao-inv-msu {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--oc-text);
+  min-width: 82px;
+  text-align: right;
+}
+
+.anomalies-obsidian .ao-inv-total {
+  margin-top: auto;
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--oc-border);
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.anomalies-obsidian .ao-inv-total-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--oc-text-3);
+}
+
+.anomalies-obsidian .ao-inv-total-val {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 780px) {
+  .anomalies-obsidian .ao-inv-split {
+    grid-template-columns: 1fr;
+  }
+
+  .anomalies-obsidian .ao-inv-pane:first-child {
+    border-right: none;
+    border-bottom: 1px solid var(--oc-border);
+  }
+}

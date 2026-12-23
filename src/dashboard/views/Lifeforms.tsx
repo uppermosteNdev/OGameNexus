@@ -26,6 +26,37 @@ const LF_ID_MAP: Record<string, number> = {
     kaelesh: 4
 };
 
+const PLAYER_CLASSES = [
+    { id: 2, name: 'General', icon: '/icons/lifeforms/general-class-large.png', accent: '#ef4444', role: 'Combat & Fleet', bonusKey: 'General Class Boost', techId: 71 },
+    { id: 1, name: 'Collector', icon: '/icons/lifeforms/collector-class-large.png', accent: '#f59e0b', role: 'Economy & Mining', bonusKey: 'Collector Class Boost', techId: 70 },
+    { id: 3, name: 'Discoverer', icon: '/icons/lifeforms/discoverer-class-large.png', accent: '#38bdf8', role: 'Research & Expeditions', bonusKey: 'Discoverer Class Boost', techId: 72 }
+] as const;
+
+const LIFEFORM_SPECIES = [
+    { id: 1, name: 'Humans', icon: '/icons/lifeforms/humans-icon-large.jpg', color: '#22c55e', bgTint: 'rgba(34, 197, 94, 0.15)', borderTint: 'rgba(34, 197, 94, 0.3)' },
+    { id: 2, name: "Rock'tal", icon: '/icons/lifeforms/rocktal-icon-large.jpg', color: '#ef4444', bgTint: 'rgba(239, 68, 68, 0.15)', borderTint: 'rgba(239, 68, 68, 0.3)' },
+    { id: 3, name: 'Mechas', icon: '/icons/lifeforms/mechas-icon-large.jpg', color: '#3b82f6', bgTint: 'rgba(59, 130, 246, 0.15)', borderTint: 'rgba(59, 130, 246, 0.3)' },
+    { id: 4, name: 'Kaelesh', icon: '/icons/lifeforms/kaelesh-icon-large.jpg', color: '#a855f7', bgTint: 'rgba(168, 85, 247, 0.15)', borderTint: 'rgba(168, 85, 247, 0.3)' }
+] as const;
+
+const getBuildingTechBonus = (buildings: any[] | undefined, lfId?: number) => {
+    if (!buildings) return 0;
+    const activePrefix = lfId ? `1${lfId}` : null;
+    let bonus = 0;
+    buildings.forEach((b: any) => {
+        if (activePrefix && !b.id.toString().startsWith(activePrefix)) return;
+        if (b.id === 11111) bonus += (b.level || 0) * 0.005;
+        else if (b.id === 13107) bonus += (b.level || 0) * 0.003;
+        else if (b.id === 13111) bonus += (b.level || 0) * 0.004;
+    });
+    return bonus;
+};
+
+const getEffectivePlanetSetup = (p: Planet, mode: 'sandbox' | 'live') =>
+    mode === 'sandbox'
+        ? ((p.sandboxSetup && p.sandboxSetup.length > 0) ? p.sandboxSetup : (p.lifeformSetup || []))
+        : (p.lifeformSetup || []);
+
 const LF_TEMPLATES = {
     "FULL FLEETER": ["kaelesh", "mecha", "mecha", "human", "mecha", "kaelesh", "mecha", "mecha", "mecha", "human", "rock", "mecha", "mecha", "mecha", "human", "human", "mecha", "mecha"],
     "DISCOVERER FLEETER": ["kaelesh", "mecha", "mecha", "kaelesh", "kaelesh", "kaelesh", "mecha", "mecha", "mecha", "human", "kaelesh", "mecha", "mecha", "mecha", "kaelesh", "human", "mecha", "kaelesh"],
@@ -149,6 +180,30 @@ const Lifeforms: React.FC = () => {
     const [calcRange, setCalcRange] = useState<{ start: number | string, end: number | string }>({ start: '', end: '' });
     const [overwriteTarget, setOverwriteTarget] = useState<LifeformSavedSetup | null>(null);
     const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+    const [isClassModalOpen, setIsClassModalOpen] = useState(false);
+    const [lifeformModalPlanetId, setLifeformModalPlanetId] = useState<string | null>(null);
+
+    const liveClass = (activeAccount && typeof activeAccount.playerClass === 'number') ? activeAccount.playerClass : 2;
+    const sandboxClass = (activeAccount && typeof activeAccount.sandboxPlayerClass === 'number') ? activeAccount.sandboxPlayerClass : liveClass;
+    const isClassModified = typeof activeAccount?.sandboxPlayerClass === 'number' && activeAccount.sandboxPlayerClass !== liveClass;
+    const activeClassMeta = PLAYER_CLASSES.find(c => c.id === sandboxClass) || PLAYER_CLASSES[0];
+    const liveClassMeta = PLAYER_CLASSES.find(c => c.id === liveClass) || PLAYER_CLASSES[0];
+    const lifeformModalPlanet = useMemo(
+        () => planets.find(p => p.id === lifeformModalPlanetId) || null,
+        [planets, lifeformModalPlanetId]
+    );
+
+    useEffect(() => {
+        if (!isClassModalOpen && !lifeformModalPlanetId) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setIsClassModalOpen(false);
+                setLifeformModalPlanetId(null);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isClassModalOpen, lifeformModalPlanetId]);
     const savedSetups = useLiveQuery(
         () => activeAccount ? db.lifeformSavedSetups.where('playerId').equals(activeAccount.playerId).toArray() : [],
         [activeAccount]
@@ -339,16 +394,43 @@ const Lifeforms: React.FC = () => {
         await db.lifeformSavedSetups.delete(id);
     };
 
+    const handleSelectSandboxClass = async (classId: number) => {
+        if (!activeAccount) return;
+        try {
+            const nextClass = classId === liveClass ? undefined : classId;
+            await db.accounts.update(activeAccount.playerId, { sandboxPlayerClass: nextClass });
+            setIsClassModalOpen(false);
+        } catch (err) {
+            console.error('Failed to update sandbox class:', err);
+        }
+    };
+
+    const handleSelectSandboxLifeform = async (planetId: string, lfId: number) => {
+        const planet = planets.find(p => p.id === planetId);
+        if (!planet) return;
+        try {
+            const nextLfId = lfId === planet.lifeformId ? undefined : lfId;
+            await db.planets.update(planetId, { sandboxLifeformId: nextLfId });
+            setLifeformModalPlanetId(null);
+        } catch (err) {
+            console.error('Failed to update sandbox lifeform:', err);
+        }
+    };
+
     const handleRevertAllPlanets = async () => {
         if (!planets) return;
-        if (!confirm("Are you sure you want to revert ALL sandbox setups to their live in-game values? This will overwrite all your theoretical changes for every planet.")) return;
+        if (!confirm("Are you sure you want to revert ALL sandbox setups, planet lifeforms, and class changes to their live in-game values?")) return;
 
         try {
-            const updates = planets.map(p =>
+            const updates: Promise<any>[] = planets.map(p =>
                 db.planets.update(p.id, {
-                    sandboxSetup: p.lifeformSetup || []
+                    sandboxSetup: p.lifeformSetup || [],
+                    sandboxLifeformId: undefined
                 })
             );
+            if (activeAccount) {
+                updates.push(db.accounts.update(activeAccount.playerId, { sandboxPlayerClass: undefined }));
+            }
             await Promise.all(updates);
 
             const currentPlanet = planets.find(p => p.id === selectedPlanetId);
@@ -467,32 +549,29 @@ const Lifeforms: React.FC = () => {
         const planet = planets?.find(p => p.id === selectedPlanetId);
         if (!planet || !planet.lifeformBuildings) return 0;
 
-        const REDUCTION_IDS = [11103, 12103, 13103, 14103]; // Research centers for Humans, Rocktal, Mechas, Kaelesh
+        const effectiveLfId = planet.sandboxLifeformId ?? planet.lifeformId;
+        const activePrefix = effectiveLfId ? `1${effectiveLfId}` : null;
+        const REDUCTION_IDS = [11103, 12103, 13103, 14103];
         let totalLevels = 0;
         planet.lifeformBuildings.forEach((b: any) => {
+            if (activePrefix && !b.id.toString().startsWith(activePrefix)) return;
             if (REDUCTION_IDS.includes(b.id)) {
                 totalLevels += b.level || 0;
             }
         });
-        return totalLevels * 0.0025; // 0.25% per level
+        return totalLevels * 0.0025;
     }, [planets, selectedPlanetId]);
 
     const precise = (num: number) => {
-        return Math.round(num * 1000000) / 1000000; // Keep 6 decimals during calc
+        return Math.round(num * 1000000) / 1000000;
     };
 
     const totalBonuses = useMemo(() => {
         const bonuses: Record<string, number> = {};
         const planet = safeArray(planets).find((p: any) => p.id === selectedPlanetId);
-        const expData = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === planet?.lifeformId || e.id === planet?.lifeformId);
-
-        let buildingBonus = 0;
-        safeArray(planet?.lifeformBuildings).forEach((b: any) => {
-            if (b.id === 11111) buildingBonus += b.level * 0.005;
-            else if (b.id === 13107) buildingBonus += b.level * 0.003;
-            else if (b.id === 13111) buildingBonus += b.level * 0.004;
-        });
-
+        const effectiveLfId = planet?.sandboxLifeformId ?? planet?.lifeformId;
+        const expData = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === effectiveLfId || e.id === effectiveLfId);
+        const buildingBonus = getBuildingTechBonus(planet?.lifeformBuildings, effectiveLfId);
         const totalBonusMultiplier = 1 + (expData?.level || 0) * 0.001 + buildingBonus;
 
         slots.forEach(slot => {
@@ -517,25 +596,15 @@ const Lifeforms: React.FC = () => {
         const researches: { sandbox: Record<string, Record<string, number>>, live: Record<string, Record<string, number>> } = { sandbox: {}, live: {} };
         const planetResearches: { sandbox: Record<string, { Cost: number, Time: number }>, live: Record<string, { Cost: number, Time: number }> } = { sandbox: {}, live: {} };
 
-        const calculateForSetup = (setup: any[], expData: any, p: any, targetObj: Record<string, number>, shipTargetObj: Record<string, Record<string, number>>, researchTargetObj: Record<string, Record<string, number>>, planetTargetObj: Record<string, { Cost: number, Time: number }>) => {
-            let buildingBonus = 0;
-            if (p.lifeformBuildings) {
-                const activePrefix = p.lifeformId ? `1${p.lifeformId}` : null;
-                p.lifeformBuildings.forEach((b: any) => {
-                    if (activePrefix && !b.id.toString().startsWith(activePrefix)) return;
-                    if (b.id === 11111) buildingBonus += b.level * 0.005;
-                    else if (b.id === 13107) buildingBonus += b.level * 0.003;
-                    else if (b.id === 13111) buildingBonus += b.level * 0.004;
-                });
-            }
-
+        const calculateForSetup = (setup: any[], effectiveLfId: number | undefined, expData: any, p: any, targetObj: Record<string, number>, shipTargetObj: Record<string, Record<string, number>>, researchTargetObj: Record<string, Record<string, number>>, planetTargetObj: Record<string, { Cost: number, Time: number }>) => {
+            const buildingBonus = getBuildingTechBonus(p.lifeformBuildings, effectiveLfId);
             const totalMultiplier = 1 + (expData?.level || 0) * 0.001 + buildingBonus;
 
             if (!planetTargetObj[p.id]) planetTargetObj[p.id] = { Cost: 0, Time: 0 };
             let pBuildingCost = 0;
             let pBuildingTime = 0;
             if (p.lifeformBuildings) {
-                const activePrefix = p.lifeformId ? `1${p.lifeformId}` : null;
+                const activePrefix = effectiveLfId ? `1${effectiveLfId}` : null;
                 p.lifeformBuildings.forEach((b: any) => {
                     if (activePrefix && !b.id.toString().startsWith(activePrefix)) return;
                     if ([11103, 12103, 13103, 14103].includes(b.id)) {
@@ -595,10 +664,14 @@ const Lifeforms: React.FC = () => {
             });
         };
 
+        const expList = safeArray(activeAccount?.lifeformExperience);
         safeArray(planets).forEach(p => {
-            const expData = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === p.lifeformId || e.id === p.lifeformId);
-            calculateForSetup(p.sandboxSetup || p.lifeformSetup || [], expData, p, sandbox, ships.sandbox, researches.sandbox, planetResearches.sandbox);
-            calculateForSetup(p.lifeformSetup || [], expData, p, live, ships.live, researches.live, planetResearches.live);
+            const sandboxLfId = p.sandboxLifeformId ?? p.lifeformId;
+            const liveLfId = p.lifeformId;
+            const sandboxExpData = expList.find((e: any) => e.lifeformId === sandboxLfId || e.id === sandboxLfId);
+            const liveExpData = expList.find((e: any) => e.lifeformId === liveLfId || e.id === liveLfId);
+            calculateForSetup(getEffectivePlanetSetup(p, 'sandbox'), sandboxLfId, sandboxExpData, p, sandbox, ships.sandbox, researches.sandbox, planetResearches.sandbox);
+            calculateForSetup(getEffectivePlanetSetup(p, 'live'), liveLfId, liveExpData, p, live, ships.live, researches.live, planetResearches.live);
         });
         return { sandbox, live, ships, researches, planetResearches };
     }, [planets, activeAccount, knowledgeMap]);
@@ -608,19 +681,11 @@ const Lifeforms: React.FC = () => {
         const breakdown: Record<string, { planetName: string, value: number, coords: string, imgUrl?: string, techValue: number, levelBonus: number, buildingBonus: number }[]> = {};
 
         safeArray(planets).forEach(p => {
-            const setup = p.sandboxSetup || p.lifeformSetup || [];
-            const expData = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === p.lifeformId || e.id === p.lifeformId);
-
-            let buildingBonus = 0;
-            if (p.lifeformBuildings) {
-                p.lifeformBuildings.forEach((b: any) => {
-                    if (b.id === 11111) buildingBonus += b.level * 0.005;
-                    else if (b.id === 13107) buildingBonus += b.level * 0.003;
-                    else if (b.id === 13111) buildingBonus += b.level * 0.004;
-                });
-            }
-
-            const lfLevelBonusPercentage = (expData?.level || 0) * 0.1; // Percentage display
+            const setup = getEffectivePlanetSetup(p, 'sandbox');
+            const effectiveLfId = p.sandboxLifeformId ?? p.lifeformId;
+            const expData = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === effectiveLfId || e.id === effectiveLfId);
+            const buildingBonus = getBuildingTechBonus(p.lifeformBuildings, effectiveLfId);
+            const lfLevelBonusPercentage = (expData?.level || 0) * 0.1;
             const totalMultiplier = 1 + (expData?.level || 0) * 0.001 + buildingBonus;
 
             safeArray(setup).forEach((slot: any) => {
@@ -704,7 +769,7 @@ const Lifeforms: React.FC = () => {
                 // Aggregate tech totals
                 const techTotal = precise(globalBreakdown.reduce((acc, curr) => acc + curr.value, 0));
 
-                const lfId = p.lifeformId || 1;
+                const lfId = p.sandboxLifeformId ?? p.lifeformId ?? 1;
                 const speciesFolderName = ['humans', 'rocktal', 'mechas', 'kaelesh'][lfId - 1];
                 const buildingIcon = `/icons/lifeforms/${speciesFolderName}-building-3-large.jpg`;
                 const buildingNames = ['Research Centre', 'Rune Research Centre', 'Robotics Research Centre', 'Bio-Molecular Laboratory'];
@@ -916,10 +981,52 @@ const Lifeforms: React.FC = () => {
                                 Update all planets from Sandbox to LIVE versions
                             </button>
                         </div>
+
+                        <div className="sidebar-class-slot">
+                            <button
+                                type="button"
+                                className={`sidebar-class-card ${isClassModified ? 'sandbox-active' : ''}`}
+                                style={{ '--class-accent': activeClassMeta.accent } as React.CSSProperties}
+                                onClick={() => setIsClassModalOpen(true)}
+                                title="Click to change Sandbox Account Class"
+                            >
+                                <div className="sidebar-class-icon-frame">
+                                    <img src={activeClassMeta.icon} alt={activeClassMeta.name} className="sidebar-class-icon" />
+                                </div>
+                                <div className="sidebar-class-info">
+                                    <span className="sidebar-class-name">{activeClassMeta.name}</span>
+                                    <span className="sidebar-class-meta">
+                                        {isClassModified ? `Live: ${liveClassMeta.name}` : 'Account Class'}
+                                    </span>
+                                </div>
+                                <div className={`version-tag inline ${isClassModified ? 'sandbox' : 'live'}`}>
+                                    {isClassModified ? <FlaskConical size={10} /> : <Radio size={10} />}
+                                    <span>{isClassModified ? 'SANDBOX' : 'LIVE'}</span>
+                                </div>
+                            </button>
+                        </div>
+
                         <div className="planet-list-container custom-scrollbar" style={{ padding: '8px 20px 20px', flex: 1, overflowY: 'auto' }}>
                             {planets?.map((p, idx) => {
-                                const speciesColor = p.lifeformId ? ['rgba(34, 197, 94, 0.15)', 'rgba(239, 68, 68, 0.15)', 'rgba(59, 130, 246, 0.15)', 'rgba(168, 85, 247, 0.15)'][p.lifeformId - 1] : 'rgba(255, 255, 255, 0.05)';
-                                const speciesBorder = p.lifeformId ? ['rgba(34, 197, 94, 0.3)', 'rgba(239, 68, 68, 0.3)', 'rgba(59, 130, 246, 0.3)', 'rgba(168, 85, 247, 0.3)'][p.lifeformId - 1] : 'rgba(255, 255, 255, 0.1)';
+                                const effectiveLfId = p.sandboxLifeformId ?? p.lifeformId;
+                                const speciesMeta = LIFEFORM_SPECIES.find(s => s.id === effectiveLfId);
+                                const speciesColor = speciesMeta ? speciesMeta.bgTint : 'rgba(255, 255, 255, 0.05)';
+                                const speciesBorder = speciesMeta ? speciesMeta.borderTint : 'rgba(255, 255, 255, 0.1)';
+                                const isLfModified = typeof p.sandboxLifeformId === 'number' && p.sandboxLifeformId !== p.lifeformId;
+                                const isTechModified = Boolean(
+                                    p.sandboxSetup && p.sandboxSetup.length > 0 && (
+                                        !p.lifeformSetup || p.lifeformSetup.length === 0
+                                            ? p.sandboxSetup.some(s => s.selectedTechId !== null || s.level > 0)
+                                            : (
+                                                p.lifeformSetup.length !== p.sandboxSetup.length ||
+                                                p.lifeformSetup.some((s, i) =>
+                                                    s.selectedTechId !== p.sandboxSetup?.[i]?.selectedTechId ||
+                                                    s.level !== p.sandboxSetup?.[i]?.level
+                                                )
+                                            )
+                                    )
+                                );
+                                const isModified = isTechModified || isLfModified || isClassModified;
 
                                 return (
                                     <motion.div
@@ -944,47 +1051,38 @@ const Lifeforms: React.FC = () => {
                                             <span className="planet-vertical-coords">{p.coords === '0:0:0' ? 'Unknown' : `[${p.coords}]`}</span>
                                         </div>
 
-                                        {(() => {
-                                            const isModified = p.lifeformSetup && p.sandboxSetup && (
-                                                p.lifeformSetup.length !== p.sandboxSetup.length ||
-                                                p.lifeformSetup.some((s, i) =>
-                                                    s.selectedTechId !== p.sandboxSetup?.[i]?.selectedTechId ||
-                                                    s.level !== p.sandboxSetup?.[i]?.level
-                                                )
-                                            );
-
-                                            return isModified ? (
-                                                <div className="version-tag sandbox" title="Sandbox Version (Modified)">
-                                                    <FlaskConical size={10} />
-                                                    <span>SANDBOX</span>
-                                                </div>
-                                            ) : (
-                                                <div className="version-tag live" title="Live Version (Synced)">
-                                                    <Radio size={10} />
-                                                    <span>LIVE</span>
-                                                </div>
-                                            );
-                                        })()}
-
-                                        {p.lifeformId && (
-                                            <img
-                                                src={getLfIcon(p.lifeformId)}
-                                                style={{
-                                                    position: 'absolute',
-                                                    top: '8px',
-                                                    right: '8px',
-                                                    width: '28px',
-                                                    height: '28px',
-                                                    borderRadius: '6px',
-                                                    opacity: 1,
-                                                    border: '1px solid rgba(255,255,255,0.2)',
-                                                    boxShadow: '0 0 12px rgba(0,0,0,0.5)',
-                                                    zIndex: 4
-                                                }}
-                                                title={['Humans', 'Rock\'tal', 'Mechas', 'Kaelesh'][p.lifeformId - 1]}
-                                                alt=""
-                                            />
+                                        {isModified ? (
+                                            <div className="version-tag sandbox" title="Sandbox Version (Modified)">
+                                                <FlaskConical size={10} />
+                                                <span>SANDBOX</span>
+                                            </div>
+                                        ) : (
+                                            <div className="version-tag live" title="Live Version (Synced)">
+                                                <Radio size={10} />
+                                                <span>LIVE</span>
+                                            </div>
                                         )}
+
+                                        <button
+                                            type="button"
+                                            className={`planet-lf-trigger ${isLfModified ? 'sandbox-modified' : ''}`}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setLifeformModalPlanetId(p.id);
+                                            }}
+                                            title={speciesMeta ? `${speciesMeta.name} — Click to change Lifeform` : 'Assign Sandbox Lifeform'}
+                                            aria-label={`Change lifeform on ${p.name}`}
+                                        >
+                                            {effectiveLfId ? (
+                                                <img
+                                                    src={getLfIcon(effectiveLfId)}
+                                                    className="planet-lf-trigger-img"
+                                                    alt={speciesMeta?.name || ''}
+                                                />
+                                            ) : (
+                                                <span className="planet-lf-trigger-empty">+</span>
+                                            )}
+                                        </button>
                                     </motion.div>
                                 );
                             })}
@@ -1028,12 +1126,12 @@ const Lifeforms: React.FC = () => {
                                         {[1, 2, 3, 4].map(id => {
                                             const expData = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === id || e.id === id);
                                             const level = expData?.level || 0;
-                                            const hasTechs = planets?.some(p => p.lifeformId === id);
+                                            const hasTechs = planets?.some(p => (p.sandboxLifeformId ?? p.lifeformId) === id);
                                             const progress = expData ? (expData.currentExp / expData.nextLevelExp) * 100 : 0;
                                             const speciesName = ['Humans', 'Rock\'tal', 'Mechas', 'Kaelesh'][id - 1];
                                             const speciesColor = ['#22c55e', '#ef4444', '#3b82f6', '#a855f7'][id - 1];
 
-                                            const relevantPlanets = planets?.filter(p => p.lifeformId === id) || [];
+                                            const relevantPlanets = planets?.filter(p => (p.sandboxLifeformId ?? p.lifeformId) === id) || [];
                                             let totalBldBonus = 0;
                                             relevantPlanets.forEach(p => {
                                                 if (p.lifeformBuildings) {
@@ -1138,11 +1236,8 @@ const Lifeforms: React.FC = () => {
                                 </div>
 
                                 {(() => {
-                                    const accountClass = (activeAccount && typeof activeAccount.playerClass === 'number') ? activeAccount.playerClass : 2;
-                                    let targetClassKey = 'General Class Boost';
-                                    if (accountClass === 1) targetClassKey = 'Collector Class Boost';
-                                    else if (accountClass === 3) targetClassKey = 'Discoverer Class Boost';
-                                    else if (accountClass === 2) targetClassKey = 'General Class Boost';
+                                    const accountClass = sandboxClass;
+                                    const targetClassKey = activeClassMeta.bonusKey;
 
                                     const boostVal = (empireBonuses as any).sandbox?.[targetClassKey] || 0;
                                     const classBoostsData: [string, any][] = targetClassKey ? [[targetClassKey, boostVal]] : [];
@@ -1151,13 +1246,21 @@ const Lifeforms: React.FC = () => {
 
                                     return (
                                         <div className="overview-section-card">
-                                            <div className="overview-section-title">
-                                                <BarChart3 size={14} /> Class Boosts
+                                            <div className="overview-section-title" style={{ justifyContent: 'space-between' }}>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                                    <BarChart3 size={14} /> Class Boosts — {activeClassMeta.name}
+                                                </span>
+                                                {isClassModified && (
+                                                    <span className="class-sandbox-pill">
+                                                        <FlaskConical size={11} />
+                                                        Sandbox Class (Live: {liveClassMeta.name})
+                                                    </span>
+                                                )}
                                             </div>
                                             <div className="bento-bonuses-grid">
-                                                {/* Enhancement card based on account class */}
+                                                {/* Enhancement card based on active sandbox class */}
                                                 {(() => {
-                                                    const techId = accountClass === 1 ? 70 : accountClass === 3 ? 72 : 71;
+                                                    const techId = activeClassMeta.techId;
 
                                                     const tech = getLfTech(techId);
                                                     if (!tech) return null;
@@ -1759,15 +1862,9 @@ const Lifeforms: React.FC = () => {
                                                     <div className="tech-bonuses-mini">
                                                         {getTechBonuses(activeTech, slots[activeSlotIndex].level).map((b, i) => {
                                                             const p = planets?.find(pl => pl.id === selectedPlanetId);
-                                                            const expData = activeAccount?.lifeformExperience?.find(e => e.lifeformId === p?.lifeformId);
-                                                            let buildingBonus = 0;
-                                                            if (p?.lifeformBuildings) {
-                                                                p.lifeformBuildings.forEach(lb => {
-                                                                    if (lb.id === 11111) buildingBonus += lb.level * 0.005;
-                                                                    else if (lb.id === 13107) buildingBonus += lb.level * 0.003;
-                                                                    else if (lb.id === 13111) buildingBonus += lb.level * 0.004;
-                                                                });
-                                                            }
+                                                            const effectiveLfId = p?.sandboxLifeformId ?? p?.lifeformId;
+                                                            const expData = activeAccount?.lifeformExperience?.find(e => e.lifeformId === effectiveLfId);
+                                                            const buildingBonus = getBuildingTechBonus(p?.lifeformBuildings, effectiveLfId);
                                                             const totalMultiplier = 1 + (expData?.level || 0) * 0.001 + buildingBonus;
                                                             return (
                                                                 <div key={i} className="bonus-pill-sleek">
@@ -2433,6 +2530,130 @@ const Lifeforms: React.FC = () => {
                                 <button className="select-tech-confirm-btn" onClick={() => setIsSyncModalOpen(false)}>
                                     I Understand, Sync Now <ArrowRight size={18} style={{ marginLeft: '12px' }} />
                                 </button>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+
+                {isClassModalOpen && (
+                    <div className="picker-overlay" onClick={() => setIsClassModalOpen(false)}>
+                        <motion.div
+                            initial={{ scale: 0.94, opacity: 0, y: 16 }}
+                            animate={{ scale: 1, opacity: 1, y: 0 }}
+                            exit={{ scale: 0.94, opacity: 0, y: 16 }}
+                            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                            className="tech-picker-modal class-picker-modal"
+                            onClick={e => e.stopPropagation()}
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label="Select Account Class"
+                        >
+                            <div className="picker-header">
+                                <div>
+                                    <div className="stats-title" style={{ margin: 0 }}>Select Account Class</div>
+                                    <div className="modal-subtitle">
+                                        {isClassModified
+                                            ? `Sandbox active · Live class is ${liveClassMeta.name}`
+                                            : 'Changing class activates Sandbox for every planet'}
+                                    </div>
+                                </div>
+                                <button className="picker-close" onClick={() => setIsClassModalOpen(false)} aria-label="Close class selector">
+                                    <X size={20} />
+                                </button>
+                            </div>
+
+                            <div className="class-picker-grid">
+                                {PLAYER_CLASSES.map(cls => {
+                                    const isSelected = sandboxClass === cls.id;
+                                    const isLive = liveClass === cls.id;
+                                    return (
+                                        <button
+                                            key={cls.id}
+                                            type="button"
+                                            className={`class-option-card ${isSelected ? 'selected' : ''}`}
+                                            style={{ '--option-accent': cls.accent } as React.CSSProperties}
+                                            onClick={() => handleSelectSandboxClass(cls.id)}
+                                        >
+                                            <div className="class-option-visual">
+                                                <img src={cls.icon} alt={cls.name} className="class-option-img" />
+                                                {isSelected && (
+                                                    <div className="option-selected-overlay">
+                                                        <span>Selected</span>
+                                                    </div>
+                                                )}
+                                                {isLive && !isSelected && (
+                                                    <span className="option-live-badge">LIVE</span>
+                                                )}
+                                            </div>
+                                            <div className="class-option-meta">
+                                                <span className="class-option-name">{cls.name}</span>
+                                                <span className="class-option-role">{cls.role}</span>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+
+                {lifeformModalPlanet && (
+                    <div className="picker-overlay" onClick={() => setLifeformModalPlanetId(null)}>
+                        <motion.div
+                            initial={{ scale: 0.94, opacity: 0, y: 16 }}
+                            animate={{ scale: 1, opacity: 1, y: 0 }}
+                            exit={{ scale: 0.94, opacity: 0, y: 16 }}
+                            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                            className="tech-picker-modal lifeform-picker-modal"
+                            onClick={e => e.stopPropagation()}
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label={`Select Lifeform for ${lifeformModalPlanet.name}`}
+                        >
+                            <div className="picker-header">
+                                <div>
+                                    <div className="stats-title" style={{ margin: 0 }}>Planet Lifeform</div>
+                                    <div className="modal-subtitle">
+                                        {lifeformModalPlanet.name} [{lifeformModalPlanet.coords}]
+                                    </div>
+                                </div>
+                                <button className="picker-close" onClick={() => setLifeformModalPlanetId(null)} aria-label="Close lifeform selector">
+                                    <X size={20} />
+                                </button>
+                            </div>
+
+                            <div className="lifeform-square-grid">
+                                {LIFEFORM_SPECIES.map(sp => {
+                                    const currentLfId = lifeformModalPlanet.sandboxLifeformId ?? lifeformModalPlanet.lifeformId;
+                                    const isSelected = currentLfId === sp.id;
+                                    const isLive = lifeformModalPlanet.lifeformId === sp.id;
+                                    const expData = safeArray(activeAccount?.lifeformExperience).find((e: any) => e.lifeformId === sp.id || e.id === sp.id);
+                                    const expLvl = expData?.level || 0;
+
+                                    return (
+                                        <button
+                                            key={sp.id}
+                                            type="button"
+                                            className={`lifeform-square-option ${isSelected ? 'selected' : ''}`}
+                                            style={{ '--species-color': sp.color } as React.CSSProperties}
+                                            onClick={() => handleSelectSandboxLifeform(lifeformModalPlanet.id, sp.id)}
+                                        >
+                                            <img src={sp.icon} alt={sp.name} className="lifeform-square-img" />
+                                            {isSelected && (
+                                                <div className="option-selected-overlay">
+                                                    <span>Selected</span>
+                                                </div>
+                                            )}
+                                            {isLive && !isSelected && (
+                                                <span className="option-live-badge">LIVE</span>
+                                            )}
+                                            <div className="lifeform-square-footer">
+                                                <span className="lifeform-square-name">{sp.name}</span>
+                                                <span className="lifeform-square-lvl">Lvl {expLvl}</span>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </motion.div>
                     </div>

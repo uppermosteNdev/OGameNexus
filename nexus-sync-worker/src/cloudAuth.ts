@@ -55,6 +55,9 @@ export interface CloudUserDto {
   name: string;
   picture: string;
   consentVersion: string;
+  encryptionVersion?: number;
+  vaultEpoch?: number;
+  wrappedVmk?: string | null;
 }
 
 export interface CloudJwtPayload {
@@ -73,6 +76,43 @@ export interface AuthenticatedCloudContext {
 
 export function isCloudSyncEnabled(env: any): boolean {
   return String(env?.CLOUD_SYNC_ENABLED ?? 'true').toLowerCase() !== 'false';
+}
+
+export function isLegacyV0Allowed(env: any): boolean {
+  return String(env?.ALLOW_LEGACY_V0_SYNC ?? 'true').toLowerCase() !== 'false';
+}
+
+export function isE2eeClientRequest(req: Request): boolean {
+  return req.headers.get('X-Nexus-E2ee-Client') === '1';
+}
+
+export async function hashGoogleSub(sub: string, pepper: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`NX_GSUB:${sub}:${pepper}`)
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export interface UserVaultState {
+  encryptionVersion: number;
+  vaultEpoch: number;
+  wrappedVmk: string | null;
+}
+
+export async function getUserVaultState(db: D1Database, userId: string): Promise<UserVaultState | null> {
+  const row: any = await db
+    .prepare(`SELECT encryption_version, vault_epoch, wrapped_vmk FROM nexus_users WHERE user_id = ?`)
+    .bind(userId)
+    .first();
+  if (!row) return null;
+  return {
+    encryptionVersion: Number(row.encryption_version || 0),
+    vaultEpoch: Math.max(1, Number(row.vault_epoch || 1)),
+    wrappedVmk: typeof row.wrapped_vmk === 'string' ? row.wrapped_vmk : null,
+  };
 }
 
 export function getClientIp(req: Request): string {
@@ -384,22 +424,45 @@ async function exchangeGoogleAuthCode(params: {
 async function upsertGoogleUser(
   db: D1Database,
   claims: VerifiedGoogleClaims,
-  consentVersion = 'v1'
+  pepper: string,
+  consentVersion = 'v1',
+  isE2eeClient = true
 ): Promise<CloudUserDto> {
   const now = Date.now();
+  const subHash = await hashGoogleSub(claims.sub, pepper);
+  const maskedSub = `hashed:${subHash}`;
+
   const existing: any = await db
-    .prepare(`SELECT user_id, consent_version FROM nexus_users WHERE google_sub = ?`)
-    .bind(claims.sub)
+    .prepare(
+      `SELECT user_id, consent_version, encryption_version, vault_epoch, wrapped_vmk
+       FROM nexus_users
+       WHERE google_sub_hash = ? OR google_sub = ? OR google_sub = ?`
+    )
+    .bind(subHash, maskedSub, claims.sub)
     .first();
 
   if (existing) {
+    const encVer = Number(existing.encryption_version || 0);
+    // Keep cached Google profile for legacy v0 users so sibling v1.3.5 devices stay intact until E2EE commit
+    const shouldScrub = isE2eeClient && encVer === 1;
     await db
       .prepare(
         `UPDATE nexus_users
-         SET email = ?, name = ?, picture = ?, consent_version = ?, consent_accepted_at = ?, updated_at = ?
+         SET google_sub = ?, google_sub_hash = ?, email = ?, name = ?, picture = ?,
+             consent_version = ?, consent_accepted_at = ?, updated_at = ?
          WHERE user_id = ?`
       )
-      .bind(claims.email, claims.name, claims.picture, consentVersion, now, now, existing.user_id)
+      .bind(
+        maskedSub,
+        subHash,
+        shouldScrub ? '' : claims.email,
+        shouldScrub ? null : claims.name,
+        shouldScrub ? null : claims.picture,
+        consentVersion,
+        now,
+        now,
+        existing.user_id
+      )
       .run();
 
     return {
@@ -408,6 +471,9 @@ async function upsertGoogleUser(
       name: claims.name,
       picture: claims.picture,
       consentVersion,
+      encryptionVersion: encVer,
+      vaultEpoch: Math.max(1, Number(existing.vault_epoch || 1)),
+      wrappedVmk: typeof existing.wrapped_vmk === 'string' ? existing.wrapped_vmk : null,
     };
   }
 
@@ -415,10 +481,22 @@ async function upsertGoogleUser(
   await db
     .prepare(
       `INSERT INTO nexus_users
-       (user_id, google_sub, email, name, picture, consent_version, consent_accepted_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (user_id, google_sub, google_sub_hash, email, name, picture, consent_version, consent_accepted_at,
+        encryption_version, vault_epoch, wrapped_vmk, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, ?, ?)`
     )
-    .bind(userId, claims.sub, claims.email, claims.name, claims.picture, consentVersion, now, now, now)
+    .bind(
+      userId,
+      maskedSub,
+      subHash,
+      isE2eeClient ? '' : claims.email,
+      isE2eeClient ? null : claims.name,
+      isE2eeClient ? null : claims.picture,
+      consentVersion,
+      now,
+      now,
+      now
+    )
     .run();
 
   return {
@@ -427,6 +505,9 @@ async function upsertGoogleUser(
     name: claims.name,
     picture: claims.picture,
     consentVersion,
+    encryptionVersion: 0,
+    vaultEpoch: 1,
+    wrappedVmk: null,
   };
 }
 
@@ -458,7 +539,7 @@ async function createSessionTokens(
     {
       sub: user.userId,
       sid: sessionId,
-      email: user.email,
+      email: '',
       iat: nowSec,
       exp: expSec,
     },
@@ -584,6 +665,7 @@ export async function handleAuthGoogleExchange(req: Request, env: any) {
 
     const pepper = getAuthPepper(env);
     const data = parsed.data;
+    const isE2eeClient = isE2eeClientRequest(req);
     let user: CloudUserDto;
 
     if (data.mode === 'pkce') {
@@ -607,7 +689,7 @@ export async function handleAuthGoogleExchange(req: Request, env: any) {
         return json({ error: err?.message || 'Google authentication failed' }, { status: 401 });
       }
 
-      user = await upsertGoogleUser(env.DB, claims, data.consentVersion);
+      user = await upsertGoogleUser(env.DB, claims, pepper, data.consentVersion, isE2eeClient);
     } else {
       const normalizedCode = normalizeLoginCode(data.loginCode);
       if (!normalizedCode) {
@@ -647,7 +729,7 @@ export async function handleAuthGoogleExchange(req: Request, env: any) {
       }
 
       const dbUser: any = await env.DB.prepare(
-        `SELECT user_id, email, name, picture, consent_version
+        `SELECT user_id, email, name, picture, consent_version, encryption_version, vault_epoch, wrapped_vmk
          FROM nexus_users WHERE user_id = ?`
       )
         .bind(pending.user_id)
@@ -657,18 +739,43 @@ export async function handleAuthGoogleExchange(req: Request, env: any) {
         return json({ error: 'Associated user account not found' }, { status: 401 });
       }
 
-      await env.DB.prepare(
-        `UPDATE nexus_users SET consent_version = ?, consent_accepted_at = ?, updated_at = ? WHERE user_id = ?`
-      )
-        .bind(data.consentVersion, now, now, dbUser.user_id)
-        .run();
+      const encVer = Number(dbUser.encryption_version || 0);
+      let hasLegacySyncData = false;
+      if (isE2eeClient && encVer === 0 && env.SYNC_DB) {
+        const legacyAcc = await env.SYNC_DB.prepare(
+          `SELECT 1 FROM cloud_sync_accounts WHERE user_id = ? LIMIT 1`
+        )
+          .bind(dbUser.user_id)
+          .first()
+          .catch(() => null);
+        hasLegacySyncData = Boolean(legacyAcc);
+      }
+      const shouldScrub = isE2eeClient && (encVer === 1 || !hasLegacySyncData);
 
+      if (shouldScrub) {
+        await env.DB.prepare(
+          `UPDATE nexus_users SET email = '', name = NULL, picture = NULL, consent_version = ?, consent_accepted_at = ?, updated_at = ? WHERE user_id = ?`
+        )
+          .bind(data.consentVersion, now, now, dbUser.user_id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          `UPDATE nexus_users SET consent_version = ?, consent_accepted_at = ?, updated_at = ? WHERE user_id = ?`
+        )
+          .bind(data.consentVersion, now, now, dbUser.user_id)
+          .run();
+      }
+
+      const cachedEmail = typeof dbUser.email === 'string' ? dbUser.email : '';
       user = {
         userId: dbUser.user_id,
-        email: dbUser.email,
-        name: dbUser.name || dbUser.email.split('@')[0],
-        picture: dbUser.picture || '',
+        email: cachedEmail,
+        name: dbUser.name || (cachedEmail ? cachedEmail.split('@')[0] : 'Nexus Cloud'),
+        picture: typeof dbUser.picture === 'string' ? dbUser.picture : '',
         consentVersion: data.consentVersion,
+        encryptionVersion: encVer,
+        vaultEpoch: Math.max(1, Number(dbUser.vault_epoch || 1)),
+        wrappedVmk: typeof dbUser.wrapped_vmk === 'string' ? dbUser.wrapped_vmk : null,
       };
     }
 
@@ -835,7 +942,9 @@ export async function handleAuthGoogleCallback(req: Request, env: any) {
       clientSecret,
     });
 
-    const user = await upsertGoogleUser(env.DB, claims, 'v1');
+    const pepper = getAuthPepper(env);
+    // Keep profile cached until fallback_code exchange determines client version
+    const user = await upsertGoogleUser(env.DB, claims, pepper, 'v1', false);
     const loginCode = generateLoginCode();
     const codeExpiresAt = now + FALLBACK_LOGIN_CODE_TTL_MS;
 
@@ -898,9 +1007,10 @@ export async function handleAuthRefresh(req: Request, env: any) {
     const tokenHash = await hashRefreshToken(parsed.data.refreshToken, pepper);
     const now = Date.now();
 
+    const isE2eeClient = isE2eeClientRequest(req);
     const row: any = await env.DB.prepare(
       `SELECT s.session_id, s.user_id, s.expires_at, s.revoked_at,
-              u.email, u.name, u.picture, u.consent_version
+              u.email, u.name, u.picture, u.consent_version, u.encryption_version, u.vault_epoch, u.wrapped_vmk
        FROM nexus_sessions s
        JOIN nexus_users u ON u.user_id = s.user_id
        WHERE s.refresh_token_hash = ?`
@@ -935,13 +1045,24 @@ export async function handleAuthRefresh(req: Request, env: any) {
       return json({ error: 'Refresh token already rotated' }, { status: 401 });
     }
 
+    const encVer = Number(row.encryption_version || 0);
+    if (isE2eeClient && encVer === 1 && (row.email || row.name || row.picture)) {
+      await env.DB.prepare(
+        `UPDATE nexus_users SET email = '', name = NULL, picture = NULL, updated_at = ? WHERE user_id = ?`
+      )
+        .bind(now, row.user_id)
+        .run()
+        .catch(() => {});
+    }
+
+    const legacyEmail = typeof row.email === 'string' ? row.email : '';
     const nowSec = Math.floor(now / 1000);
     const expSec = nowSec + ACCESS_TOKEN_TTL_SEC;
     const accessToken = await signAccessJwt(
       {
         sub: row.user_id,
         sid: row.session_id,
-        email: row.email,
+        email: isE2eeClient ? '' : legacyEmail,
         iat: nowSec,
         exp: expSec,
       },
@@ -956,10 +1077,13 @@ export async function handleAuthRefresh(req: Request, env: any) {
       sessionId: row.session_id,
       user: {
         userId: row.user_id,
-        email: row.email,
-        name: row.name || row.email.split('@')[0],
-        picture: row.picture || '',
+        email: isE2eeClient ? '' : legacyEmail,
+        name: isE2eeClient ? 'Nexus Cloud' : (row.name || (legacyEmail ? legacyEmail.split('@')[0] : 'Nexus Cloud')),
+        picture: isE2eeClient ? '' : (typeof row.picture === 'string' ? row.picture : ''),
         consentVersion: row.consent_version || 'v1',
+        encryptionVersion: encVer,
+        vaultEpoch: Math.max(1, Number(row.vault_epoch || 1)),
+        wrappedVmk: typeof row.wrapped_vmk === 'string' ? row.wrapped_vmk : null,
       } satisfies CloudUserDto,
     });
   } catch (err: any) {
@@ -976,8 +1100,9 @@ export async function handleAuthMe(req: Request, env: any) {
 
   try {
     const now = Date.now();
+    const isE2eeClient = isE2eeClientRequest(req);
     const userRow: any = await env.DB.prepare(
-      `SELECT user_id, email, name, picture, consent_version, created_at
+      `SELECT user_id, email, name, picture, consent_version, encryption_version, vault_epoch, wrapped_vmk, created_at
        FROM nexus_users WHERE user_id = ?`
     )
       .bind(auth.userId)
@@ -985,6 +1110,16 @@ export async function handleAuthMe(req: Request, env: any) {
 
     if (!userRow) {
       return json({ error: 'User not found' }, { status: 401 });
+    }
+
+    const encVer = Number(userRow.encryption_version || 0);
+    if (isE2eeClient && encVer === 1 && (userRow.email || userRow.name || userRow.picture)) {
+      await env.DB.prepare(
+        `UPDATE nexus_users SET email = '', name = NULL, picture = NULL, updated_at = ? WHERE user_id = ?`
+      )
+        .bind(now, auth.userId)
+        .run()
+        .catch(() => {});
     }
 
     const sessionsRes = await env.DB.prepare(
@@ -1006,13 +1141,17 @@ export async function handleAuthMe(req: Request, env: any) {
       isCurrent: timingSafeEqual(String(s.session_id), auth.sessionId),
     }));
 
+    const legacyEmail = typeof userRow.email === 'string' ? userRow.email : '';
     return json({
       user: {
         userId: userRow.user_id,
-        email: userRow.email,
-        name: userRow.name || userRow.email.split('@')[0],
-        picture: userRow.picture || '',
+        email: isE2eeClient ? '' : legacyEmail,
+        name: isE2eeClient ? 'Nexus Cloud' : (userRow.name || (legacyEmail ? legacyEmail.split('@')[0] : 'Nexus Cloud')),
+        picture: isE2eeClient ? '' : (typeof userRow.picture === 'string' ? userRow.picture : ''),
         consentVersion: userRow.consent_version || 'v1',
+        encryptionVersion: encVer,
+        vaultEpoch: Math.max(1, Number(userRow.vault_epoch || 1)),
+        wrappedVmk: typeof userRow.wrapped_vmk === 'string' ? userRow.wrapped_vmk : null,
       } satisfies CloudUserDto,
       currentSessionId: auth.sessionId,
       sessions,

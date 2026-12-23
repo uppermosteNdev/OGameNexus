@@ -301,7 +301,7 @@ const App: React.FC = () => {
         } catch (e) {
             console.error("Failed to get manifest version", e);
         }
-        return "1.3.5";
+        return "1.3.6";
     };
 
     const autoDismissChangelogForNewInstall = (version: string) => {

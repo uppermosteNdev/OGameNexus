@@ -1980,7 +1980,7 @@ async function renderTabContent(
           response.anomalyMissions || [],
           {
             playerId: response.playerId || playerId || '',
-            playerName: response.playerName || '',
+            playerName: response.playerName || document.querySelector('meta[name="ogame-player-name"]')?.getAttribute('content')?.trim() || '',
             ownedPlanetCoords: response.ownedPlanetCoords || [],
             rates: response.rates
           }
@@ -3548,7 +3548,16 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
         if (parsedExt.playerClass !== undefined) {
           playerClassFromApi = Number(parsedExt.playerClass);
         }
-        syncedViaAccountInfo = true;
+        const isValidCoord = (c?: string) => Boolean(c && c !== '0:0:0' && /^\d+:\d+:\d+$/.test(String(c).trim()));
+        const isValidAccountInfoPayload = Boolean(
+          accJson && typeof accJson === 'object' && !Array.isArray(accJson) &&
+          accJson.planets && typeof accJson.planets === 'object' &&
+          parsedExt.planets.length >= 1 &&
+          parsedExt.planets.every((p: any) => p && p.id && isValidCoord(p.coords))
+        );
+        if (isValidAccountInfoPayload) {
+          syncedViaAccountInfo = true;
+        }
 
         // Proactively cache full fleet breakdown to window and chrome.storage.local
         try {
@@ -3780,7 +3789,8 @@ async function performBackgroundEmpireSync(ignoreDelay = false, trigger?: Event 
     }
 
     // FAILSAFE 2: Mass Drop Protection (more than 50% entities dropped unexpectedly)
-    const isDropSuspicious = existingMap.size > 2 && totalPlanets.length < Math.floor(existingMap.size * 0.5);
+    // Bypass when syncedViaAccountInfo is true: valid accountInfo is the authoritative source of truth for planets & moons.
+    const isDropSuspicious = !syncedViaAccountInfo && existingMap.size > 2 && totalPlanets.length < Math.floor(existingMap.size * 0.5);
 
     if (isDropSuspicious) {
       console.warn(`[OGame Nexus Sync] Mass drop protection triggered: incoming entities (${totalPlanets.length}) dropped >50% compared to existing (${existingMap.size}). Aborting database overwrite to protect empire data.`);

@@ -33,7 +33,7 @@ import { getLinkedAccount, CLOUD_AUTH_UPDATED_EVENT } from '../../utils/googleAu
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
 import { SHIP_DATA } from '../../db/staticData';
-import { renderAnalyticsTab } from '../../content/analytics';
+import { renderAnalyticsTab, type AnalyticsPlayerContext } from '../../content/analytics';
 import { calculateEmpireProduction, safeArray } from '../../utils/amortizationCalc';
 import { calculateTotalEmpireDailyYield, useEmpireYieldConfig } from '../../utils/empireYield';
 import { ThemeIcon } from '../components/ThemeIcon';
@@ -220,14 +220,15 @@ const AtAGlancePanel: React.FC<{
     combats: any[];
     debrisHarvests: any[];
     anomalyMissions: any[];
-}> = ({ expeditions, lifeforms, combats, debrisHarvests, anomalyMissions }) => {
+    playerCtx?: AnalyticsPlayerContext;
+}> = ({ expeditions, lifeforms, combats, debrisHarvests, anomalyMissions, playerCtx }) => {
     const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         if (containerRef.current) {
-            renderAnalyticsTab(containerRef.current, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions);
+            renderAnalyticsTab(containerRef.current, expeditions, lifeforms, combats, debrisHarvests, anomalyMissions, playerCtx);
         }
-    }, [expeditions, lifeforms, combats, debrisHarvests, anomalyMissions]);
+    }, [expeditions, lifeforms, combats, debrisHarvests, anomalyMissions, playerCtx]);
 
     return (
         <div ref={containerRef} className="nexus-at-a-glance" style={{ width: '100%' }} />
@@ -925,13 +926,13 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
     return (
         <div className="view">
             <GlobalStyles />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '36px' }}>
-                <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', maxWidth: '1600px', margin: '0 auto 36px', gap: '16px' }}>
+                <div style={{ flexShrink: 0 }}>
                     <motion.h1
                         initial={{ x: -20, opacity: 0 }}
                         animate={{ x: 0, opacity: 1 }}
                         className="view-title"
-                        style={{ marginBottom: 0 }}
+                        style={{ marginBottom: 0, whiteSpace: 'nowrap' }}
                     >
                         Empire 360°
                     </motion.h1>
@@ -941,13 +942,14 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                         color: 'rgba(255, 255, 255, 0.45)',
                         letterSpacing: '0.15em',
                         marginTop: '6px',
-                        textTransform: 'uppercase'
+                        textTransform: 'uppercase',
+                        whiteSpace: 'nowrap'
                     }}>
                         Command Telemetry & Empire Yield
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexShrink: 0 }}>
                     {!isCloudSignedIn && !isCloudBannerDismissed && (
                         <div
                             style={{
@@ -957,13 +959,16 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                                 gap: '14px',
                                 padding: '12px 16px',
                                 height: '100px',
-                                maxWidth: '470px',
+                                maxWidth: '450px',
                                 boxSizing: 'border-box',
                                 borderRadius: '20px',
                                 background: 'linear-gradient(135deg, rgba(6, 182, 212, 0.14) 0%, rgba(10, 18, 30, 0.88) 55%, rgba(6, 11, 20, 0.94) 100%)',
                                 border: '1px solid rgba(0, 242, 255, 0.28)',
                                 backdropFilter: 'blur(16px)',
                                 boxShadow: '0 10px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                                opacity: isDonateHovered ? 0 : 1,
+                                pointerEvents: isDonateHovered ? 'none' : 'auto',
+                                transition: 'opacity 0.2s ease',
                             }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '11px', minWidth: 0 }}>
@@ -1059,77 +1064,84 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                         </div>
                     )}
                     {activeAccount && (
-                        <motion.div
-                            onMouseEnter={() => setIsDonateHovered(true)}
-                            onMouseLeave={() => setIsDonateHovered(false)}
-                            initial={{ opacity: 0, x: 20 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            whileHover={{
-                                scale: 1.02,
-                                backgroundColor: 'rgba(0, 242, 255, 0.08)',
-                                borderColor: 'rgba(0, 242, 255, 0.35)',
-                                boxShadow: '0 0 20px rgba(0, 242, 255, 0.2)'
-                            }}
-                            whileTap={{ scale: 0.98 }}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                background: 'linear-gradient(135deg, rgba(10, 18, 30, 0.8) 0%, rgba(6, 11, 20, 0.9) 100%)',
-                                padding: '12px 20px',
-                                borderRadius: '20px',
-                                border: '1px solid rgba(0, 242, 255, 0.16)',
-                                backdropFilter: 'blur(16px)',
-                                height: '100px',
-                                boxSizing: 'border-box',
-                                transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                                cursor: 'pointer',
-                                overflow: 'hidden',
-                                boxShadow: '0 10px 30px rgba(0,0,0,0.5)'
-                            }}
-                        >
-                            <a
-                                href="https://ko-fi.com/W0M821KSSE"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                style={{ display: 'flex', alignItems: 'center', textDecoration: 'none' }}
+                        <div style={{ position: 'relative', width: '186px', height: '100px', flexShrink: 0 }}>
+                            <motion.div
+                                onMouseEnter={() => setIsDonateHovered(true)}
+                                onMouseLeave={() => setIsDonateHovered(false)}
+                                initial={{ opacity: 0, x: 20 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                whileHover={{
+                                    scale: 1.02,
+                                    backgroundColor: 'rgba(0, 242, 255, 0.08)',
+                                    borderColor: 'rgba(0, 242, 255, 0.35)',
+                                    boxShadow: '0 0 20px rgba(0, 242, 255, 0.2)'
+                                }}
+                                whileTap={{ scale: 0.98 }}
+                                style={{
+                                    position: 'absolute',
+                                    right: 0,
+                                    top: 0,
+                                    zIndex: 20,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    background: 'linear-gradient(135deg, rgba(10, 18, 30, 0.94) 0%, rgba(6, 11, 20, 0.98) 100%)',
+                                    padding: '12px 20px',
+                                    borderRadius: '20px',
+                                    border: '1px solid rgba(0, 242, 255, 0.16)',
+                                    backdropFilter: 'blur(16px)',
+                                    height: '100px',
+                                    minWidth: '186px',
+                                    boxSizing: 'border-box',
+                                    transition: 'background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease',
+                                    cursor: 'pointer',
+                                    overflow: 'hidden',
+                                    boxShadow: '0 10px 30px rgba(0,0,0,0.5)'
+                                }}
                             >
-                                <AnimatePresence>
-                                    {isDonateHovered && (
-                                        <motion.span
-                                            initial={{ opacity: 0, width: 0, marginRight: 0 }}
-                                            animate={{ opacity: 1, width: 'auto', marginRight: 12 }}
-                                            exit={{ opacity: 0, width: 0, marginRight: 0 }}
-                                            transition={{ duration: 0.25, ease: 'easeInOut' }}
-                                            style={{
-                                                overflow: 'hidden',
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                justifyContent: 'center',
-                                                color: 'var(--text-main)',
-                                                fontSize: '0.8rem',
-                                                fontWeight: 600,
-                                                fontFamily: 'var(--font-main)',
-                                                textShadow: '0 0 8px rgba(0, 242, 255, 0.2)'
-                                            }}
-                                        >
-                                            <div style={{ whiteSpace: 'nowrap' }}>
-                                                Hi! This is uppermosteN, the sole developer of OGame Nexus.
-                                            </div>
-                                            <div style={{ whiteSpace: 'nowrap', marginTop: '4px', color: 'rgba(248, 250, 252, 0.85)' }}>
-                                                If you like what I do, a coffee would be much appreciated ❤️
-                                            </div>
-                                        </motion.span>
-                                    )}
-                                </AnimatePresence>
-                                <img
-                                    height="36"
-                                    style={{ border: '0px', height: '36px', display: 'block' }}
-                                    src="https://storage.ko-fi.com/cdn/kofi2.png?v=6"
-                                    alt="Buy Me a Coffee at ko-fi.com"
-                                />
-                            </a>
-                        </motion.div>
+                                <a
+                                    href="https://ko-fi.com/W0M821KSSE"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ display: 'flex', alignItems: 'center', textDecoration: 'none' }}
+                                >
+                                    <AnimatePresence>
+                                        {isDonateHovered && (
+                                            <motion.span
+                                                initial={{ opacity: 0, width: 0, marginRight: 0 }}
+                                                animate={{ opacity: 1, width: 'auto', marginRight: 12 }}
+                                                exit={{ opacity: 0, width: 0, marginRight: 0 }}
+                                                transition={{ duration: 0.25, ease: 'easeInOut' }}
+                                                style={{
+                                                    overflow: 'hidden',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    justifyContent: 'center',
+                                                    color: 'var(--text-main)',
+                                                    fontSize: '0.8rem',
+                                                    fontWeight: 600,
+                                                    fontFamily: 'var(--font-main)',
+                                                    textShadow: '0 0 8px rgba(0, 242, 255, 0.2)'
+                                                }}
+                                            >
+                                                <div style={{ whiteSpace: 'nowrap' }}>
+                                                    Hi! This is uppermosteN, the sole developer of OGame Nexus.
+                                                </div>
+                                                <div style={{ whiteSpace: 'nowrap', marginTop: '4px', color: 'rgba(248, 250, 252, 0.85)' }}>
+                                                    If you like what I do, a coffee would be much appreciated ❤️
+                                                </div>
+                                            </motion.span>
+                                        )}
+                                    </AnimatePresence>
+                                    <img
+                                        height="36"
+                                        style={{ border: '0px', height: '36px', display: 'block', flexShrink: 0 }}
+                                        src="https://storage.ko-fi.com/cdn/kofi2.png?v=6"
+                                        alt="Buy Me a Coffee at ko-fi.com"
+                                    />
+                                </a>
+                            </motion.div>
+                        </div>
                     )}
 
                     {activeAccount && (
@@ -1969,6 +1981,12 @@ const Overview: React.FC<OverviewProps> = ({ onSelect }) => {
                         combats={combatReports}
                         debrisHarvests={debrisHarvests}
                         anomalyMissions={anomalyMissions}
+                        playerCtx={activeAccount ? {
+                            playerId: String(activeAccount.playerId || '').trim(),
+                            playerName: String(activeAccount.playerName || '').trim(),
+                            ownedPlanetCoords: Array.from(new Set(planets.map(p => String(p.coords || '').replace(/[\[\]]/g, '').trim()).filter(Boolean))),
+                            rates: settings || { metal: 3, crystal: 2, deuterium: 1 }
+                        } : undefined}
                     />
                 </BentoCard>
             </div>

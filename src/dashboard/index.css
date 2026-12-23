@@ -36,12 +36,27 @@ body {
 
 .main-content {
     flex: 1;
-    padding: 40px;
+    min-width: 0;
+    padding: 40px 40px 40px 76px;
     overflow: auto !important;
     -webkit-overflow-scrolling: touch;
     position: relative;
     scroll-behavior: smooth;
     z-index: 10;
+    transition: padding-left 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.nexus-sidebar-open .main-content {
+    padding-left: 40px;
+}
+
+@media (max-width: 768px) {
+    .main-content {
+        padding: 72px 16px 24px;
+    }
+    body.nexus-sidebar-open .main-content {
+        padding: 72px 16px 24px;
+    }
 }
 
 .glass {

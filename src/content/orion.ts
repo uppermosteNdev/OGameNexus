@@ -138,7 +138,16 @@ import {
   cleanRewardString,
   migrateScannedAnomaliesPureStatus
 } from '../db';
-import { openAnomalyWaveSimModal } from './orionWaveSimModal';
+import {
+  openAnomalyWaveSimModal,
+  computeAnomalyFlightSeconds,
+  computeRecommendedHoldTime,
+} from './orionWaveSimModal';
+import {
+  extractAnomalyDespawnSeconds,
+  getPlayerCombatProfile,
+  calculatePlayerLifeformShipBonuses,
+} from './orionWaveParser';
 import { isSameUniverse, cleanUniverseId } from '../utils/universe';
 import { getPlanetTechMultiplier } from '../utils/amortizationCalc';
 import { getLfTech } from '../db/lifeformTechData';
@@ -411,6 +420,62 @@ export function parseWaveNumberFromElement(
   totalWaves = Math.max(totalWaves, activeWave, ...upcomingWaves);
 
   return { activeWave, upcomingWaves: realUpcoming, totalWaves };
+}
+
+/**
+ * Computes the server-local epoch (in seconds) at page load from `.OGameClock`,
+ * matching the server-local time basis used by CombatReport timestamps.
+ */
+function getServerPageLoadEpochSec(): number {
+  const perfNowSec = typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? Math.floor(performance.now() / 1000)
+    : 0;
+  try {
+    const clockText = document.querySelector('.OGameClock')?.textContent?.trim() || '';
+    const m = clockText.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/);
+    if (m) {
+      const serverNowMs = new Date(
+        parseInt(m[3], 10),
+        parseInt(m[2], 10) - 1,
+        parseInt(m[1], 10),
+        parseInt(m[4], 10),
+        parseInt(m[5], 10),
+        parseInt(m[6], 10)
+      ).getTime();
+      if (isFinite(serverNowMs) && serverNowMs > 0) {
+        return Math.floor(serverNowMs / 1000) - perfNowSec;
+      }
+    }
+  } catch {}
+  return Math.floor(((typeof performance !== 'undefined' && performance.timeOrigin) || Date.now()) / 1000);
+}
+
+/**
+ * Extracts per-wave hit timestamps (seconds) from active `#incoming_<id>_w*`
+ * and `#upcoming_<id>_w*` countdown elements that still have `data-seconds > 0`.
+ */
+export function parseWaveArrivalTimesFromElement(
+  el: HTMLElement,
+  missionId: string
+): Record<number, number> {
+  const arrivals: Record<number, number> = {};
+  const pageLoadSec = getServerPageLoadEpochSec();
+  const selectors = `[id^="incoming_${missionId}_w"], [id^="upcoming_${missionId}_w"]`;
+  const nodes = el.querySelectorAll<HTMLElement>(selectors);
+  const targets = nodes.length > 0 ? nodes : document.querySelectorAll<HTMLElement>(selectors);
+
+  targets.forEach((node) => {
+    const idMatch = node.id.match(/_w(\d+)$/i);
+    if (!idMatch) return;
+    const waveNum = parseInt(idMatch[1], 10);
+    const secAttr = node.getAttribute('data-seconds');
+    const sec = secAttr ? parseInt(secAttr, 10) : 0;
+    if (waveNum > 0 && Number.isFinite(sec) && sec > 0) {
+      arrivals[waveNum] = pageLoadSec + sec;
+    }
+  });
+
+  return arrivals;
 }
 
 export interface CumulativeRewardData {
@@ -1152,7 +1217,8 @@ export function dispatchFleetToAnomaly(
   coords: { galaxy?: number; system?: number; position?: number },
   shipIdOrShips: number | Record<number, number>,
   amount?: number,
-  holdTime?: number
+  holdTime?: number,
+  anomalyDurationSeconds?: number
 ): void {
   const shipsMap: Record<number, number> = {};
 
@@ -1188,6 +1254,9 @@ export function dispatchFleetToAnomaly(
         shipId: primaryShipId,
         amount: primaryAmount,
         ...(typeof holdTime === 'number' && holdTime > 0 ? { holdTime } : {}),
+        ...(typeof anomalyDurationSeconds === 'number' && anomalyDurationSeconds > 0
+          ? { anomalyDurationSeconds }
+          : {}),
         timestamp: Date.now(),
       })
     );
@@ -1205,9 +1274,68 @@ export function dispatchFleetToAnomaly(
 export function dispatchMultiFleetToAnomaly(
   coords: { galaxy?: number; system?: number; position?: number },
   ships: Record<number, number>,
-  holdTime?: number
+  holdTime?: number,
+  anomalyDurationSeconds?: number
 ): void {
-  dispatchFleetToAnomaly(coords, ships, undefined, holdTime);
+  dispatchFleetToAnomaly(coords, ships, undefined, holdTime, anomalyDurationSeconds);
+}
+
+let cargoDispatchInFlight = false;
+
+/**
+ * Dispatches Large Cargo (203) or Small Cargo (202) to a delivery anomaly with
+ * automatic holding time selection matching the Combat Sim calculation:
+ *   flightSeconds + holdHours * 3600 >= liveAnomalyDurationSeconds + 30s
+ * Also passes liveAnomalyDurationSeconds so fleet2 refines against OGame's live fleetDispatcher.
+ */
+async function dispatchCargoToAnomalyWithHoldTime(
+  missionEl: HTMLElement,
+  missionId: string,
+  coords: { galaxy?: number; system?: number; position?: number },
+  shipId: number,
+  amount: number
+): Promise<void> {
+  if (cargoDispatchInFlight) return;
+  cargoDispatchInFlight = true;
+  try {
+    const liveDespawnSeconds = extractAnomalyDespawnSeconds(missionEl, missionId) || 0;
+    const originCoordsStr =
+      document.querySelector('meta[name="ogame-planet-coordinates"]')?.getAttribute('content') || '';
+
+    let flightSeconds = 0;
+    if (liveDespawnSeconds > 0 && originCoordsStr) {
+      try {
+        const [profile, lfBonuses] = await Promise.all([
+          getPlayerCombatProfile(),
+          calculatePlayerLifeformShipBonuses(),
+        ]);
+        flightSeconds = computeAnomalyFlightSeconds(
+          originCoordsStr,
+          coords,
+          { [shipId]: amount },
+          profile,
+          lfBonuses
+        );
+      } catch {
+        flightSeconds = 0;
+      }
+    }
+
+    const chosenHoldTime =
+      liveDespawnSeconds > 0
+        ? computeRecommendedHoldTime([], new Set(), flightSeconds / 3600, liveDespawnSeconds)
+        : undefined;
+
+    dispatchFleetToAnomaly(
+      coords,
+      shipId,
+      amount,
+      chosenHoldTime,
+      liveDespawnSeconds > 0 ? liveDespawnSeconds : undefined
+    );
+  } finally {
+    cargoDispatchInFlight = false;
+  }
 }
 
 /**
@@ -1366,7 +1494,10 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
     hasShips: extras.hasShips || !!shipsText,
     hasArtifacts: extras.hasArtifacts,
     hasExperience: extras.hasExperience,
+    artifactAmount: extras.artifactAmount,
+    experienceAmount: extras.experienceAmount,
     hasPremiumItem: extras.hasPremiumItem,
+    economySpeed: cachedPlayerClassIntel.universeSpeed,
   });
 
   const isCompletedCard = !!el.querySelector('.missionCompleted');
@@ -1392,6 +1523,9 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
   const missionRewardsMsu = hasActiveWonRewards ? rewards.msu : totalPossibleMsu;
 
   // Standard OGame MSU: 1 M : 1.5 C : 3.0 D (3:2:1 standard)
+  const ecoSpeed = Math.max(1, cachedPlayerClassIntel.universeSpeed || 1);
+  const minYieldClamp = 0.005 * ecoSpeed;
+  const maxYieldClamp = 100.0 * ecoSpeed;
   let efficiencyRatio = 0;
   const effectiveWonLithiumCost = collectCost > 0
     ? collectCost
@@ -1400,13 +1534,13 @@ function parseMissionElement(el: HTMLElement, cargoCaps: PlayerCargoCapabilities
   if (hasActiveWonRewards && effectiveWonLithiumCost > 0 && rewards.msu > 0) {
     // Completed wave(s) or completed card with won rewards: measure exact yield (won MSU / claim Lithium)
     const rawRatio = rewards.msu / effectiveWonLithiumCost;
-    if (isFinite(rawRatio) && rawRatio >= 0.05 && rawRatio <= 1000.0) {
+    if (isFinite(rawRatio) && rawRatio >= minYieldClamp && rawRatio <= maxYieldClamp) {
       efficiencyRatio = rawRatio;
     }
   } else if (totalLithiumCost > 0 && totalPossibleMsu > 0) {
     // Otherwise measure overall mission yield (including ship valuation)
     const rawRatio = totalPossibleMsu / totalLithiumCost;
-    if (isFinite(rawRatio) && rawRatio >= 0.05 && rawRatio <= 1000.0) {
+    if (isFinite(rawRatio) && rawRatio >= minYieldClamp && rawRatio <= maxYieldClamp) {
       efficiencyRatio = rawRatio;
     }
   }
@@ -2362,7 +2496,9 @@ function injectMissionIntelBar(
         environment: mission.environment,
         galaxy: mission.galaxy,
         system: mission.system,
-        position: mission.position
+        position: mission.position,
+        rewardPoolMsu: mission.totalPossibleMsu || mission.rewardsMsu || 0,
+        totalWaves: mission.totalWaves || 0
       });
     });
 
@@ -2400,7 +2536,7 @@ function injectMissionIntelBar(
       lcBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dispatchFleetToAnomaly(coords, 203, neededLC);
+        void dispatchCargoToAnomalyWithHoldTime(el, mission.id, coords, 203, neededLC);
       });
 
       leftGroup.appendChild(lcBtn);
@@ -2428,7 +2564,7 @@ function injectMissionIntelBar(
       scBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dispatchFleetToAnomaly(coords, 202, neededSC);
+        void dispatchCargoToAnomalyWithHoldTime(el, mission.id, coords, 202, neededSC);
       });
 
       leftGroup.appendChild(scBtn);
@@ -2592,7 +2728,7 @@ function injectNativeAdvisorySection(
       lcLink.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dispatchFleetToAnomaly(coords, 203, neededLC);
+        void dispatchCargoToAnomalyWithHoldTime(el, mission.id, coords, 203, neededLC);
       });
     }
 
@@ -2601,7 +2737,7 @@ function injectNativeAdvisorySection(
       scLink.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dispatchFleetToAnomaly(coords, 202, neededSC);
+        void dispatchCargoToAnomalyWithHoldTime(el, mission.id, coords, 202, neededSC);
       });
     }
   } else {
@@ -2903,6 +3039,11 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
     const now = Date.now();
 
     const { activeWave, upcomingWaves, totalWaves } = parseWaveNumberFromElement(el, missionId);
+    const parsedWaveArrivals = parseWaveArrivalTimesFromElement(el, missionId);
+    const mergedWaveArrivalTimes: Record<number, number> = {
+      ...(existing?.waveArrivalTimes || {}),
+      ...parsedWaveArrivals,
+    };
     const resolvedTotalWaves = Math.max(
       existing?.totalWaves || 1,
       mission.totalWaves || 1,
@@ -2969,12 +3110,20 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
     const originImgUrl = el.querySelector('.routeNode.originNode img.nodeImage')?.getAttribute('src') || undefined;
 
     const spawnedText = el.querySelector('.spawnedCell span:last-child')?.textContent?.trim();
-    let spawnedTimestamp = Math.floor(Date.now() / 1000);
+    const nowUtcSec = Math.floor(Date.now() / 1000);
+    let spawnedTimestamp = nowUtcSec;
     if (spawnedText) {
       const parts = spawnedText.match(/(\d+)\.(\d+)\.(\d+)\s+(\d+):(\d+):(\d+)/);
       if (parts) {
         const d = new Date(parseInt(parts[3], 10), parseInt(parts[2], 10) - 1, parseInt(parts[1], 10), parseInt(parts[4], 10), parseInt(parts[5], 10), parseInt(parts[6], 10));
-        spawnedTimestamp = Math.floor(d.getTime() / 1000);
+        const serverSpawnSec = Math.floor(d.getTime() / 1000);
+        // Convert OGame server-local .spawnedCell time to true UTC using .OGameClock offset
+        const perfNowSec = typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? Math.floor(performance.now() / 1000)
+          : 0;
+        const serverNowSec = getServerPageLoadEpochSec() + perfNowSec;
+        const serverToUtcOffsetSec = Math.round((nowUtcSec - serverNowSec) / 60) * 60;
+        spawnedTimestamp = serverSpawnSec + serverToUtcOffsetSec;
       }
     }
 
@@ -3150,14 +3299,16 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
         level: mission.level || existing.level,
         stars: mission.stars || existing.stars,
         category: resolvedCategory,
-        environment: (isCompletedCard && isCandidateGeneric) ? existing.environment : (mission.environment || existing.environment),
+        environment: (existing.environment === 'pvp' || mission.environment === 'pvp') ? 'pvp' : (mission.environment || existing.environment),
         coords: coords || existing.coords,
         originCoords: originCoords || existing.originCoords,
         originName: originName || existing.originName,
         originImgUrl: originImgUrl || existing.originImgUrl,
         totalWaves: resolvedTotalWaves,
         currentWave: resolvedCurrentWave,
+        spawnedTimestamp: spawnedText ? spawnedTimestamp : existing.spawnedTimestamp,
         despawnTimestamp: despawnTimestamp || existing.despawnTimestamp,
+        waveArrivalTimes: Object.keys(mergedWaveArrivalTimes).length > 0 ? mergedWaveArrivalTimes : undefined,
         totalLithiumBudget: mission.lithiumCost || existing.totalLithiumBudget,
         completionLithiumCost: completionLithium > 0 ? completionLithium : existing.completionLithiumCost,
         status,
@@ -3203,6 +3354,7 @@ async function syncAnomalyMissionToDb(el: HTMLElement, mission: OrionMissionData
         currentWave: resolvedCurrentWave,
         spawnedTimestamp,
         despawnTimestamp,
+        waveArrivalTimes: Object.keys(mergedWaveArrivalTimes).length > 0 ? mergedWaveArrivalTimes : undefined,
         totalLithiumBudget: mission.lithiumCost,
         status,
         createdAt: now,
@@ -3652,6 +3804,12 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
                           missionCard?.querySelector('.missionNameText')?.textContent?.trim() ||
                           missionCard?.querySelector('.missionRouteLabels .routeLabelCell:nth-child(2) .nodeLabel')?.textContent?.trim();
 
+        const cardIsPvp = !!(
+          missionCard &&
+          ((missionCard.classList.contains('pvp') && !missionCard.classList.contains('pve')) ||
+            missionCard.querySelector('.missionDetailsSubtitle .titleTypeIcon.pvp, .scannerResultTypeIcon.pvp'))
+        );
+
         const newMission: AnomalyMission = {
           id: missionId,
           playerId,
@@ -3660,7 +3818,7 @@ function hookCollectRewardsConfirmation(overlay: HTMLElement, missionId: string)
           level: 0,
           stars: 0,
           category: 'other',
-          environment: 'pve',
+          environment: cardIsPvp ? 'pvp' : 'pve',
           coords: '',
           totalWaves: maxClaimedWave,
           currentWave: maxClaimedWave,
@@ -4231,6 +4389,7 @@ export interface PlayerClassIntel {
   pvpMultiplier: number;
   pveBoostPct: number;
   pvpBoostPct: number;
+  universeSpeed: number; // Universe economy speed from /api/serverData.xml (<speed>)
 }
 
 function getPlayerClassIntelStorageKey(): string | null {
@@ -4244,10 +4403,13 @@ function getPlayerClassIntelStorageKey(): string | null {
   }
 }
 
-function buildPlayerClassIntel(playerClass: number, t18BonusPct: number): PlayerClassIntel {
+function buildPlayerClassIntel(playerClass: number, t18BonusPct: number, universeSpeed: number = 1): PlayerClassIntel {
   const safeT18 = (typeof t18BonusPct === 'number' && isFinite(t18BonusPct) && t18BonusPct >= 0 && t18BonusPct <= 500)
     ? t18BonusPct
     : 0;
+  const safeEcoSpeed = (typeof universeSpeed === 'number' && isFinite(universeSpeed) && universeSpeed > 0 && universeSpeed <= 100)
+    ? universeSpeed
+    : 1;
   const isGeneral = playerClass === 2;
   const t18Factor = 1 + (safeT18 / 100);
 
@@ -4272,6 +4434,7 @@ function buildPlayerClassIntel(playerClass: number, t18BonusPct: number): Player
     pvpMultiplier,
     pveBoostPct,
     pvpBoostPct,
+    universeSpeed: safeEcoSpeed,
   };
 }
 
@@ -4310,6 +4473,7 @@ function getInitialPlayerClassIntel(): PlayerClassIntel {
   const domClass = detectPlayerClassFromDom();
   let cachedClass: number | null = null;
   let cachedT18 = 0;
+  let cachedEcoSpeed = 1;
 
   try {
     const storageKey = getPlayerClassIntelStorageKey();
@@ -4322,12 +4486,15 @@ function getInitialPlayerClassIntel(): PlayerClassIntel {
       if (parsed && typeof parsed.playerClass === 'number') {
         cachedClass = parsed.playerClass;
       }
+      if (parsed && typeof parsed.universeSpeed === 'number' && parsed.universeSpeed > 0 && parsed.universeSpeed <= 100) {
+        cachedEcoSpeed = parsed.universeSpeed;
+      }
     }
   } catch {}
 
   // Live DOM class always takes precedence; unknown defaults to 0 (None, 1.0x/2.0x), never General
   const resolvedClass = domClass !== null ? domClass : (cachedClass !== null ? cachedClass : 0);
-  return buildPlayerClassIntel(resolvedClass, cachedT18);
+  return buildPlayerClassIntel(resolvedClass, cachedT18, cachedEcoSpeed);
 }
 
 let cachedPlayerClassIntel: PlayerClassIntel = getInitialPlayerClassIntel();
@@ -4341,6 +4508,7 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
   let playerClass: number | null = domClass;
   let t18BonusPct = cachedPlayerClassIntel.t18BonusPct || 0;
   if (t18BonusPct > 500 || t18BonusPct < 0) t18BonusPct = 0;
+  let universeSpeed = cachedPlayerClassIntel.universeSpeed || 1;
 
   try {
     const metaPlayerId = document.querySelector('meta[name="ogame-player-id"]')?.getAttribute('content')?.trim() || '';
@@ -4368,6 +4536,9 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
           if (typeof bgRes.t18BonusPct === 'number') {
             t18BonusPct = bgRes.t18BonusPct;
           }
+          if (typeof bgRes.universeSpeed === 'number' && bgRes.universeSpeed > 0) {
+            universeSpeed = bgRes.universeSpeed;
+          }
           syncedFromBackground = true;
         }
       } catch (err) {
@@ -4389,6 +4560,9 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
       }
       if (playerClass === null && account && typeof account.playerClass === 'number') {
         playerClass = account.playerClass;
+      }
+      if (account && typeof account.universeSpeed === 'number' && account.universeSpeed > 0) {
+        universeSpeed = account.universeSpeed;
       }
 
       const allPlanets = await db.planets.toArray();
@@ -4433,8 +4607,9 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
 
   const prevBonus = cachedPlayerClassIntel.t18BonusPct;
   const prevClass = cachedPlayerClassIntel.playerClass;
+  const prevEcoSpeed = cachedPlayerClassIntel.universeSpeed;
 
-  cachedPlayerClassIntel = buildPlayerClassIntel(finalPlayerClass, t18BonusPct);
+  cachedPlayerClassIntel = buildPlayerClassIntel(finalPlayerClass, t18BonusPct, universeSpeed);
 
   try {
     const storageKey = getPlayerClassIntelStorageKey();
@@ -4443,8 +4618,12 @@ export async function syncPlayerClassAndT18Bonus(): Promise<PlayerClassIntel> {
     }
   } catch {}
 
-  // If the intel changed (e.g. T18 bonus resolved from DB or class changed), re-render scanner cards with updated tooltips!
-  if (prevBonus !== cachedPlayerClassIntel.t18BonusPct || prevClass !== cachedPlayerClassIntel.playerClass) {
+  // If the intel changed (e.g. T18 bonus, class, or economy speed resolved from DB), re-render scanner cards!
+  if (
+    prevBonus !== cachedPlayerClassIntel.t18BonusPct ||
+    prevClass !== cachedPlayerClassIntel.playerClass ||
+    prevEcoSpeed !== cachedPlayerClassIntel.universeSpeed
+  ) {
     const scannerContainer = document.querySelector<HTMLElement>(
       '#scanner, #scannerResult, #orionscanner, .scannerHolder, #scannerResultHolder, #content'
     );
@@ -4884,12 +5063,12 @@ export const ORION_MISSION_MULTIPLIERS: Record<string, { multiplier: number; tie
   'Resource: Deuterium': { multiplier: 13.0, tier: 'A', isDelivery: false },
   'Small Alien Encounter': { multiplier: 12.0, tier: 'A', isDelivery: false },
   'Valuable Delivery': { multiplier: 11.0, tier: 'A', isDelivery: true },
-  'Defend': { multiplier: 9.0, tier: 'B', isDelivery: false },
-  'Rescue': { multiplier: 10.0, tier: 'B', isDelivery: false },
-  'Lost Wreckage': { multiplier: 10.0, tier: 'B', isDelivery: false },
-  'Lifeform Rescue': { multiplier: 9.75, tier: 'U', isDelivery: false },
-  'Lifeform Discovery': { multiplier: 9.75, tier: 'U', isDelivery: false },
-  'Lifeform Encounter': { multiplier: 9.75, tier: 'U', isDelivery: false },
+  'Defend': { multiplier: 18.0, tier: 'S', isDelivery: false },
+  'Rescue': { multiplier: 15.0, tier: 'S', isDelivery: false },
+  'Lost Wreckage': { multiplier: 13.0, tier: 'A', isDelivery: false },
+  'Lifeform Rescue': { multiplier: 13.0, tier: 'U', isDelivery: false },
+  'Lifeform Discovery': { multiplier: 13.0, tier: 'U', isDelivery: false },
+  'Lifeform Encounter': { multiplier: 13.0, tier: 'U', isDelivery: false },
 };
 
 export const ORION_SHIP_CONVERSION_FACTOR = 0.75; // OGame's 25% construction tax on warships
@@ -5217,7 +5396,10 @@ export interface AnomalyShipBudgetParams {
   hasShips?: boolean;
   hasArtifacts?: boolean;
   hasExperience?: boolean;
+  artifactAmount?: string;
+  experienceAmount?: string;
   hasPremiumItem?: boolean;
+  economySpeed?: number;
 }
 
 export interface AnomalyShipBudgetResult {
@@ -5284,14 +5466,16 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
   const isDeliveryMission = missionMeta?.isDelivery ?? isDelivery;
 
   const intel = cachedPlayerClassIntel;
+  const ecoSpeed = Math.max(1, params.economySpeed ?? intel?.universeSpeed ?? 1);
   const envMult = params.environment === 'pvp' ? (intel?.pvpMultiplier || 2.0) : (intel?.pveMultiplier || 1.0);
 
-  const highTierBaseBudget = params.lithiumCost * 0.306 * waveFactor * archetypeMultiplier * envMult;
+  // 0.0306 is the 1x-economy baseline constant (0.0306 * 10 = 0.306 at 10x economy speed)
+  const highTierBaseBudget = params.lithiumCost * 0.0306 * ecoSpeed * waveFactor * archetypeMultiplier * envMult;
   const lowTierBaseBudget = highTierBaseBudget * 0.375;
 
   let rollStatus: 'high_roll' | 'low_roll' | 'guaranteed' | 'utility' = 'high_roll';
-  let rollTierLabel = 'High Roll';
-  let rollAuditSummary = '100% High Tier Jackpot';
+  let rollTierLabel = 'Full Budget';
+  let rollAuditSummary = '100% Full Mission Budget';
   let shipBudgetMsu = 0;
 
   const empireBonuses = cachedEmpireAnomalyBonuses;
@@ -5305,9 +5489,8 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
   const rawBaseDeut = (params.rewards.deut > 0 && deutMult > 0) ? (params.rewards.deut / deutMult) : 0;
   const rawResourceBudgetMsu = (rawBaseMetal * 1.0) + (rawBaseCrystal * 1.5) + (rawBaseDeut * 3.0);
 
-  const effectiveResMult = (params.rewards.msu > 0 && rawResourceBudgetMsu > 0)
-    ? (params.rewards.msu / rawResourceBudgetMsu)
-    : (metalMult || 1.0);
+  const perWaveRawBudget = waves > 0 ? highTierBaseBudget / waves : highTierBaseBudget;
+  const estResWaves = perWaveRawBudget > 0 ? Math.round(rawResourceBudgetMsu / perWaveRawBudget) : 0;
 
   const hasLifeformRewards =
     params.hasArtifacts ||
@@ -5317,21 +5500,66 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
     canonicalName === 'Lifeform Encounter' ||
     name.toLowerCase().includes('lifeform');
 
+  const parseMaxInterval = (raw?: string): number => {
+    if (!raw) return 0;
+    const nums = parseShipCountRange(raw);
+    return nums.length > 0 ? nums[nums.length - 1] : 0;
+  };
+
   if (hasLifeformRewards) {
     rollStatus = 'utility';
     rollTierLabel = 'Utility';
-    rollAuditSummary = hasShips
-      ? 'Lifeform Progression (Artifacts / XP + Ships — ship MSU excluded)'
-      : 'Lifeform Tech & Species Progression (Artifacts / XP)';
-    shipBudgetMsu = 0;
+    if (!hasShips) {
+      rollAuditSummary = 'Lifeform Tech & Species Progression (Artifacts / XP)';
+      shipBudgetMsu = 0;
+    } else {
+      let resolvedKArt: number | null = null;
+      if (params.hasArtifacts && params.stars >= 1) {
+        const artMax = parseMaxInterval(params.artifactAmount);
+        const xpMax = parseMaxInterval(params.experienceAmount);
+        if (artMax > 0 && xpMax > 0) {
+          const artFactor = 0.10 / params.stars;
+          const rawKArt = (artMax / (artFactor * xpMax)) * waves;
+          const roundedKArt = Math.round(rawKArt);
+          if (roundedKArt >= 1 && roundedKArt <= waves && Math.abs(rawKArt - roundedKArt) <= 0.05) {
+            resolvedKArt = roundedKArt;
+          }
+        }
+      }
+
+      const kRes = params.rewards.msu > 0 ? estResWaves : 0;
+
+      if (resolvedKArt !== null) {
+        const kShip = Math.max(0, waves - kRes - resolvedKArt);
+        shipBudgetMsu = Math.round(perWaveRawBudget * kShip * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
+        rollAuditSummary = `Lifeform Waves (${kRes} Res · ${kShip} Ship · ${resolvedKArt} Art + Free XP)`;
+      } else if (params.rewards.msu === 0) {
+        shipBudgetMsu = Math.round(highTierBaseBudget * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
+        rollAuditSummary = params.hasArtifacts
+          ? 'Lifeform Progression (Artifacts / XP + Estimated Fleet — artifact waves may overlap)'
+          : `Lifeform Waves (0 Res · ${waves} Ship + Free XP)`;
+      } else {
+        const remainingBudgetRaw = highTierBaseBudget - rawResourceBudgetMsu;
+        if (remainingBudgetRaw > 0) {
+          shipBudgetMsu = Math.round(remainingBudgetRaw * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
+        } else {
+          const parts = parseShipCountRange(shipsText);
+          const avgShips = parts.length > 0 ? (parts[0] + parts[parts.length - 1]) / 2 : 0;
+          shipBudgetMsu = Math.round(avgShips * 6000 * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
+        }
+        rollAuditSummary = params.hasArtifacts
+          ? `Lifeform Split (${kRes}/${waves} res waves + Fleet — artifact waves may overlap)`
+          : `Lifeform Waves (${kRes} Res · ${Math.max(0, waves - kRes)} Ship + Free XP)`;
+      }
+    }
   } else if (isDeliveryMission) {
     rollStatus = 'guaranteed';
     rollTierLabel = 'Guaranteed';
 
     if (hasShips) {
       rollAuditSummary = params.rewards.msu > 0
-        ? 'Guaranteed 100% (Delivery Cargo Fleet + Resources)'
-        : 'Guaranteed 100% (Delivery Cargo Fleet)';
+        ? `100% Delivery (${estResWaves}/${waves} res waves + Cargo Fleet)`
+        : '100% Delivery (Cargo Fleet)';
 
       if (params.rewards.msu === 0) {
         shipBudgetMsu = Math.round(highTierBaseBudget * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
@@ -5347,78 +5575,48 @@ export function calculateAnomalyShipBudget(params: AnomalyShipBudgetParams): Ano
         }
       }
     } else {
-      rollAuditSummary = 'Guaranteed 100% (Zero Risk, Zero Combat Loss)';
+      rollAuditSummary = '100% Delivery (Zero Risk, Zero Combat Loss)';
       shipBudgetMsu = 0;
     }
   } else if (hasShips && params.rewards.msu === 0) {
-    const parts = parseShipCountRange(shipsText);
-    const maxShips = parts.length > 0 ? parts[parts.length - 1] : 0;
-    const scale = params.level * params.stars * waves;
-    const lowTierEffectiveShips = lowTierBaseBudget * shipsMult * ORION_SHIP_CONVERSION_FACTOR;
-    const isHigh = maxShips * 4500 > lowTierEffectiveShips * 1.05 || maxShips > scale * 1.1;
-    if (isHigh) {
-      rollStatus = 'high_roll';
-      rollTierLabel = 'High Roll';
-      rollAuditSummary = '100% High Tier Fleet Jackpot';
-      shipBudgetMsu = Math.round(highTierBaseBudget * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
-    } else {
-      rollStatus = 'low_roll';
-      rollTierLabel = 'Low Roll';
-      rollAuditSummary = '37.5% Low Tier Fleet Penalty';
-      shipBudgetMsu = Math.round(lowTierBaseBudget * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
-    }
+    // Verified across 318 PTS scans: no 0.375x Low Roll exists; ship-only combat missions use the full budget.
+    rollStatus = 'high_roll';
+    rollTierLabel = 'Full Budget';
+    rollAuditSummary = '100% Full Fleet Budget';
+    shipBudgetMsu = Math.round(highTierBaseBudget * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
   } else if (hasShips && params.rewards.msu > 0) {
-    const lowTierEffective = lowTierBaseBudget * effectiveResMult;
-
-    const isHigh = params.rewards.msu >= lowTierEffective * 0.75 ||
-                   (highTierBaseBudget > 0 && (rawResourceBudgetMsu / highTierBaseBudget) >= 0.28) ||
-                   (params.lithiumCost > 0 && (params.rewards.msu / params.lithiumCost >= (params.environment === 'pvp' ? 10.0 : 3.8)));
-
-    if (isHigh) {
-      rollStatus = 'high_roll';
-      rollTierLabel = 'High Roll';
-      rollAuditSummary = '100% High Tier (Split: Resources + Fleet)';
-      const remainingBudgetRaw = highTierBaseBudget - rawResourceBudgetMsu;
-      if (remainingBudgetRaw > 0) {
-        shipBudgetMsu = Math.round(remainingBudgetRaw * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
-      } else {
-        const parts = parseShipCountRange(shipsText);
-        const avgShips = parts.length > 0 ? (parts[0] + parts[parts.length - 1]) / 2 : 0;
-        shipBudgetMsu = Math.round(avgShips * 6000 * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
-      }
+    // Split missions divide waves exactly between resources and ships (k/w integer fractions of full budget).
+    rollStatus = 'high_roll';
+    rollTierLabel = 'Full Budget';
+    rollAuditSummary = `100% Split (${estResWaves}/${waves} res waves + Fleet)`;
+    const remainingBudgetRaw = highTierBaseBudget - rawResourceBudgetMsu;
+    if (remainingBudgetRaw > 0) {
+      shipBudgetMsu = Math.round(remainingBudgetRaw * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
     } else {
-      rollStatus = 'low_roll';
-      rollTierLabel = 'Low Roll';
-      rollAuditSummary = '37.5% Low Tier (Split: Resources + Fleet)';
-      const remainingBudgetRaw = lowTierBaseBudget - rawResourceBudgetMsu;
-      if (remainingBudgetRaw > 0) {
-        shipBudgetMsu = Math.round(remainingBudgetRaw * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
-      } else {
-        const parts = parseShipCountRange(shipsText);
-        const avgShips = parts.length > 0 ? (parts[0] + parts[parts.length - 1]) / 2 : 0;
-        shipBudgetMsu = Math.round(avgShips * 4500 * 0.375 * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
-      }
+      const parts = parseShipCountRange(shipsText);
+      const avgShips = parts.length > 0 ? (parts[0] + parts[parts.length - 1]) / 2 : 0;
+      shipBudgetMsu = Math.round(avgShips * 6000 * shipsMult * ORION_SHIP_CONVERSION_FACTOR);
     }
   } else {
     const ratio = highTierBaseBudget > 0 ? rawResourceBudgetMsu / highTierBaseBudget : 0;
-    if (Math.abs(ratio - 1.0) < 0.18 || ratio >= 0.75) {
-      rollStatus = 'high_roll';
-      rollTierLabel = 'High Roll';
-      rollAuditSummary = '100% High Tier Jackpot';
+    rollStatus = 'high_roll';
+    rollTierLabel = 'Full Budget';
+    if (ratio >= 0.92) {
+      rollAuditSummary = '100% Full Mission Budget';
     } else {
-      rollStatus = 'low_roll';
-      rollTierLabel = 'Low Roll';
-      rollAuditSummary = '37.5% Low Tier Penalty (62.5% loss)';
+      rollAuditSummary = `Partial payout (${estResWaves}/${waves} res waves — remaining wave is item/artifacts/other)`;
     }
   }
 
   const fleetDeduction = deduceFleetFromBudget(shipBudgetMsu, shipsText, isDeliveryMission, waves);
   const totalEffectiveMsu = params.rewards.msu + shipBudgetMsu;
 
+  const minYieldClamp = 0.005 * ecoSpeed;
+  const maxYieldClamp = 100.0 * ecoSpeed;
   let yieldRatio = 0;
   if (params.lithiumCost > 0 && totalEffectiveMsu > 0) {
     const raw = totalEffectiveMsu / params.lithiumCost;
-    if (isFinite(raw) && raw >= 0.05 && raw <= 1000.0) {
+    if (isFinite(raw) && raw >= minYieldClamp && raw <= maxYieldClamp) {
       yieldRatio = raw;
     }
   }
@@ -5525,7 +5723,10 @@ function parseScannedAnomalyCard(card: HTMLElement): ScannedAnomalyData | null {
     hasShips: extras.hasShips || !!shipsText,
     hasArtifacts: extras.hasArtifacts,
     hasExperience: extras.hasExperience,
+    artifactAmount: extras.artifactAmount,
+    experienceAmount: extras.experienceAmount,
     hasPremiumItem: extras.hasPremiumItem,
+    economySpeed: cachedPlayerClassIntel.universeSpeed,
   });
 
   const totalEffectiveMsu = budget.totalEffectiveMsu;
@@ -6575,6 +6776,11 @@ function parseScannedExtras(card: HTMLElement): ScannedExtras {
 
     // 1. Resources (CSS icon classes are language-independent)
     const isResource = line.querySelector('.metal, .crystal, .deuterium, [class*="metal"], [class*="crystal"], [class*="deuterium"]') !== null;
+    const isLithium = !isResource && (
+      line.querySelector('lithium-icon, resource-icon.lithium, .lithium, [class*="lithium"]') !== null ||
+      text.includes('lithium') ||
+      tooltip.includes('lithium')
+    );
 
     // 2. Random Ships / Fleet (CSS icon classes first, then localized/English text)
     const isShip = !isResource && (
@@ -6622,7 +6828,7 @@ function parseScannedExtras(card: HTMLElement): ScannedExtras {
     }
 
     // 5. Premium / Shop Item (e.g. Kraken/Detroid/Newtron/Item on Alien Flagship & Special Merchant)
-    if (!isResource && !isShip && !isArtifact && !isXp) {
+    if (!isResource && !isLithium && !isShip && !isArtifact && !isXp) {
       result.hasPremiumItem = true;
     }
   });
@@ -6787,7 +6993,8 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
   const advisorFilter = getConfiguredAdvisorFilter();
   const advisorSig = `${advisorFilter}_${cachedScanAdvisor?.ready ? cachedScanAdvisor.eStar.toFixed(2) : 'learn'}_${cachedPastYieldStats?.weightedYield?.toFixed(1) || '0'}`;
   const bonusSig = `${cachedEmpireAnomalyBonuses.metalLvl}_${cachedEmpireAnomalyBonuses.crystalLvl}_${cachedEmpireAnomalyBonuses.deutLvl}_${cachedEmpireAnomalyBonuses.shipsLvl}_${cachedEmpireAnomalyBonuses.artefactsLvl}`;
-  const cardStateKey = `${mode}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}_${cachedPlayerClassIntel.t18BonusPct}_${bonusSig}_${advisorSig}_${isPure ? 'pure' : 'mixed'}_v6`;
+  const ecoSpeed = Math.max(1, cachedPlayerClassIntel.universeSpeed || 1);
+  const cardStateKey = `${mode}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}_${cachedPlayerClassIntel.t18BonusPct}_${ecoSpeed}_${bonusSig}_${advisorSig}_${isPure ? 'pure' : 'mixed'}_v7`;
   const existingCardState = card.getAttribute('data-nexus-card-state');
   const hasIntelBar = card.querySelector('.nexus-briefing-intel-bar') !== null;
   const hasVerdictBadge = card.querySelector('.nexus-investigate-verdict') !== null;
@@ -6796,11 +7003,11 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
   }
   card.setAttribute('data-nexus-card-state', cardStateKey);
 
-  // 1. Highlighting top pick
+  // 1. Highlighting top pick (thresholds scaled by universe economy speed)
   card.classList.remove('nexus-top-pick');
   const isTopPick = c.rank === 1 && (
-    (mode === 'yield' && c.yieldRatio >= 7.0) ||
-    (mode === 'speed' && c.hourlyMsu >= 10_000_000) ||
+    (mode === 'yield' && c.yieldRatio >= 0.7 * ecoSpeed) ||
+    (mode === 'speed' && c.hourlyMsu >= 1_000_000 * ecoSpeed) ||
     (mode === 'level' && (c.level || 0) > 0)
   );
   if (isTopPick) {
@@ -6923,21 +7130,14 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
     const speedText = c.hourlyMsu > 0 ? `${formatHuman(c.hourlyMsu)}/h` : '-';
     const netText = c.msu > 0 ? `+${formatHuman(c.msu)} MSU` : '-';
 
-    // 1. Tactical Roll Badges & Tooltips (Strictly: High Roll, Low Roll, Guaranteed, or Utility)
-    const rollBadgeClass =
-      c.rollStatus === 'utility'
-        ? 'badge-utility'
-        : c.rollStatus === 'high_roll'
-        ? 'badge-high-roll'
-        : c.rollStatus === 'low_roll'
-        ? 'badge-low-roll'
-        : 'badge-guaranteed';
-
-    let rollTitle = 'Loot Roll Summary';
-    let rollTooltipHtml = '';
+    // 1. Tactical Ribbon Utility Badge (High Roll, Low Roll, and Guaranteed badges removed)
+    let utilityBadgeHtml = '';
     if (c.rollStatus === 'utility') {
-      rollTitle = 'Lifeform Tech & Utility';
-      rollTooltipHtml = buildTacticalTooltipHtml({
+      const rollTitle = 'Lifeform Tech & Utility';
+      const utilityDesc = c.shipBudgetMsu > 0
+        ? `${c.rollAuditSummary}. Ship wave MSU estimate is included in the total yield; XP is free on every wave (not counted as MSU).`
+        : `${c.rollAuditSummary || 'Rewards Artefacts and/or Species Experience'}. XP is free on every wave (not counted as MSU).`;
+      const rollTooltipHtml = buildTacticalTooltipHtml({
         pillText: 'Lifeform Utility',
         pillClass: 'purple',
         hotbar: {
@@ -6946,58 +7146,13 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
           colorClass: 'purple',
         },
         verdict: {
-          text: 'Lifeform mission. Rewards Artefacts/Species Experience.',
+          text: c.rollAuditSummary || 'Lifeform mission. Rewards Artefacts/Species Experience.',
           type: 'purple',
         },
+        description: utilityDesc,
       });
-    } else if (c.rollStatus === 'high_roll') {
-      rollTitle = 'Loot Roll Summary';
-      rollTooltipHtml = buildTacticalTooltipHtml({
-        pillText: 'High Roll',
-        pillClass: 'emerald',
-        hotbar: {
-          filled: 5,
-          scoreText: '100%',
-          colorClass: 'legendary',
-        },
-        verdict: {
-          text: 'Jackpot! The mission rolled the maximum possible loot pool with zero penalties.',
-          type: 'success',
-        },
-        description: 'Full loot haul unlocked. Highest reward return for your fuel.',
-      });
-    } else if (c.rollStatus === 'low_roll') {
-      rollTitle = 'Loot Roll Summary';
-      rollTooltipHtml = buildTacticalTooltipHtml({
-        pillText: 'Low Roll',
-        pillClass: 'amber',
-        hotbar: {
-          filled: 1.875, // 37.5% of 5 bars
-          scoreText: '37.5%',
-          colorClass: 'amber',
-        },
-        verdict: {
-          text: 'Bad luck roll. Server cut loot to 37.5% of max. Still profitable, but lower priority.',
-          type: 'warning',
-        },
-        description: 'Reduced payout roll. Deprioritize unless clearing your scan queue.',
-      });
-    } else {
-      rollTitle = 'Loot Roll Summary';
-      rollTooltipHtml = buildTacticalTooltipHtml({
-        pillText: 'Guaranteed',
-        pillClass: 'sky',
-        hotbar: {
-          filled: 5,
-          scoreText: '100%',
-          colorClass: 'sky',
-        },
-        verdict: {
-          text: 'Safe delivery mission. 100% fixed reward with no combat and zero risk of loss.',
-          type: 'info',
-        },
-        description: 'Guaranteed fixed reward with zero random chance. Reliable and predictable.',
-      });
+      utilityBadgeHtml = `
+          <span class="nexus-ribbon-badge badge-utility nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="${escapeHtml(rollTitle)}" data-nexus-tooltip-body="${escapeHtml(rollTooltipHtml)}" data-nexus-tooltip-html="true">${c.rollTierLabel}</span>`;
     }
 
     // 2. Mission Multiplier Hotbar (5 bars filled based on master catalog, common to legendary)
@@ -7032,11 +7187,14 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
           : 'Standard mission with basic baseline loot multiplier.',
         type: m >= 14.0 ? 'success' : 'info',
       },
+      stats: [
+        { label: 'Economy Speed', value: `${ecoSpeed}x`, colorClass: 'text-sky' },
+      ],
       description: isSPlus
         ? (c.name === 'Fighter Armada'
             ? 'Fighter Armada is the highest-multiplier S+ anomaly discovered in Project Orion.'
             : 'Mythic S+ anomaly with one of the highest reward multipliers discovered in Project Orion.')
-        : 'Determined by the mission name catalog. Higher multiplier missions produce significantly more loot.',
+        : 'Determined by the mission name catalog and scaled by your universe economy speed.',
     });
 
     // 3. Waves Hotbar (5 bars filled based on 1 to 10 waves, common to legendary)
@@ -7140,8 +7298,7 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
     intelBar.innerHTML = `
       <span class="nexus-briefing-rank nexus-rank-tier-${tierIndex}">#${c.rank}</span>
       <div class="nexus-briefing-body">
-        <div class="nexus-briefing-tactical-ribbon">
-          <span class="nexus-ribbon-badge ${rollBadgeClass} nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="${escapeHtml(rollTitle)}" data-nexus-tooltip-body="${escapeHtml(rollTooltipHtml)}" data-nexus-tooltip-html="true">${c.rollTierLabel}</span>
+        <div class="nexus-briefing-tactical-ribbon">${utilityBadgeHtml}
           <span class="nexus-ribbon-badge ${archBadgeClass} nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="${escapeHtml(archTitle)}" data-nexus-tooltip-body="${escapeHtml(archTooltipHtml)}" data-nexus-tooltip-html="true">${archBadgeText}</span>
           <span class="nexus-ribbon-badge badge-wave nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="${escapeHtml(waveTitle)}" data-nexus-tooltip-body="${escapeHtml(waveTooltipHtml)}" data-nexus-tooltip-html="true">${wavesBadgeText}</span>
           <span class="nexus-ribbon-badge ${envClass} nexus-tooltip-trigger ogl_ready" data-nexus-tooltip-title="${escapeHtml(envTitle)}" data-nexus-tooltip-body="${escapeHtml(envTooltipHtml)}" data-nexus-tooltip-html="true">${envBadgeText}</span>${bonusBadgeHtml}
@@ -7258,9 +7415,16 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
     hasExperience,
     experienceAmount,
     items,
+    economySpeed: cachedPlayerClassIntel.universeSpeed,
+    playerClass: cachedPlayerClassIntel.className,
+    generalT18BonusPct: cachedPlayerClassIntel.isGeneral ? cachedPlayerClassIntel.t18BonusPct : 0,
+    metalBonusPct: cachedEmpireAnomalyBonuses.metalBonusPct,
+    crystalBonusPct: cachedEmpireAnomalyBonuses.crystalBonusPct,
+    deutBonusPct: cachedEmpireAnomalyBonuses.deutBonusPct,
+    shipsBonusPct: cachedEmpireAnomalyBonuses.shipsBonusPct,
   };
 
-  const loggedKey = `${metaUniverse}_${c.id}_${c.msu}_${c.lithiumCost}_${isPure ? 'pure' : 'mixed'}`;
+  const loggedKey = `${metaUniverse}_${c.id}_${c.msu}_${c.lithiumCost}_${isPure ? 'pure' : 'mixed'}_${record.economySpeed}_${record.playerClass}_${record.generalT18BonusPct}_${record.metalBonusPct}_${record.crystalBonusPct}_${record.deutBonusPct}_${record.shipsBonusPct}`;
   if (card.getAttribute('data-nexus-logged-key') !== loggedKey) {
     card.setAttribute('data-nexus-logged-key', loggedKey);
     saveScannedAnomalyToDB(record);
@@ -7284,7 +7448,10 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
     const filterMode = getConfiguredAdvisorFilter();
     const matches = matchesPlaystyleFilter({ category: c.category, environment: c.environment }, filterMode);
     const fallbackPast = cachedPastYieldStats?.effectiveYield ?? cachedPastYieldStats?.weightedYield ?? 0;
-    const verdict = classifyMissionVerdict(c.yieldRatio, matches, cachedScanAdvisor, fallbackPast);
+    const verdict = classifyMissionVerdict(c.yieldRatio, matches, cachedScanAdvisor, fallbackPast, {
+      hasPremiumItem: extras.hasPremiumItem,
+      isUtility: c.rollStatus === 'utility',
+    });
 
     let verdictEl = btnContainer.querySelector<HTMLElement>('.nexus-investigate-verdict');
     if (!verdictEl) {
@@ -7293,6 +7460,7 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
     }
 
     const iconPrefix =
+      verdict.kind === 'premium_item' ? '◆ ' :
       verdict.kind === 'strong_take' ? '★ ' :
       verdict.kind === 'worth_it' ? '✓ ' :
       verdict.kind === 'skip' ? '✕ ' : '';
@@ -7316,7 +7484,14 @@ function enhanceScannedCard(c: ScannedAnomalyData, mode: ScannerRankingMode, tot
       : `your ${verdict.cutoffUsed.toFixed(1)}x optimal cutoff (${filterLabelMap[filterMode]})`;
 
     let tipTitle = 'Investigate Verdict | ';
-    if (verdict.kind === 'strong_take') {
+    if (verdict.kind === 'premium_item') {
+      const msuNote = verdict.deltaPct !== null && verdict.cutoffUsed > 0
+        ? ` Estimated MSU/Li is ${verdict.deltaPct >= 0 ? '+' : ''}${Math.round(verdict.deltaPct)}% vs ${cutoffSource}.`
+        : '';
+      tipTitle += `Contains a Premium / Shop item in possible rewards.${msuNote}`;
+    } else if (verdict.kind === 'utility') {
+      tipTitle += 'Utility mission (Lifeform XP / Artifacts / non-MSU rewards) — not scored by MSU/Lithium cutoff.';
+    } else if (verdict.kind === 'strong_take') {
       tipTitle += `Great return (+${Math.round(verdict.deltaPct || 0)}% above ${cutoffSource}). Investigating this strongly boosts your Effective MSU/Lithium.${bonusNote}`;
     } else if (verdict.kind === 'worth_it') {
       tipTitle += `Above ${cutoffSource} (+${Math.round(verdict.deltaPct || 0)}%). Better to take this than spend more Lithium re-scanning.${bonusNote}`;
@@ -7464,7 +7639,7 @@ export function initOrionScannerEnhancer(force: boolean = false, animate: boolea
   });
 
   const sortEnabled = isScannerSortEnabled();
-  const scannerKey = `${currentMode}_${sortEnabled ? 'sortOn' : 'sortOff'}_${cachedPlayerClassIntel.t18BonusPct}_${parsedCards.map((c) => `${c.id}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}`).join(';')}`;
+  const scannerKey = `${currentMode}_${sortEnabled ? 'sortOn' : 'sortOff'}_${cachedPlayerClassIntel.t18BonusPct}_${cachedPlayerClassIntel.universeSpeed}_${parsedCards.map((c) => `${c.id}_${c.rank}_${c.yieldRatio.toFixed(1)}_${c.hourlyLithium}_${c.recommendedScore}`).join(';')}`;
   const existingKey = scannerContainer.getAttribute('data-nexus-scanner-state');
   const existingRankingCard = cardsContainer.parentElement?.querySelector<HTMLElement>(':scope > #nexus-scanner-ranking-card')
     || document.querySelector<HTMLElement>('#nexus-scanner-ranking-card');
@@ -7615,6 +7790,7 @@ export function handleOrionAutoFleetDispatch(): void {
 
     const shipsToFill: Record<number, number> = {};
     let desiredHoldTime = 0;
+    let desiredAnomalyDurationSeconds = 0;
 
     // 1. Check sessionStorage payload
     const raw = sessionStorage.getItem('ognexus_orion_auto_fleet');
@@ -7625,6 +7801,9 @@ export function handleOrionAutoFleetDispatch(): void {
         if (payload && now - payload.timestamp <= 60000) {
           if (typeof payload.holdTime === 'number' && payload.holdTime > 0) {
             desiredHoldTime = payload.holdTime;
+          }
+          if (typeof payload.anomalyDurationSeconds === 'number' && payload.anomalyDurationSeconds > 0) {
+            desiredAnomalyDurationSeconds = payload.anomalyDurationSeconds;
           }
           if (payload.ships && typeof payload.ships === 'object') {
             for (const [sId, amt] of Object.entries(payload.ships)) {
@@ -7664,17 +7843,37 @@ export function handleOrionAutoFleetDispatch(): void {
       }
     }
 
-    if (desiredHoldTime > 0 && !win._ogNexusOrionHoldTimeScheduled) {
+    if ((desiredHoldTime > 0 || desiredAnomalyDurationSeconds > 0) && !win._ogNexusOrionHoldTimeScheduled) {
       win._ogNexusOrionHoldTimeScheduled = true;
       let holdApplied = false;
+      const dispatchHoldEvent = () => {
+        window.dispatchEvent(
+          new CustomEvent('ogame-nexus-set-hold-time', {
+            detail: {
+              holdTime: desiredHoldTime,
+              anomalyDurationSeconds: desiredAnomalyDurationSeconds,
+              safetyBufferSeconds: 30,
+            },
+          })
+        );
+      };
       const tryApplyHoldTime = (): boolean => {
         if (holdApplied) return true;
         const fleet2 = document.getElementById('fleet2');
         if (!fleet2 || window.getComputedStyle(fleet2).display === 'none') return false;
-        const holdSelect = fleet2.querySelector('#holdingtime, select[name="holdingtime"], #holdtimeline select');
-        if (!holdSelect) return false;
+        const holdSelect = fleet2.querySelector<HTMLSelectElement>(
+          '#holdingtime, select[name="holdingtime"], #holdtimeline select'
+        );
+        if (!holdSelect || holdSelect.options.length === 0) return false;
         holdApplied = true;
-        window.dispatchEvent(new CustomEvent('ogame-nexus-set-hold-time', { detail: { holdTime: desiredHoldTime } }));
+        dispatchHoldEvent();
+        // Single post-init confirmation in case OGame's fleetDispatcher resets holdingTime when initializing mission 14
+        window.setTimeout(() => {
+          const f2 = document.getElementById('fleet2');
+          if (f2 && window.getComputedStyle(f2).display !== 'none') {
+            dispatchHoldEvent();
+          }
+        }, 150);
         return true;
       };
       if (!tryApplyHoldTime() && document.body) {
@@ -7920,12 +8119,13 @@ export function enhanceCollectRewardsOverlay(overlay: HTMLElement): void {
     const userLithium = parseOgameAmount(userLithiumEl?.textContent);
 
     const effectiveMsu = summaryMsu > 0 ? summaryMsu : totalAllWavesMsu;
-    const netGain = effectiveMsu - totalLithium;
-    const overallYield = totalLithium > 0 && effectiveMsu > 0 ? effectiveMsu / totalLithium : 0;
-    const reserveCoverage = totalLithium > 0 && userLithium > 0 ? (userLithium / totalLithium).toFixed(1) : null;
+    const efficiency = totalLithium > 0 && effectiveMsu > 0 ? effectiveMsu / totalLithium : 0;
+    const lithiumAfter = userLithium > 0 ? userLithium - totalLithium : null;
 
     const valBar = document.createElement('div');
     valBar.className = 'nexus-collect-valuation-bar';
+
+    const liIcon = '<lithium-icon sq16 icon-blue class="tooltipLeft" data-tooltip-title="Lithium" style="vertical-align:middle;"></lithium-icon>';
 
     if (effectiveMsu > 0) {
       valBar.innerHTML = `
@@ -7934,17 +8134,17 @@ export function enhanceCollectRewardsOverlay(overlay: HTMLElement): void {
           <span class="nexus-val-val text-gold">+${formatHuman(effectiveMsu)} MSU</span>
         </div>
         <div class="nexus-val-pill">
-          <span class="nexus-val-lbl">Net Profit</span>
-          <span class="nexus-val-val ${netGain >= 0 ? 'text-emerald' : 'text-crimson'}">${netGain >= 0 ? '+' : ''}${formatHuman(netGain)} MSU</span>
+          <span class="nexus-val-lbl">Lithium Cost</span>
+          <span class="nexus-val-val text-muted" style="display:inline-flex;align-items:center;gap:4px;">${formatHuman(totalLithium)} ${liIcon}</span>
         </div>
         <div class="nexus-val-pill">
-          <span class="nexus-val-lbl">Overall Return</span>
-          <span class="nexus-val-val text-sky">${overallYield > 0 ? overallYield.toFixed(1) + 'x Yield' : 'Flat'}</span>
+          <span class="nexus-val-lbl">Efficiency</span>
+          <span class="nexus-val-val text-sky" style="display:inline-flex;align-items:center;gap:3px;">${efficiency > 0 ? `${efficiency.toFixed(1)} MSU / ${liIcon}` : '—'}</span>
         </div>
-        ${reserveCoverage ? `
+        ${lithiumAfter !== null ? `
           <div class="nexus-val-pill">
-            <span class="nexus-val-lbl">Lithium Reserve</span>
-            <span class="nexus-val-val text-muted">${reserveCoverage}x claims</span>
+            <span class="nexus-val-lbl">After Claim</span>
+            <span class="nexus-val-val ${lithiumAfter >= 0 ? 'text-emerald' : 'text-crimson'}" style="display:inline-flex;align-items:center;gap:4px;">${lithiumAfter >= 0 ? `${formatHuman(lithiumAfter)} ${liIcon}` : `Short ${formatHuman(Math.abs(lithiumAfter))} ${liIcon}`}</span>
           </div>
         ` : ''}
       `;

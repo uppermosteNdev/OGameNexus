@@ -7,6 +7,89 @@ import { db } from '../db';
 import { UNITS } from '../utils/combatSim/constants';
 import { getPlanetTechMultiplier } from '../utils/amortizationCalc';
 import { getLfTech } from '../db/lifeformTechData';
+import { parseLocalizedDurationHours } from '../i18n/orionMissions';
+
+/**
+ * Resolves live remaining seconds from an OGame countdown element (`data-seconds` + ticking textContent).
+ * Preserves full upper-bound precision when OGame omits smaller units ("1h 8m" -> +59s, "1d 2h" -> +3599s)
+ * and guards against partial locale parses dropping hours/days relative to `data-seconds`.
+ */
+export function resolveCountdownElementData(el: Element | null): { seconds?: number; text?: string } {
+  if (!el) return {};
+  const rawText = (el.textContent || '').replace(/\s+/g, ' ').trim();
+  const dataSecAttr = el.getAttribute('data-seconds');
+  const dataSec = dataSecAttr !== null ? parseInt(dataSecAttr, 10) : NaN;
+  const parsedHours = rawText ? parseLocalizedDurationHours(rawText, 0) : 0;
+  const parsedSec = parsedHours > 0 ? Math.round(parsedHours * 3600) : 0;
+
+  let resolvedSec: number | undefined;
+  if (parsedSec > 0 && !isNaN(dataSec) && dataSec > 0) {
+    const numTokens = rawText.match(/\d+/g) || [];
+    const firstToken = numTokens[0] ? parseInt(numTokens[0], 10) : NaN;
+
+    // Detect partial locale parse where a leading unit (e.g. days/hours) failed to match
+    // so parsedSec lost its leading magnitude (e.g. "2h 30m" parsed as "30m" = 1800s).
+    let leadingUnitValue = parsedSec;
+    if (parsedSec >= 86400) leadingUnitValue = Math.floor(parsedSec / 86400);
+    else if (parsedSec >= 3600) leadingUnitValue = Math.floor(parsedSec / 3600);
+    else if (parsedSec >= 60) leadingUnitValue = Math.floor(parsedSec / 60);
+
+    const isLikelyPartialParse =
+      numTokens.length >= 2 &&
+      !isNaN(firstToken) &&
+      firstToken > 0 &&
+      leadingUnitValue !== firstToken;
+
+    if (isLikelyPartialParse) {
+      resolvedSec = dataSec;
+    } else {
+      // Compute upper bound for units omitted by OGame's display formatter:
+      // - seconds present ("29m 42s", "42s", "29m 0s") -> +0s
+      // - minutes present, seconds omitted ("1h 8m", "29m", "1h 0m") -> +59s
+      // - hours present, minutes & seconds omitted ("1d 2h", "2h", "1d 0h") -> +3599s
+      // - only days present ("2d") -> +86399s
+      let precisionBuffer = 0;
+      if (parsedSec >= 86400) {
+        if (parsedSec % 60 !== 0) precisionBuffer = 0;
+        else if (parsedSec % 3600 !== 0) precisionBuffer = 59;
+        else if (parsedSec % 86400 !== 0 || numTokens.length >= 2) precisionBuffer = 3599;
+        else precisionBuffer = 86399;
+      } else if (parsedSec >= 3600) {
+        if (parsedSec % 60 !== 0) precisionBuffer = 0;
+        else if (parsedSec % 3600 !== 0 || numTokens.length >= 2) precisionBuffer = 59;
+        else precisionBuffer = 3599;
+      } else if (parsedSec >= 60) {
+        if (parsedSec % 60 !== 0 || numTokens.length >= 2) precisionBuffer = 0;
+        else precisionBuffer = 59;
+      }
+
+      const liveUpperBound = parsedSec + precisionBuffer;
+      resolvedSec = Math.min(dataSec, liveUpperBound);
+    }
+  } else if (!isNaN(dataSec) && dataSec > 0) {
+    resolvedSec = dataSec;
+  } else if (parsedSec > 0) {
+    resolvedSec = parsedSec;
+  }
+
+  return {
+    seconds: resolvedSec,
+    text: rawText || undefined
+  };
+}
+
+/**
+ * Extracts total remaining seconds until the anomaly despawns / closes.
+ */
+export function extractAnomalyDespawnSeconds(missionEl: HTMLElement, missionId: string): number | undefined {
+  const despawnEl =
+    missionEl.querySelector(`#missionTimer_${missionId}`) ||
+    missionEl.querySelector(`#despawn_${missionId}`) ||
+    missionEl.querySelector('.routeNode.targetNode .nodeTimer') ||
+    document.getElementById(`missionTimer_${missionId}`) ||
+    document.getElementById(`despawn_${missionId}`);
+  return resolveCountdownElementData(despawnEl).seconds;
+}
 
 export interface AnomalyCombatWave {
   waveNumber: number;
@@ -59,6 +142,7 @@ export interface PlayerCombatProfile {
   impulse: number;
   hyperspaceDrive: number;
   speedFleetHolding: number;
+  hasKnownFleetSpeed: boolean;
   galaxies: number;
   systems: number;
   donutGalaxy: boolean;
@@ -86,6 +170,8 @@ export interface PlayerLifeformShipBonuses {
   perShipArmour: Record<number, number>;
   perShipSpeed: Record<number, number>;
   perShipCargo: Record<number, number>;
+  fuelReductionPct: number;
+  generalClassBonusPct: number;
   byShipId: Record<number, ShipLifeformBonusDetails>;
   hasAnyBonus: boolean;
 }
@@ -378,6 +464,28 @@ export function extractAnomalyCombatWaves(
       }
     });
   }
+
+  // 4. Enrich each wave with live cumulative countdown seconds from DOM wave rows
+  // (#incoming_<id>_w<N> / #upcoming_<id>_w<N>), avoiding .fleetTooltipArrival clock timestamps
+  const findWaveCountdownEl = (waveNum: number): Element | null => {
+    const sel = `#incoming_${missionId}_w${waveNum}, #upcoming_${missionId}_w${waveNum}`;
+    return (
+      missionEl.querySelector(sel) ||
+      document.getElementById(`incoming_${missionId}_w${waveNum}`) ||
+      document.getElementById(`upcoming_${missionId}_w${waveNum}`)
+    );
+  };
+
+  wavesMap.forEach((wave) => {
+    const cdEl = findWaveCountdownEl(wave.waveNumber);
+    const cd = resolveCountdownElementData(cdEl);
+    if (cd.seconds !== undefined && cd.seconds > 0) {
+      wave.arrivalSeconds = cd.seconds;
+    }
+    if (cd.text) {
+      wave.arrivalFormatted = cd.text;
+    }
+  });
 
   return Array.from(wavesMap.values()).sort((a, b) => a.waveNumber - b.waveNumber);
 }
@@ -711,11 +819,13 @@ export async function getPlayerCombatProfile(): Promise<PlayerCombatProfile> {
   const metaPeacefulSpeed = Number(
     document.querySelector('meta[name="ogame-universe-speed-fleet-peaceful"]')?.getAttribute('content') || 0
   );
-  const speedFleetHolding =
+  const resolvedHoldingSpeed =
     (metaHoldingSpeed > 0 ? metaHoldingSpeed : 0) ||
     Number(account?.speedFleetHolding || 0) ||
     (metaPeacefulSpeed > 0 ? metaPeacefulSpeed : 0) ||
-    Number(account?.speedFleetPeaceful || account?.speedFleetWar || account?.universeSpeed || 1);
+    Number(account?.speedFleetPeaceful || account?.speedFleetWar || 0);
+  const hasKnownFleetSpeed = resolvedHoldingSpeed > 0;
+  const speedFleetHolding = resolvedHoldingSpeed || 1;
 
   const galaxies = Number(
     document.querySelector('meta[name="ogame-universe-galaxies"]')?.getAttribute('content') ||
@@ -739,6 +849,7 @@ export async function getPlayerCombatProfile(): Promise<PlayerCombatProfile> {
     impulse,
     hyperspaceDrive,
     speedFleetHolding,
+    hasKnownFleetSpeed,
     galaxies,
     systems,
     donutGalaxy,
@@ -824,6 +935,9 @@ export async function calculatePlayerLifeformShipBonuses(): Promise<PlayerLifefo
   const perShipArmour: Record<number, number> = {};
   const perShipSpeed: Record<number, number> = {};
   const perShipCargo: Record<number, number> = {};
+  let efficiencyModulePct = 0;
+  let heatRecoveryPct = 0;
+  let generalClassBonusPct = 0;
 
   const allKnownShipIds = [202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 213, 214, 215, 218, 219];
 
@@ -855,7 +969,20 @@ export async function calculatePlayerLifeformShipBonuses(): Promise<PlayerLifefo
 
     entries.forEach(({ techId, level }) => {
       const tech = getLfTech(techId);
-      if (!tech || !tech.target) return;
+      if (!tech) return;
+      if (tech.gkId === 13203) {
+        efficiencyModulePct += 0.03 * level * totalMultiplier;
+        return;
+      }
+      if (tech.gkId === 14201) {
+        heatRecoveryPct += 0.03 * level * totalMultiplier;
+        return;
+      }
+      if (tech.id === 71 || tech.gkId === 13218) {
+        generalClassBonusPct += 0.2 * level * totalMultiplier;
+        return;
+      }
+      if (!tech.target) return;
 
       const uniqueBonusIds: number[] = [];
       const bonusToTargets: Record<number, any[]> = {};
@@ -960,6 +1087,8 @@ export async function calculatePlayerLifeformShipBonuses(): Promise<PlayerLifefo
     perShipArmour,
     perShipSpeed,
     perShipCargo,
+    fuelReductionPct: Math.min(30, efficiencyModulePct) + Math.min(30, heatRecoveryPct),
+    generalClassBonusPct: Math.round(generalClassBonusPct * 100) / 100,
     byShipId,
     hasAnyBonus
   };

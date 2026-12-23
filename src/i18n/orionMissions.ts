@@ -760,10 +760,13 @@ export function parseLocalizedOgameAmount(str: string | null | undefined): numbe
  * "1d 3g 20m", "2ч 15м", "1g 3s 20dk", "2η 4ω 15λ") into decimal hours using
  * window.LocalizationStrings.timeunits.short plus conflict-safe fallbacks.
  */
-export function parseLocalizedDurationHours(text: string | null | undefined): number {
-  if (!text) return 1;
+export function parseLocalizedDurationHours(
+  text: string | null | undefined,
+  fallbackHours: number = 1
+): number {
+  if (!text) return fallbackHours;
   const cleaned = text.replace(/&nbsp;/g, ' ').trim();
-  if (!cleaned) return 1;
+  if (!cleaned) return fallbackHours;
 
   const bridge = getGameLocaleBridge();
   const tu = bridge.timeunits?.short;
@@ -809,8 +812,8 @@ export function parseLocalizedDurationHours(text: string | null | undefined): nu
     secs = matchUnit(addIfFree(sTok, 's'));
   }
 
-  // Fallback if LocalizationStrings.timeunits wasn't populated yet or returned 0
-  if (days === 0 && hrs === 0 && mins === 0 && secs === 0) {
+  // Fallback per missing unit so partial matches (e.g. Polish "1g 31min." where 'min.' matched but 'godz.' missed 'g') still parse completely
+  if (days === 0 || hrs === 0 || mins === 0 || secs === 0) {
     const hasTurkishMin = /\d+\s*(?:dk|sa)(?!\p{L})/iu.test(cleaned);
     const hasItalianHour = /\d+\s*o(?!\p{L})/iu.test(cleaned);
     const dFallbacks = hasTurkishMin || hasItalianHour
@@ -824,14 +827,14 @@ export function parseLocalizedDurationHours(text: string | null | undefined): nu
       ? ['sn', 'sek.', 'sek', 'sec', 'с', 'δ']
       : ['s', 'sek.', 'sek', 'sec', 'с', 'δ', 'sn'];
 
-    days = matchUnit(dFallbacks);
-    hrs = matchUnit(hFallbacks);
-    mins = matchUnit(mFallbacks);
-    secs = matchUnit(sFallbacks);
+    if (days === 0) days = matchUnit(dFallbacks);
+    if (hrs === 0) hrs = matchUnit(hFallbacks);
+    if (mins === 0) mins = matchUnit(mFallbacks);
+    if (secs === 0) secs = matchUnit(sFallbacks);
   }
 
   const totalHours = days * 24 + hrs + mins / 60 + secs / 3600;
-  return totalHours > 0 ? totalHours : 1;
+  return totalHours > 0 ? totalHours : fallbackHours;
 }
 
 /**

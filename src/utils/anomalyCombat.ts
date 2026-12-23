@@ -83,8 +83,10 @@ export function getCombatPlayerAndEnemyLosses(
 
     if (combat.rawFleets && Array.isArray(combat.rawFleets)) {
         combat.rawFleets.forEach((f: any) => {
-            const fPlayerId = f.player?.id ? String(f.player.id).trim() : '';
-            const fPlayerName = f.player?.name ? f.player.name.toLowerCase().trim() : '';
+            const rawPid = f.player?.id ?? f.playerId;
+            const fPlayerId = rawPid !== undefined && rawPid !== null ? String(rawPid).trim() : '';
+            const rawPname = f.player?.name ?? f.name ?? f.playerName;
+            const fPlayerName = rawPname ? String(rawPname).toLowerCase().trim() : '';
             const isMatch = (pIdStr && fPlayerId === pIdStr) || (pNameLower && fPlayerName === pNameLower);
 
             if (isMatch) {
@@ -299,8 +301,10 @@ export function evaluatePlayerCombatOutcome(
     if (combat.rawFleets && Array.isArray(combat.rawFleets) && combat.rawFleets.length > 0) {
         let seenDefenderSlot = false;
         combat.rawFleets.forEach((f: any) => {
-            const fPlayerId = f.player?.id ? String(f.player.id).trim() : '';
-            const fPlayerName = f.player?.name ? f.player.name.toLowerCase().trim() : '';
+            const rawPid = f.player?.id ?? f.playerId;
+            const fPlayerId = rawPid !== undefined && rawPid !== null ? String(rawPid).trim() : '';
+            const rawPname = f.player?.name ?? f.name ?? f.playerName;
+            const fPlayerName = rawPname ? String(rawPname).toLowerCase().trim() : '';
             const isMatch = (pIdStr && fPlayerId === pIdStr) || (pNameLower && fPlayerName === pNameLower);
             const isAtt = Boolean(f.side === 'attacker' || f.isAttacker);
             const isDef = Boolean(f.side === 'defender' || f.isDefender);

@@ -229,6 +229,10 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
     );
 
     const expoAverages = useLiveQuery(async () => {
+        const effectiveAcc = liveAccount || account;
+        if (!effectiveAcc?.playerId) return undefined;
+        const activePid = String(effectiveAcc.playerId).trim();
+
         const now = Date.now();
         const startTS = Math.floor((now - (60 * 24 * 60 * 60 * 1000)) / 1000);
         const endTS = Math.floor(now / 1000);
@@ -236,7 +240,10 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
         const items = await db.expeditions
             .where('timestamp')
             .between(startTS, endTS)
+            .filter(exp => String(exp.playerId).trim() === activePid)
             .toArray();
+
+        if (items.length === 0) return undefined;
 
         const shipCosts: Record<number, any> = {};
         SHIP_DATA.forEach(s => shipCosts[s.id] = s.metadata?.cost);
@@ -314,7 +321,7 @@ const AmortizationView: React.FC<AmortizationViewProps> = ({ planets, account })
                 ships: { metal: shipM, crystal: shipC, deuterium: shipD }
             }
         };
-    }, [planets, account, settings]);
+    }, [liveAccount?.playerId, account?.playerId, settings]);
 
     const qualifyingAnomalyRecords = useLiveQuery(async (): Promise<NormalizedAnomalySampleItem[]> => {
         const effectiveAcc = liveAccount || account;

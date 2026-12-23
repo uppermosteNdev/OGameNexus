@@ -1,0 +1,2085 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OGame Nexus — Mission Ledger UX Lab · 6 Obsidian Carbon Concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  /* ==================== OBSIDIAN CARBON DESIGN SYSTEM ==================== */
+  :root {
+    --canvas: #090a0d;
+    --bar: #0c0d11;
+    --surface: #111317;
+    --surface-2: #16181e;
+    --surface-3: #1d2028;
+    --surface-inset: #0d0f13;
+    --line: rgba(255, 255, 255, 0.075);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --line-focus: rgba(255, 255, 255, 0.28);
+
+    --ink: #f4f5f7;
+    --ink-2: #a3aab8;
+    --ink-3: #7f8796;
+
+    /* Restrained semantic data palette — hue ONLY encodes meaning */
+    --pos: #34d399;
+    --pos-dim: rgba(52, 211, 153, 0.12);
+    --pos-line: rgba(52, 211, 153, 0.30);
+    --neg: #f87171;
+    --neg-dim: rgba(248, 113, 113, 0.12);
+    --neg-line: rgba(248, 113, 113, 0.30);
+    --live: #fbbf24;
+    --live-dim: rgba(251, 191, 36, 0.12);
+    --live-line: rgba(251, 191, 36, 0.32);
+
+    --metal: #e6953c;
+    --crystal: #4caee6;
+    --deut: #43d159;
+    --ships: #e5c04b;
+    --xp: #c084fc;
+    --info: #7dd3fc;
+
+    --radius: 11px;
+    --font-ui: 'Figtree', system-ui, sans-serif;
+    --font-display: 'Archivo', 'Figtree', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--canvas); color: var(--ink);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  button, input, select { font-family: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid #e2e8f0; outline-offset: 2px;
+  }
+  ::selection { background: rgba(255,255,255,0.18); color: #fff; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ==================== SHELL & OPTION SWITCHER ==================== */
+  .app { display: flex; flex-direction: column; height: 100vh; width: 100vw; overflow: hidden; }
+  .lab-bar {
+    height: 52px; flex-shrink: 0;
+    background: var(--bar);
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px; gap: 12px; z-index: 100;
+  }
+  .lab-brand {
+    display: flex; align-items: center; gap: 9px;
+    font-size: 13px; font-weight: 700; color: var(--ink); white-space: nowrap; flex-shrink: 0;
+  }
+  .lab-brand-mark {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: var(--surface-2); border: 1px solid var(--line-strong);
+    display: grid; place-items: center; color: var(--ink);
+  }
+  .opt-nav {
+    display: flex; align-items: center; gap: 3px;
+    padding: 3px; border-radius: 9px;
+    background: var(--surface-inset); border: 1px solid var(--line);
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .opt-nav::-webkit-scrollbar { display: none; }
+  .opt-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 9px; border-radius: 6px; border: 1px solid transparent;
+    background: transparent; color: var(--ink-2);
+    font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .opt-btn:hover { color: var(--ink); background: rgba(255,255,255,0.04); }
+  .opt-btn.active {
+    background: var(--surface-3); color: var(--ink); border-color: var(--line-strong);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+  }
+  .opt-key {
+    font-family: var(--font-mono); font-size: 10px; color: var(--ink-3);
+    background: rgba(255,255,255,0.05); padding: 1px 4px; border-radius: 3px;
+  }
+  .opt-btn.active .opt-key { color: var(--ink); background: rgba(255,255,255,0.12); }
+
+  .bar-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 11px; border-radius: 7px;
+    border: 1px solid var(--line-strong); background: var(--surface-2);
+    color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .bar-btn:hover { color: var(--ink); background: var(--surface-3); }
+  .bar-btn.active { background: #f4f5f7; color: #090a0d; border-color: #f4f5f7; }
+
+  .stage {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative;
+  }
+  .stage::-webkit-scrollbar, .scrl::-webkit-scrollbar { width: 7px; height: 7px; }
+  .stage::-webkit-scrollbar-track, .scrl::-webkit-scrollbar-track { background: transparent; }
+  .stage::-webkit-scrollbar-thumb, .scrl::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; }
+
+  .wrap { max-width: 1460px; margin: 0 auto; padding: 20px 26px 80px; }
+
+  /* Subtle page context strip (represents the Aether P&L band above) */
+  .ctx-strip {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px;
+    padding: 12px 16px; border-radius: 10px; margin-bottom: 18px;
+    background: var(--surface); border: 1px solid var(--line);
+  }
+  .ctx-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .ctx-title { font-family: var(--font-display); font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+  .ctx-metrics { display: flex; align-items: center; gap: 18px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
+  .ctx-metrics strong { color: var(--ink); font-family: var(--font-mono); }
+
+  /* UX Rationale banner (toggleable) */
+  .rationale {
+    display: none; margin-bottom: 16px; padding: 14px 18px; border-radius: 10px;
+    background: var(--surface-2); border: 1px solid var(--line-strong);
+  }
+  .rationale.open { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
+  .rationale h3 { margin: 0 0 4px; font-size: 14px; font-weight: 700; }
+  .rationale p { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+  .rationale ul { margin: 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink); line-height: 1.45; }
+
+  /* ==================== SHARED TOOLBAR & CONTROLS ==================== */
+  .ledger-shell {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 13px 16px; border-bottom: 1px solid var(--line);
+    flex-wrap: nowrap;
+  }
+  .toolbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .toolbar-title { font-size: 14.5px; font-weight: 700; white-space: nowrap; letter-spacing: -0.01em; }
+  .toolbar-meta {
+    font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-2);
+    padding: 3px 8px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .toolbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .seg {
+    display: inline-flex; padding: 2px; border-radius: 7px;
+    background: var(--surface-inset); border: 1px solid var(--line); gap: 1px;
+  }
+  .seg button {
+    padding: 4px 9px; border-radius: 5px; border: 1px solid transparent;
+    background: transparent; color: var(--ink-2); font-size: 11.5px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; transition: background 120ms ease, color 120ms ease;
+  }
+  .seg button:hover { color: var(--ink); }
+  .seg button.active { background: var(--surface-3); color: var(--ink); border-color: var(--line-strong); }
+
+  .chip-toggle {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 9px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--surface-inset);
+    color: var(--ink-2); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .chip-toggle:hover { color: var(--ink); border-color: var(--line-strong); }
+  .chip-toggle.active { background: var(--pos-dim); color: var(--pos); border-color: var(--pos-line); }
+
+  .search { position: relative; display: inline-flex; align-items: center; }
+  .search svg { position: absolute; left: 9px; color: var(--ink-3); pointer-events: none; }
+  .search input {
+    background: var(--surface-inset); border: 1px solid var(--line); border-radius: 7px;
+    color: var(--ink); font-size: 12px; padding: 5px 10px 5px 28px; width: 176px;
+  }
+  .search input::placeholder { color: var(--ink-3); }
+  .search input:focus { border-color: var(--line-focus); outline: none; }
+
+  .ghost-btn {
+    padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--surface-2); color: var(--ink-2); font-size: 11.5px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; transition: background 120ms ease, color 120ms ease;
+  }
+  .ghost-btn:hover:not(:disabled) { color: var(--ink); background: var(--surface-3); border-color: var(--line-strong); }
+  .ghost-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  /* Pagination footer */
+  .pager-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 10px; padding: 11px 16px;
+    background: var(--surface-inset); border-top: 1px solid var(--line);
+    font-size: 11.5px; color: var(--ink-2);
+  }
+  .pager-btns { display: inline-flex; align-items: center; gap: 4px; }
+  .pager-btn {
+    min-width: 28px; height: 26px; padding: 0 8px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+    font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .pager-btn:hover:not(:disabled) { color: var(--ink); border-color: var(--line-strong); background: var(--surface-3); }
+  .pager-btn.active { background: var(--surface-3); color: var(--ink); border-color: var(--line-focus); font-weight: 700; }
+  .pager-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  /* Subtle reusable atoms */
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .status-dot.live { background: var(--live); }
+  .status-dot.done { background: var(--pos); opacity: 0.85; }
+  .anom-ico { width: 34px; height: 34px; display: block; margin: 0 auto; object-fit: contain; }
+  .anom-ico.pvp { filter: sepia(1) hue-rotate(-18deg) saturate(5) brightness(1.08); }
+  .li-ico {
+    width: 14px; height: 14px; object-fit: contain; flex-shrink: 0;
+    filter: brightness(0) saturate(100%) invert(78%) sepia(54%) saturate(1100%) hue-rotate(162deg) brightness(102%) contrast(98%);
+  }
+  .receipt-line .li-ico { width: 15px; height: 15px; }
+  .status-dot.loss { background: var(--neg); }
+
+  .micro-meta {
+    font-size: 11.5px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; margin-top: 2px;
+    white-space: nowrap;
+  }
+  .dot-sep { color: var(--ink-3); }
+
+  .loot-inline {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--ink);
+    white-space: nowrap;
+  }
+  .loot-inline img { width: 15px; height: 15px; border-radius: 3px; object-fit: cover; display: block; }
+
+  .loot-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 7px; border-radius: 5px;
+    background: var(--surface-2); border: 1px solid var(--line);
+    font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--ink);
+    white-space: nowrap;
+  }
+  .loot-chip img { width: 14px; height: 14px; border-radius: 3px; object-fit: cover; display: block; }
+  .loot-chip.ship { color: var(--ships); border-color: rgba(229,192,75,0.25); }
+  .loot-chip.loss { color: var(--neg); background: var(--neg-dim); border-color: var(--neg-line); }
+  .loot-chip.xp { color: var(--xp); border-color: rgba(192,132,252,0.26); }
+
+  .comp-bar {
+    display: flex; height: 5px; border-radius: 99px; overflow: hidden; background: var(--surface-3);
+    gap: 1px;
+  }
+  .comp-bar i { display: block; height: 100%; }
+
+  /* Tables */
+  table.clean-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.clean-table th {
+    padding: 9px 14px; font-size: 10.5px; font-weight: 700; color: var(--ink-3);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    border-bottom: 1px solid var(--line); background: var(--surface-inset);
+    text-align: left; white-space: nowrap; user-select: none;
+  }
+  table.clean-table th.sortable { cursor: pointer; }
+  table.clean-table th.sortable:hover { color: var(--ink); }
+  table.clean-table th.r, table.clean-table td.r { text-align: right; }
+  table.clean-table th.c, table.clean-table td.c { text-align: center; }
+  table.clean-table td {
+    padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle;
+  }
+  table.clean-table tbody tr.mrow { cursor: pointer; transition: background 110ms ease; }
+  table.clean-table tbody tr.mrow:hover { background: var(--surface-2); }
+  table.clean-table tbody tr.mrow.open { background: var(--surface-2); }
+  table.clean-table tbody tr.mrow.open td { border-bottom-color: transparent; }
+
+  .chev {
+    color: var(--ink-3); display: inline-flex; transition: transform 140ms ease, color 140ms ease;
+  }
+  .mrow.open .chev { transform: rotate(90deg); color: var(--ink); }
+
+  .sigma-row td {
+    background: var(--surface-inset); border-top: 1px solid var(--line-strong); border-bottom: none;
+    padding: 11px 14px; font-size: 12px; font-weight: 700; color: var(--ink-2);
+  }
+
+  /* ==================== OPTION 1: EDITORIAL TEAR-SHEET (POLISHED) ==================== */
+  .o1-tear {
+    background: var(--surface-inset);
+    border-bottom: 1px solid var(--line-strong);
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+  .o1-zone { padding: 16px 18px; min-width: 0; }
+  .o1-zone + .o1-zone { border-left: 1px solid var(--line); }
+  .o1-wave-zone { padding: 14px 16px 12px; min-width: 0; overflow-x: auto; }
+  .zone-kicker {
+    font-size: 10.5px; font-weight: 700; color: var(--ink-3);
+    text-transform: uppercase; letter-spacing: 0.07em;
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 11px;
+  }
+  .receipt-line {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4.5px 0; font-size: 12px; border-bottom: 1px dashed rgba(255,255,255,0.06);
+  }
+  .receipt-line:last-child { border-bottom: none; }
+  .receipt-line .name { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); }
+  .receipt-line img, .receipt-line svg { width: 15px; height: 15px; border-radius: 3px; object-fit: cover; flex-shrink: 0; }
+
+  table.clean-table table.wave-grid-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.clean-table table.wave-grid-tbl th {
+    padding: 0 8px 9px; font-size: 10px; font-weight: 700; color: var(--ink-3);
+    text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--line);
+    text-align: right; background: transparent; white-space: nowrap; vertical-align: middle;
+  }
+  table.clean-table table.wave-grid-tbl th .th-ico {
+    display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; vertical-align: middle;
+  }
+  table.clean-table table.wave-grid-tbl th .th-ico img,
+  table.clean-table table.wave-grid-tbl th .th-ico svg {
+    width: 14px; height: 14px; border-radius: 3px; object-fit: cover; display: block; flex-shrink: 0;
+  }
+  table.clean-table table.wave-grid-tbl th.l,
+  table.clean-table table.wave-grid-tbl td.l { text-align: left; }
+  table.clean-table table.wave-grid-tbl th:first-child,
+  table.clean-table table.wave-grid-tbl td:first-child { text-align: left; padding-left: 2px; }
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > th:nth-child(7),
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > td:nth-child(7) {
+    padding-right: 16px;
+  }
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > th:last-child,
+  table.clean-table table.wave-grid-tbl tr:not(.ship-tray-row) > td:last-child {
+    border-left: 1px solid rgba(255, 255, 255, 0.11);
+    padding-left: 16px;
+    padding-right: 2px;
+  }
+  table.clean-table table.wave-grid-tbl td {
+    padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: right;
+    vertical-align: middle; white-space: nowrap;
+  }
+  table.clean-table table.wave-grid-tbl tr:last-child td { border-bottom: none; }
+  table.clean-table table.wave-grid-tbl tr.df-row td { background: rgba(125, 211, 252, 0.03); }
+  table.clean-table table.wave-grid-tbl tr.sigma-sub td {
+    border-top: 1px solid var(--line-strong); border-bottom: none;
+    padding-top: 10px; padding-bottom: 4px; font-weight: 700; color: var(--ink-2);
+  }
+  table.clean-table table.wave-grid-tbl tr.ship-tray-row td {
+    background: #101218; padding: 10px 12px 12px 44px; text-align: left;
+    white-space: normal; border-bottom: 1px solid var(--line);
+  }
+
+  /* Smart multi-ship cluster inside column cell */
+  .ship-cluster {
+    display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; flex-wrap: nowrap;
+  }
+  .ship-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 5px; border-radius: 4px;
+    background: var(--surface-2); border: 1px solid rgba(229,192,75,0.22);
+    font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--ships);
+    white-space: nowrap; line-height: 1.3;
+  }
+  .ship-pill img { width: 14px; height: 14px; border-radius: 2px; object-fit: cover; display: block; }
+  .ship-more-btn {
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 2px 6px; border-radius: 4px; cursor: pointer;
+    background: var(--surface-3); border: 1px solid var(--line-strong);
+    color: var(--ink); font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+    line-height: 1.3; transition: background 120ms ease, border-color 120ms ease;
+  }
+  .ship-more-btn:hover { background: rgba(255,255,255,0.12); border-color: var(--line-focus); }
+  .ship-more-btn.open { background: rgba(229,192,75,0.16); color: var(--ships); border-color: rgba(229,192,75,0.42); }
+  .ship-tray-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 6px;
+  }
+  .ship-tray-item {
+    display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+    font-size: 11.5px;
+  }
+  .ship-tray-item img { width: 20px; height: 20px; border-radius: 3px; object-fit: cover; flex-shrink: 0; }
+
+  /* Quiet Wins, Loud Losses battle cards */
+  .btl-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    min-width: 248px; padding: 6px 10px; border-radius: 5px; text-align: left;
+    border-left: 2px solid transparent; transition: background 120ms ease;
+  }
+  .btl-card.flawless {
+    border-left-color: var(--pos);
+    background: rgba(52, 211, 153, 0.045);
+  }
+  .btl-card.flawless:hover { background: rgba(52, 211, 153, 0.08); }
+  .btl-card.losses {
+    border-left-color: var(--live);
+    background: rgba(251, 191, 36, 0.055);
+  }
+  .btl-card.losses:hover { background: rgba(251, 191, 36, 0.095); }
+  .btl-card.defeat {
+    border-left-color: var(--neg);
+    background: rgba(248, 113, 113, 0.065);
+  }
+  .btl-card.defeat:hover { background: rgba(248, 113, 113, 0.11); }
+  .btl-name {
+    font-size: 12px; font-weight: 600; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .btl-state {
+    font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; white-space: nowrap;
+  }
+
+  /* Floating hover popover for Ship & Combat cells */
+  .lab-tooltip {
+    position: fixed; pointer-events: none; z-index: 420;
+    background: #101218; color: var(--ink);
+    border: 1px solid var(--line-strong); border-radius: 9px;
+    padding: 11px 13px; min-width: 230px; max-width: 310px;
+    font-size: 11.5px; display: none;
+  }
+
+  /* ==================== OPTION 2: E* BULLET & DAY GROUPS ==================== */
+  .day-banner {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 14px; background: var(--surface-inset); border-bottom: 1px solid var(--line);
+    font-size: 11px; font-weight: 700; color: var(--ink-2); letter-spacing: 0.05em; text-transform: uppercase;
+  }
+  .bullet-wrap {
+    position: relative; width: 148px; height: 18px; display: inline-flex; align-items: center;
+  }
+  .bullet-track {
+    position: relative; width: 100%; height: 6px; border-radius: 99px; background: var(--surface-3);
+  }
+  .bullet-ref {
+    position: absolute; top: -4px; bottom: -4px; width: 1.5px; background: rgba(255,255,255,0.55);
+  }
+  .bullet-fill {
+    position: absolute; top: 0; bottom: 0; left: 0; border-radius: 99px;
+  }
+  .o2-expand {
+    background: var(--surface-inset); border-bottom: 1px solid var(--line-strong);
+    padding: 16px 20px 20px;
+  }
+  .o2-tabs {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    border-bottom: 1px solid var(--line); margin-bottom: 14px;
+  }
+  .o2-tab-list { display: flex; gap: 18px; }
+  .o2-tab {
+    padding: 0 0 10px; background: transparent; border: none; border-bottom: 2px solid transparent;
+    color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .o2-tab:hover { color: var(--ink); }
+  .o2-tab.active { color: var(--ink); border-bottom-color: var(--ink); }
+
+  /* ==================== OPTION 3: MASTER–DETAIL SPLIT ==================== */
+  .o3-split {
+    display: grid; grid-template-columns: 440px minmax(0, 1fr);
+    min-height: 680px; max-height: 760px;
+  }
+  .o3-list {
+    border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column;
+  }
+  .o3-row {
+    padding: 12px 15px; border-bottom: 1px solid var(--line); cursor: pointer;
+    transition: background 110ms ease; position: relative;
+  }
+  .o3-row:hover { background: var(--surface-2); }
+  .o3-row.active { background: var(--surface-3); }
+  .o3-row.active::before {
+    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--ink);
+  }
+  .o3-detail { overflow-y: auto; padding: 22px 24px; background: var(--surface-inset); }
+
+  /* ==================== OPTION 4: ACTIVITY CARDS & SWIMLANE ==================== */
+  .o4-feed { display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--surface-inset); }
+  .o4-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    overflow: hidden; transition: border-color 140ms ease;
+  }
+  .o4-card:hover { border-color: var(--line-strong); }
+  .o4-card.open { border-color: var(--line-focus); }
+  .o4-head {
+    display: grid; grid-template-columns: minmax(220px, 1.35fr) minmax(240px, 1.6fr) 150px 100px;
+    align-items: center; gap: 16px; padding: 14px 18px; cursor: pointer;
+  }
+  .o4-lane-wrap {
+    padding: 16px 18px 18px; border-top: 1px solid var(--line); background: #0e1015;
+  }
+  .o4-swimlane {
+    display: flex; align-items: stretch; gap: 10px; overflow-x: auto; padding-bottom: 6px;
+  }
+  .o4-wave-card {
+    min-width: 196px; flex: 1; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 8px; padding: 11px 12px; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px;
+  }
+  .o4-wave-foot { margin-top: auto; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.05); }
+  .o4-connector { display: flex; align-items: center; color: var(--ink-3); font-size: 13px; flex-shrink: 0; }
+
+  /* ==================== OPTION 5: ANALYST WORKBENCH ==================== */
+  .mag-cell { position: relative; display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 92px; }
+  .mag-bar { width: 76px; height: 3px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+  .mag-bar i { display: block; height: 100%; border-radius: 99px; }
+
+  .compare-dock {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: #171a22; border: 1px solid var(--line-focus); border-radius: 10px;
+    padding: 10px 16px; display: none; align-items: center; gap: 16px; z-index: 250;
+    max-width: calc(100vw - 32px);
+  }
+  .compare-dock.open { display: flex; }
+  .wrap.dock-pad { padding-bottom: 112px; }
+  .wrap.peek-pad { margin-right: 452px; }
+  .wrap.peek-pad .toolbar { flex-wrap: wrap; }
+  .wrap.peek-pad .o6-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* ==================== OPTION 6: GRADE GALLERY + PEEK DRAWER ==================== */
+  .grade-badge {
+    width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center;
+    font-family: var(--font-mono); font-size: 12px; font-weight: 800; flex-shrink: 0;
+    border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--ink);
+  }
+  .grade-S { background: var(--pos-dim); border-color: var(--pos-line); color: var(--pos); }
+  .grade-A { background: rgba(125,211,252,0.12); border-color: rgba(125,211,252,0.34); color: var(--info); }
+  .grade-B { background: var(--surface-2); border-color: var(--line-strong); color: var(--ink); }
+  .grade-C { background: var(--surface-inset); border-color: var(--line); color: var(--ink-2); }
+  .grade-F { background: var(--neg-dim); border-color: var(--neg-line); color: var(--neg); }
+
+  .o6-cards {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px; padding: 16px; background: var(--surface-inset);
+  }
+  .o6-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 15px 16px; cursor: pointer; display: flex; flex-direction: column; gap: 12px;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .o6-card:hover { background: var(--surface-2); border-color: var(--line-strong); }
+  .o6-card.active { border-color: var(--line-focus); background: var(--surface-2); }
+
+  .peek-drawer {
+    position: fixed; top: 52px; right: 0; bottom: 0; width: 440px; max-width: 100vw;
+    background: #101216; border-left: 1px solid var(--line-strong);
+    z-index: 220; display: none; flex-direction: column;
+  }
+  .peek-drawer.open { display: flex; }
+  @media (max-width: 1160px) {
+    .wrap.peek-pad { margin-right: auto; }
+  }
+  .peek-head {
+    padding: 16px 20px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  }
+  .peek-body { padding: 18px 20px 28px; overflow-y: auto; flex: 1; }
+
+  @media (max-width: 1220px) {
+    .toolbar { flex-wrap: wrap; }
+    .o1-tear, .o3-split, .rationale.open { grid-template-columns: 1fr; max-height: none; }
+    .o1-zone + .o1-zone { border-left: none; border-top: 1px solid var(--line); }
+    .o4-head { grid-template-columns: 1fr auto; }
+    .o6-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 720px) {
+    .wrap { padding: 14px 12px 72px; }
+    .o6-cards { grid-template-columns: 1fr; }
+    .lab-brand span { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- TOP UX LAB SWITCHER -->
+  <header class="lab-bar">
+    <div class="lab-brand">
+      <div class="lab-brand-mark" aria-hidden="true">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></svg>
+      </div>
+      <span>Mission History</span>
+    </div>
+
+    <nav class="opt-nav" id="optNav" aria-label="Mission table options"></nav>
+
+    <button type="button" class="bar-btn" id="whyBtn" aria-expanded="false">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span>Notes</span>
+    </button>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="wrap">
+      <!-- Quiet context strip keeping the rest of Aether Dark present without distracting -->
+      <div class="ctx-strip">
+        <div class="ctx-left">
+          <span class="ctx-title">Project Orion Anomalies</span>
+          <span style="color:var(--ink-3);font-size:12px;">Obsidian Carbon · Zenith · Buzz</span>
+        </div>
+        <div class="ctx-metrics">
+          <span>Profit <strong style="color:var(--pos);">+1.1B MSU</strong></span>
+          <span>Loot <strong>+1.2B</strong></span>
+          <span>Losses <strong style="color:var(--neg);">-66.9M</strong></span>
+          <span>Yield <strong style="color:var(--info);">13.1x</strong></span>
+          <span>E* Cutoff <strong>13.4x</strong></span>
+          <span>Cleared <strong>26/28</strong></span>
+        </div>
+      </div>
+
+      <!-- Toggleable UX Rationale -->
+      <aside class="rationale" id="rationaleBox">
+        <div>
+          <h3 id="ratTitle"></h3>
+          <p id="ratSummary"></p>
+        </div>
+        <ul id="ratBullets"></ul>
+      </aside>
+
+      <!-- Active Mission Ledger Option -->
+      <section id="ledgerMount"></section>
+    </div>
+  </main>
+</div>
+
+<!-- Option 5: Multi-Select Comparison Dock -->
+<div class="compare-dock" id="compareDock" role="region" aria-label="Mission comparison summary"></div>
+
+<!-- Option 6: Floating Right Peek Drawer -->
+<aside class="peek-drawer" id="peekDrawer" aria-label="Mission dossier peek drawer"></aside>
+
+<!-- Shared floating tooltip for Multi-Ship & Combat cells -->
+<div class="lab-tooltip" id="labTip"></div>
+
+<script>
+const ICON = '../public/icons';
+const ESTAR = 13.4;
+
+const SHIP_IMG = {
+  'Cruiser': 'cruiser-large.jpg',
+  'Battlecruiser': 'battlecruiser-large.jpg',
+  'Battleship': 'battleship-large.jpg',
+  'Bomber': 'bomber-large.jpg',
+  'Pathfinder': 'pathfinder-large.jpg',
+  'Reaper': 'reaper-large.jpg',
+  'Destroyer': 'destroyer-large.jpg',
+  'Light Fighter': 'light-fighter-large.jpg',
+  'Heavy Fighter': 'heavy-fighter-large.jpg',
+  'Large Cargo': 'large-cargo-large.jpg',
+  'Small Cargo': 'small-cargo-large.jpg',
+  'Espionage Probe': 'espionage-probe-large.jpg',
+  'Recycler': 'recycler-large.jpg'
+};
+const SHIP_ABBR = {
+  'Light Fighter': 'LF',
+  'Heavy Fighter': 'HF',
+  'Cruiser': 'CR',
+  'Battleship': 'BS',
+  'Battlecruiser': 'BC',
+  'Bomber': 'BB',
+  'Destroyer': 'DR',
+  'Pathfinder': 'PF',
+  'Reaper': 'RP',
+  'Small Cargo': 'SC',
+  'Large Cargo': 'LC',
+  'Espionage Probe': 'EP',
+  'Recycler': 'REC'
+};
+const shipUrl = n => SHIP_IMG[n] ? `${ICON}/ships/${SHIP_IMG[n]}` : `${ICON}/ships/ships-large.jpg`;
+
+const LITHIUM_ICO = `<img class="li-ico" src="${ICON}/misc/lithium-large.png" alt="Lithium" onerror="this.style.display='none'"/>`;
+const SHIPS_ICO = `<img src="${ICON}/ships/ships-large.jpg" alt="Ships" style="width:14px;height:14px;border-radius:3px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'"/>`;
+const METAL_ICO = `<img src="${ICON}/resources/metal-icon-medium.jpg" alt="Metal" onerror="this.style.display='none'"/>`;
+const CRYSTAL_ICO = `<img src="${ICON}/resources/crystal-icon-medium.jpg" alt="Crystal" onerror="this.style.display='none'"/>`;
+const DEUT_ICO = `<img src="${ICON}/resources/deuterium-icon-medium.jpg" alt="Deuterium" onerror="this.style.display='none'"/>`;
+
+const MISSIONS = [
+  {
+    id: 'm1', date: 'Dec 17, 12:20', day: 'Today · Dec 17', ts: 1797502800,
+    name: 'Medium Alien Encounter', coords: '5:411:9', level: 413, env: 'PvP', cat: 'Combat',
+    status: 'live', endsIn: '24m 18s', curWave: 1, totalWaves: 2,
+    gross: 0, losses: 0, net: 0, lithium: 0, cashback: 0, yield: 0, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 0, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, state: 'En route · 11m', m: 0, c: 0, d: 0, li: 0, msu: 0, ships: {} }],
+    battles: []
+  },
+  {
+    id: 'm2', date: 'Dec 17, 11:02', day: 'Today · Dec 17', ts: 1797498120,
+    name: 'Alien Encounter', coords: '5:468:15', level: 536, env: 'PvP', cat: 'Combat',
+    status: 'live', endsIn: '48m 05s', curWave: 4, totalWaves: 4,
+    gross: 95400000, losses: 2400000, net: 93000000, lithium: 5700000, cashback: 0, yield: 16.3, debris: 4100000, xp: 14200, artifacts: 240,
+    totM: 52000000, totC: 19050000, totD: 3580000, shipMsu: 16670000,
+    waves: [
+      {
+        n: 1, state: 'Claimed', m: 12400000, c: 4800000, d: 840000, li: 1425000, msu: 22100000,
+        ships: { 'Cruiser': 112 },
+        combat: { outcome: 'VICTORY', rounds: 2, vs: 'Alien Scout Pack', enemy: 21400000, lost: 0, lostShips: {} }
+      },
+      {
+        n: 2, state: 'Claimed', m: 14200000, c: 5100000, d: 900000, li: 1425000, msu: 24500000,
+        // Multi-ship stress test (8 distinct ship types in one cell!)
+        ships: { 'Light Fighter': 842, 'Heavy Fighter': 215, 'Cruiser': 112, 'Battleship': 64, 'Battlecruiser': 48, 'Bomber': 22, 'Destroyer': 18, 'Pathfinder': 85 },
+        combat: { outcome: 'VICTORY', rounds: 2, vs: 'Alien Vanguard', enemy: 26800000, lost: 0, lostShips: {} }
+      },
+      {
+        n: 3, state: 'Claimed', m: 13600000, c: 4950000, d: 910000, li: 1425000, msu: 23800000,
+        ships: {},
+        combat: { outcome: 'VICTORY', rounds: 3, vs: 'Alien Destroyer Escort', enemy: 33200000, lost: 1100000, lostShips: { 'Light Fighter': 240, 'Cruiser': 5 } }
+      },
+      {
+        n: 4, state: 'Claimed', m: 11800000, c: 4200000, d: 930000, li: 1425000, msu: 20900000,
+        // Multi-ship test (5 ship types!)
+        ships: { 'Small Cargo': 340, 'Large Cargo': 180, 'Pathfinder': 62, 'Reaper': 14, 'Espionage Probe': 120 },
+        combat: { outcome: 'VICTORY', rounds: 4, vs: 'Alien Dreadnought', enemy: 38700000, lost: 1300000, lostShips: { 'Light Fighter': 300, 'Heavy Fighter': 45, 'Cruiser': 7, 'Pathfinder': 4 } }
+      }
+    ],
+    battles: [
+      { outcome: 'VICTORY', vs: 'Alien Vanguard (W1–W2)', enemy: 48200000, lost: 0, lostShips: {} },
+      { outcome: 'VICTORY', vs: 'Alien Dreadnought (W3–W4)', enemy: 71900000, lost: 2400000, lostShips: { 'Light Fighter': 540, 'Cruiser': 12 } }
+    ]
+  },
+  {
+    id: 'm3', date: 'Dec 16, 22:11', day: 'Yesterday · Dec 16', ts: 1797451860,
+    name: 'Delivery: Crystal', coords: '5:486:10', level: 504, env: 'PvP', cat: 'Delivery',
+    status: 'done', curWave: 1, totalWaves: 1,
+    gross: 9800000, losses: 0, net: 9800000, lithium: 895600, cashback: 0, yield: 10.9, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 6533000, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, state: 'Claimed', m: 0, c: 6533000, d: 0, li: 895600, msu: 9800000, ships: {} }],
+    battles: []
+  },
+  {
+    id: 'm4', date: 'Dec 16, 22:05', day: 'Yesterday · Dec 16', ts: 1797451500,
+    name: 'Rescue', coords: '5:424:10', level: 490, env: 'PvE', cat: 'Combat',
+    status: 'done', curWave: 1, totalWaves: 1,
+    gross: 8400000, losses: 0, net: 8400000, lithium: 868700, cashback: 515900, yield: 24.2, debris: 0, xp: 6800, artifacts: 115,
+    totM: 4200000, totC: 1800000, totD: 500000, shipMsu: 1680000,
+    waves: [{ n: 1, state: 'Claimed', m: 4200000, c: 1800000, d: 500000, li: 868700, msu: 8400000, ships: { 'Large Cargo': 140 }, combat: { outcome: 'VICTORY', vs: 'Pirate Ambush', enemy: 19400000, lost: 0, lostShips: {} } }],
+    battles: [{ outcome: 'VICTORY', vs: 'Pirate Ambush', enemy: 19400000, lost: 0, lostShips: {} }]
+  },
+  {
+    id: 'm5', date: 'Dec 16, 20:32', day: 'Yesterday · Dec 16', ts: 1797445920,
+    name: 'Delivery: Metal', coords: '5:451:1', level: 445, env: 'PvP', cat: 'Delivery',
+    status: 'done', curWave: 2, totalWaves: 2,
+    gross: 18800000, losses: 0, net: 18800000, lithium: 1600000, cashback: 0, yield: 11.4, debris: 0, xp: 0, artifacts: 0,
+    totM: 18800000, totC: 0, totD: 0, shipMsu: 0,
+    waves: [
+      { n: 1, state: 'Claimed', m: 9100000, c: 0, d: 0, li: 800000, msu: 9100000, ships: {} },
+      { n: 2, state: 'Claimed', m: 9700000, c: 0, d: 0, li: 800000, msu: 9700000, ships: {} }
+    ],
+    battles: []
+  },
+  {
+    id: 'm6', date: 'Dec 16, 17:31', day: 'Yesterday · Dec 16', ts: 1797435060,
+    name: 'Chaos Mission', coords: '5:425:1', level: 549, env: 'PvP', cat: 'Combat',
+    status: 'done', curWave: 2, totalWaves: 2,
+    gross: 0, losses: 6600000, net: -6600000, lithium: 0, cashback: 0, yield: 0, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 0, totD: 0, shipMsu: 0,
+    waves: [],
+    battles: [{ outcome: 'DEFEAT', vs: 'Chaos Fleet (Intercepted)', enemy: 2100000, lost: 6600000, lostShips: { 'Battlecruiser': 42, 'Pathfinder': 96 } }]
+  },
+  {
+    id: 'm7', date: 'Dec 16, 15:09', day: 'Yesterday · Dec 16', ts: 1797426540,
+    name: 'Alien Encounter', coords: '5:431:6', level: 590, env: 'PvP', cat: 'Combat',
+    status: 'done', curWave: 8, totalWaves: 8,
+    gross: 369200000, losses: 11200000, net: 358000000, lithium: 20700000, cashback: 0, yield: 17.6, debris: 14600000, xp: 42600, artifacts: 690,
+    totM: 194000000, totC: 74000000, totD: 16560000, shipMsu: 49400000,
+    waves: [
+      { n: 1, state: 'Claimed', m: 22100000, c: 8400000, d: 2160000, li: 2587500, msu: 41200000, ships: { 'Reaper': 28, 'Light Fighter': 410 }, combat: { outcome: 'VICTORY', vs: 'Alien Escort', enemy: 26400000, lost: 900000, lostShips: { 'Light Fighter': 210 } } },
+      { n: 2, state: 'Claimed', m: 24500000, c: 9200000, d: 2160000, li: 2587500, msu: 44800000, ships: { 'Destroyer': 34, 'Cruiser': 90, 'Heavy Fighter': 160, 'Pathfinder': 40, 'Small Cargo': 220 }, combat: { outcome: 'VICTORY', vs: 'Alien Strike Group', enemy: 31200000, lost: 1200000, lostShips: { 'Light Fighter': 260, 'Cruiser': 8 } } },
+      { n: 3, state: 'Claimed', m: 25900000, c: 9800000, d: 1830000, li: 2587500, msu: 46100000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Alien Cruiser Wing', enemy: 29800000, lost: 1700000, lostShips: { 'Light Fighter': 350, 'Cruiser': 16 } } },
+      { n: 4, state: 'Claimed', m: 24400000, c: 9600000, d: 2130000, li: 2587500, msu: 45200000, ships: { 'Battlecruiser': 95 }, combat: { outcome: 'VICTORY', vs: 'Alien Mothership', enemy: 162000000, lost: 7400000, lostShips: { 'Light Fighter': 1520, 'Battleship': 22 } } }
+    ],
+    battles: [
+      { outcome: 'VICTORY', vs: 'Alien Armada (W1–W4)', enemy: 114000000, lost: 3800000, lostShips: { 'Light Fighter': 820, 'Cruiser': 24 } },
+      { outcome: 'VICTORY', vs: 'Alien Mothership (W5–W8)', enemy: 162000000, lost: 7400000, lostShips: { 'Light Fighter': 1520, 'Battleship': 22 } }
+    ]
+  },
+  {
+    id: 'm8', date: 'Dec 16, 13:00', day: 'Yesterday · Dec 16', ts: 1797418800,
+    name: 'Delivery: Crystal', coords: '5:453:1', level: 556, env: 'PvP', cat: 'Delivery',
+    status: 'done', curWave: 5, totalWaves: 5,
+    gross: 111800000, losses: 0, net: 111800000, lithium: 8700000, cashback: 1200000, yield: 14.1, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 74530000, totD: 0, shipMsu: 0,
+    waves: [
+      { n: 1, state: 'Claimed', m: 0, c: 14933000, d: 0, li: 1740000, msu: 22400000, ships: {} },
+      { n: 2, state: 'Claimed', m: 0, c: 14900000, d: 0, li: 1740000, msu: 22350000, ships: {} }
+    ],
+    battles: []
+  },
+  {
+    id: 'm9', date: 'Dec 16, 11:49', day: 'Yesterday · Dec 16', ts: 1797414540,
+    name: 'Resource: Crystal', coords: '5:408:6', level: 505, env: 'PvP', cat: 'Combat',
+    status: 'done', curWave: 9, totalWaves: 9,
+    gross: 114200000, losses: 7700000, net: 106500000, lithium: 8700000, cashback: 0, yield: 12.4, debris: 5800000, xp: 18400, artifacts: 310,
+    totM: 12000000, totC: 64266000, totD: 0, shipMsu: 0,
+    waves: [
+      { n: 1, state: 'Claimed', m: 1200000, c: 7600000, d: 0, li: 966000, msu: 12600000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Crystal Guardians', enemy: 42100000, lost: 3800000, lostShips: { 'Light Fighter': 850, 'Cruiser': 16 } } },
+      { n: 2, state: 'Claimed', m: 1400000, c: 7660000, d: 0, li: 966000, msu: 12900000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Crystal Guardians', enemy: 42100000, lost: 3900000, lostShips: { 'Light Fighter': 850, 'Cruiser': 16 } } }
+    ],
+    battles: [{ outcome: 'VICTORY', vs: 'Crystal Guardians', enemy: 84200000, lost: 7700000, lostShips: { 'Light Fighter': 1700, 'Cruiser': 32 } }]
+  },
+  {
+    id: 'm10', date: 'Dec 16, 11:19', day: 'Yesterday · Dec 16', ts: 1797412740,
+    name: 'Resource: Metal', coords: '5:486:1', level: 424, env: 'PvP', cat: 'Combat',
+    status: 'done', curWave: 1, totalWaves: 1,
+    gross: 8200000, losses: 0, net: 8200000, lithium: 743700, cashback: 0, yield: 11.0, debris: 0, xp: 0, artifacts: 0,
+    totM: 8200000, totC: 0, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, state: 'Claimed', m: 8200000, c: 0, d: 0, li: 743700, msu: 8200000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Drone Swarm', enemy: 14000000, lost: 0, lostShips: {} } }],
+    battles: [{ outcome: 'VICTORY', vs: 'Drone Swarm', enemy: 14000000, lost: 0, lostShips: {} }]
+  },
+  {
+    id: 'm11', date: 'Dec 16, 10:09', day: 'Yesterday · Dec 16', ts: 1797408540,
+    name: 'Delivery: Crystal', coords: '5:415:1', level: 524, env: 'PvP', cat: 'Delivery',
+    status: 'done', curWave: 4, totalWaves: 4,
+    gross: 21500000, losses: 0, net: 21500000, lithium: 1900000, cashback: 0, yield: 11.1, debris: 0, xp: 0, artifacts: 0,
+    totM: 0, totC: 14333000, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, state: 'Claimed', m: 0, c: 3583000, d: 0, li: 475000, msu: 5375000, ships: {} }],
+    battles: []
+  },
+  {
+    id: 'm12', date: 'Dec 16, 10:06', day: 'Yesterday · Dec 16', ts: 1797408360,
+    name: 'Resource: Metal', coords: '5:433:10', level: 542, env: 'PvP', cat: 'Combat',
+    status: 'done', curWave: 6, totalWaves: 6,
+    gross: 102400000, losses: 7900000, net: 94500000, lithium: 8400000, cashback: 384100, yield: 12.8, debris: 6200000, xp: 11500, artifacts: 180,
+    totM: 96200000, totC: 0, totD: 0, shipMsu: 0,
+    waves: [{ n: 1, state: 'Claimed', m: 17060000, c: 0, d: 0, li: 1400000, msu: 17060000, ships: {}, combat: { outcome: 'VICTORY', vs: 'Hostile Wave', enemy: 91000000, lost: 7900000, lostShips: { 'Light Fighter': 1850 } } }],
+    battles: [{ outcome: 'VICTORY', vs: 'Hostile Wave', enemy: 91000000, lost: 7900000, lostShips: { 'Light Fighter': 1850 } }]
+  }
+];
+
+const OPTIONS = [
+  {
+    id: 'editorial', key: '1', name: 'Clean Table',
+    summary: 'Simple, calm mission list with a loot breakdown bar per row, sortable columns, totals at the bottom, and an expanded wave-by-wave view where each battle lines up with its wave.',
+    bullets: [
+      'No clutter of colored tags on every row — easy to scan Loot, Losses, Profit, Lithium, and Yield.',
+      'Clicking a mission shows the total loot on the left and a clean Wave + Battle table on the right.',
+      'Bottom Total row adds up whatever missions you currently have filtered.'
+    ]
+  },
+  {
+    id: 'bullet', key: '2', name: 'E* Bar & Day Groups',
+    summary: 'Groups missions by day with daily totals and draws a bar for each mission against your 13.4x E* cutoff so you see right away which runs beat the threshold.',
+    bullets: [
+      'Green bars pass your 13.4x E* cutoff line; gray bars sit below it.',
+      'Each day header shows total Profit, Lithium spent, and average Yield.',
+      'Expanded view switches between Wave Values, Total Loot & Fuel, and Battles.'
+    ]
+  },
+  {
+    id: 'split', key: '3', name: 'Side-by-Side Split',
+    summary: 'Compact mission list on the left and full mission details pinned on the right so the list never jumps when you click around. Works with Up/Down arrow keys too.',
+    bullets: [
+      'Use your Up/Down arrow keys or click to jump between missions.',
+      'Thin bar under each row shows how much loot you kept vs. ship losses.',
+      'Right panel stays visible with all wave loot and battles.'
+    ]
+  },
+  {
+    id: 'swimlane', key: '4', name: 'Wave Cards',
+    summary: 'Replaces the table with clean cards showing resource, ship, and XP previews right on the row, expanding into left-to-right wave cards.',
+    bullets: [
+      'See Metal, Crystal, Deut, ships, and XP drops without even opening the card.',
+      'Expanded view lays out Wave 1 → Wave 2 → Wave 3 → Wave 4 → Debris side by side.',
+      'Easy to read on wide screens.'
+    ]
+  },
+  {
+    id: 'analyst', key: '5', name: 'Compare Table',
+    summary: 'Adds Profit per Wave, size bars under Profit and Lithium, checkboxes to compare 2 or more missions together, and a full accounting breakdown on expand.',
+    bullets: [
+      'Tick any 2+ missions to see their combined Profit, Losses, and average Yield at the bottom.',
+      'Small bars under Profit and Lithium show how each mission compares to your biggest run.',
+      'Expanded view includes a Profit chart and a full wave-by-wave resource table.'
+    ]
+  },
+  {
+    id: 'gallery', key: '6', name: 'Grades & Side Panel',
+    summary: 'Scores each mission from S to F based on Yield and losses, lets you switch between Cards and Table, and opens a side panel with a loot breakdown ring.',
+    bullets: [
+      'Quick S / A / B / C / F grade shows how worthwhile a mission was at a glance.',
+      'Switch between a 3-column card grid and a simple table.',
+      'Clicking a mission opens a clean side panel with a Metal/Crystal/Deut/Ships ring chart.'
+    ]
+  }
+];
+
+const state = {
+  opt: 'editorial',
+  whyOpen: false,
+  cat: 'all',
+  env: 'all',
+  status: 'all',
+  onlyEStar: false,
+  search: '',
+  sortKey: 'ts',
+  sortDir: 'desc',
+  openId: 'm2',
+  o2Tab: 'waves',       // 'waves' | 'totals' | 'combat'
+  o3Id: 'm2',
+  o5Selected: ['m2', 'm7'],
+  o6View: 'cards',      // 'cards' | 'table'
+  o6PeekId: null,
+  expandedShipWaves: {}, // { "m2:2": true } inline ship tray expansion
+  page: 1,
+  pageSize: 10
+};
+
+/* ==================== HELPERS ==================== */
+function fmt(n) {
+  if (!n || isNaN(n)) return '0';
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(2).replace(/\.00$/, '') + 'B';
+  if (a >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (a >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return Math.round(n).toLocaleString();
+}
+function gradeOf(m) {
+  if (m.net < 0) return { g: 'F', label: 'Loss' };
+  if (m.yield === 0) return { g: '–', label: 'Live' };
+  if (m.yield >= 17 || (m.yield >= 15 && m.xp > 0)) return { g: 'S', label: 'Elite' };
+  if (m.yield >= ESTAR) return { g: 'A', label: 'Beats E*' };
+  if (m.yield >= 11.8) return { g: 'B', label: 'Solid' };
+  return { g: 'C', label: 'Sub-E*' };
+}
+function svgIcon(name, size = 14) {
+  const p = {
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    chev: '<path d="m9 18 6-6-6-6"/>',
+    close: '<path d="M18 6 6 18M6 6l12 12"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'
+  };
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p[name]||''}</svg>`;
+}
+function getFiltered() {
+  const q = state.search.trim().toLowerCase();
+  const list = MISSIONS.filter(m => {
+    if (state.cat !== 'all' && m.cat.toLowerCase() !== state.cat) return false;
+    if (state.env !== 'all' && m.env.toLowerCase() !== state.env) return false;
+    if (state.status !== 'all' && m.status !== state.status) return false;
+    if (state.onlyEStar && m.yield < ESTAR) return false;
+    if (q && !m.name.toLowerCase().includes(q) && !m.coords.includes(q)) return false;
+    return true;
+  });
+  const dir = state.sortDir === 'asc' ? 1 : -1;
+  return list.sort((a, b) => {
+    const k = state.sortKey;
+    const va = k === 'ppw' ? (a.net / Math.max(1, a.totalWaves)) : (a[k] || 0);
+    const vb = k === 'ppw' ? (b.net / Math.max(1, b.totalWaves)) : (b[k] || 0);
+    return (va - vb) * dir;
+  });
+}
+function lootCompositionBar(m, width = 88) {
+  const mMsu = m.totM;
+  const cMsu = m.totC * 1.5;
+  const dMsu = m.totD * 3;
+  const sMsu = m.shipMsu;
+  const dfMsu = m.debris;
+  const tot = mMsu + cMsu + dMsu + sMsu + dfMsu;
+  if (tot <= 0) return `<div class="comp-bar" style="width:${width}px;"></div>`;
+  const pct = v => (v / tot * 100).toFixed(1) + '%';
+  return `<div class="comp-bar" style="width:${width}px;" title="M ${Math.round(mMsu/tot*100)}% · C ${Math.round(cMsu/tot*100)}% · D ${Math.round(dMsu/tot*100)}% · Ships ${Math.round(sMsu/tot*100)}%">
+    ${mMsu > 0 ? `<i style="width:${pct(mMsu)};background:var(--metal);"></i>` : ''}
+    ${cMsu > 0 ? `<i style="width:${pct(cMsu)};background:var(--crystal);"></i>` : ''}
+    ${dMsu > 0 ? `<i style="width:${pct(dMsu)};background:var(--deut);"></i>` : ''}
+    ${sMsu > 0 ? `<i style="width:${pct(sMsu)};background:var(--ships);"></i>` : ''}
+    ${dfMsu > 0 ? `<i style="width:${pct(dfMsu)};background:var(--info);"></i>` : ''}
+  </div>`;
+}
+function sortIndicator(k) {
+  if (state.sortKey !== k) return '<span style="opacity:0.28;margin-left:3px;">↕</span>';
+  return `<span style="color:var(--ink);margin-left:3px;">${state.sortDir === 'asc' ? '↑' : '↓'}</span>`;
+}
+function lootPreviewChips(m) {
+  const arr = [];
+  if (m.totM > 0) arr.push(`<span class="loot-inline"><img src="${ICON}/resources/metal-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(m.totM)}</span>`);
+  if (m.totC > 0) arr.push(`<span class="loot-inline"><img src="${ICON}/resources/crystal-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(m.totC)}</span>`);
+  if (m.totD > 0) arr.push(`<span class="loot-inline"><img src="${ICON}/resources/deuterium-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(m.totD)}</span>`);
+  const shipCount = m.waves.reduce((s, w) => s + Object.values(w.ships || {}).reduce((a, b) => a + b, 0), 0);
+  if (shipCount > 0) arr.push(`<span class="loot-inline" style="color:var(--ships);">+${shipCount} ships</span>`);
+  if (m.xp > 0) arr.push(`<span class="loot-inline" style="color:var(--xp);">+${fmt(m.xp)} XP</span>`);
+  if (m.artifacts > 0) arr.push(`<span class="loot-inline" style="color:var(--ships);">+${m.artifacts} Art</span>`);
+  if (!arr.length && m.losses > 0) arr.push(`<span style="font-size:11.5px;color:var(--neg);">Intercepted before payout</span>`);
+  if (!arr.length) arr.push(`<span style="font-size:11.5px;color:var(--ink-3);">Wave 1 en route · awaiting arrival</span>`);
+  return arr.join('<span class="dot-sep">·</span>');
+}
+
+/* Shared crisp single-line toolbar */
+function renderToolbar(title, list, extraRight = '') {
+  const netSum = list.reduce((s, m) => s + m.net, 0);
+  const filtered = state.cat !== 'all' || state.env !== 'all' || state.status !== 'all' || state.onlyEStar || state.search.trim();
+  return `
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <span class="toolbar-title">${title}</span>
+        <span class="toolbar-meta">${list.length} · <strong style="color:${netSum>=0?'var(--pos)':'var(--neg)'};">${netSum>=0?'+':''}${fmt(netSum)}</strong></span>
+        ${filtered ? `<button type="button" class="ghost-btn" id="clearFilters">Clear</button>` : ''}
+      </div>
+      <div class="toolbar-right">
+        <div class="seg">
+          ${['all','combat','delivery'].map(v => `<button type="button" class="${state.cat===v?'active':''}" data-cat="${v}">${v==='all'?'All':v[0].toUpperCase()+v.slice(1)}</button>`).join('')}
+        </div>
+        <div class="seg">
+          ${['all','pvp','pve'].map(v => `<button type="button" class="${state.env===v?'active':''}" data-env="${v}">${v==='all'?'Any':v.toUpperCase()}</button>`).join('')}
+        </div>
+        <button type="button" class="chip-toggle ${state.onlyEStar?'active':''}" id="toggleEStar" title="Show only missions beating your 13.4x E* cutoff">E*+</button>
+        ${extraRight}
+        <div class="search">
+          ${svgIcon('search', 13)}
+          <input type="text" id="qSearch" placeholder="Search or coords..." value="${state.search}" />
+        </div>
+      </div>
+    </div>`;
+}
+
+/* Reusable SVG Donut for Option 6 */
+function renderLootDonut(m) {
+  const parts = [
+    { label: 'Metal',     val: m.totM,       color: '#e6953c' },
+    { label: 'Crystal',   val: m.totC * 1.5, color: '#4caee6' },
+    { label: 'Deuterium', val: m.totD * 3,   color: '#43d159' },
+    { label: 'Ships',     val: m.shipMsu,    color: '#e5c04b' },
+    { label: 'Debris',    val: m.debris,     color: '#7dd3fc' }
+  ].filter(p => p.val > 0);
+  const total = parts.reduce((s, p) => s + p.val, 0);
+  if (total <= 0) return `<div style="font-size:12px;color:var(--ink-3);padding:16px 0;">No loot recorded yet.</div>`;
+
+  const R = 42, C = 2 * Math.PI * R;
+  let offset = 0;
+  const arcs = parts.map(p => {
+    const len = (p.val / total) * C;
+    const svg = `<circle cx="56" cy="56" r="${R}" fill="none" stroke="${p.color}" stroke-width="11" stroke-dasharray="${len.toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 56 56)"/>`;
+    offset += len;
+    return svg;
+  }).join('');
+
+  return `
+    <div style="display:flex;align-items:center;gap:18px;">
+      <svg width="112" height="112" viewBox="0 0 112 112" style="flex-shrink:0;">
+        <circle cx="56" cy="56" r="${R}" fill="none" stroke="#1d2028" stroke-width="11"/>
+        ${arcs}
+        <text x="56" y="53" text-anchor="middle" fill="#a3aab8" font-size="9.5" font-family="Figtree, sans-serif">GROSS</text>
+        <text x="56" y="67" text-anchor="middle" fill="#f4f5f7" font-size="13" font-weight="700" font-family="JetBrains Mono, monospace">${fmt(m.gross)}</text>
+      </svg>
+      <div style="flex:1;display:flex;flex-direction:column;gap:5px;">
+        ${parts.map(p => `
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+            <span style="display:inline-flex;align-items:center;gap:7px;color:var(--ink-2);">
+              <i style="width:8px;height:8px;border-radius:2px;background:${p.color};display:inline-block;"></i>${p.label}
+            </span>
+            <span class="mono" style="font-weight:700;">${Math.round(p.val / total * 100)}%</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>`;
+}
+
+/* Reusable SVG Profit Waterfall for Option 5 */
+function renderWaterfallSvg(m) {
+  const waveLoot = Math.max(0, m.gross - m.debris);
+  const steps = [
+    { label: 'Waves',  start: 0,           end: waveLoot,    color: '#e5c04b' },
+    { label: 'Debris', start: waveLoot,    end: m.gross,     color: '#7dd3fc' },
+    { label: 'Losses', start: m.gross,     end: m.net,       color: '#f87171' },
+    { label: 'Net',    start: 0,           end: m.net,       color: m.net >= 0 ? '#34d399' : '#f87171' }
+  ];
+  const maxV = Math.max(1, m.gross, Math.abs(m.net), m.losses);
+  const W = 280, H = 132, padB = 24, padT = 18, ih = H - padB - padT;
+  const yOf = v => padT + ih - (Math.max(0, v) / maxV) * ih;
+  const bw = 46, gap = 22, x0 = 16;
+
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}" style="display:block;">
+    <line x1="8" y1="${padT + ih}" x2="${W - 8}" y2="${padT + ih}" stroke="rgba(255,255,255,0.12)"/>
+    ${steps.map((s, i) => {
+      const x = x0 + i * (bw + gap);
+      const y1 = yOf(Math.max(s.start, s.end));
+      const y2 = yOf(Math.min(s.start, s.end));
+      const h = Math.max(3, y2 - y1);
+      const val = s.label === 'Losses' ? -m.losses : (s.label === 'Debris' ? m.debris : (s.label === 'Waves' ? waveLoot : m.net));
+      return `
+        <rect x="${x}" y="${y1.toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="3" fill="${s.color}" opacity="0.88"/>
+        <text x="${x + bw/2}" y="${(y1 - 5).toFixed(1)}" text-anchor="middle" fill="#f4f5f7" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">${val>=0?'+':''}${fmt(val)}</text>
+        <text x="${x + bw/2}" y="${H - 7}" text-anchor="middle" fill="#8b95a5" font-size="10" font-family="Figtree, sans-serif">${s.label}</text>`;
+    }).join('')}
+  </svg>`;
+}
+
+/* ==================== OPTION 1: EDITORIAL TEAR-SHEET (UNIFIED WAVE + COMBAT) ==================== */
+function renderShipCluster(missionId, wave, shipsObj) {
+  const entries = Object.entries(shipsObj || {});
+  if (!entries.length) return `<span style="color:var(--ink-3);">—</span>`;
+  const MAX_INLINE = 2;
+  const shown = entries.length <= 3 ? entries : entries.slice(0, MAX_INLINE);
+  const overflow = entries.length - shown.length;
+  const key = `${missionId}:${wave.n}`;
+  const isTrayOpen = !!state.expandedShipWaves[key];
+  const encoded = encodeURIComponent(JSON.stringify(entries));
+
+  const waveLabel = wave.n === 'total' ? 'All Waves' : `Wave ${wave.n}`;
+  return `<div class="ship-cluster ship-hover" data-ships="${encoded}" data-wave="${waveLabel}">
+    ${shown.map(([sn, sc]) => `
+      <span class="ship-pill" title="${sc.toLocaleString()}× ${sn}">
+        <img src="${shipUrl(sn)}" alt="${sn}" onerror="this.style.display='none'"/>
+        ${sc >= 1000 ? (sc/1000).toFixed(1)+'K' : sc}
+      </span>
+    `).join('')}
+    ${overflow > 0 ? `
+      <button type="button" class="ship-more-btn ${isTrayOpen ? 'open' : ''}" data-shipkey="${key}" title="Show all ${entries.length} ship types">
+        ${isTrayOpen ? '−' : '+'}${overflow}
+      </button>
+    ` : ''}
+  </div>`;
+}
+
+function renderWaveCombatCell(b, missionName) {
+  if (!b) return `<span style="color:var(--ink-3);font-size:11.5px;">—</span>`;
+  const isDefeat = b.outcome === 'DEFEAT';
+  const hasLosses = !isDefeat && (b.lost || 0) > 0;
+  const cls = isDefeat ? 'defeat' : (hasLosses ? 'losses' : 'flawless');
+  const label = isDefeat
+    ? `Defeat · -${fmt(b.lost)} Losses`
+    : (hasLosses ? `-${fmt(b.lost)} Losses` : 'Flawless');
+  const color = isDefeat ? 'var(--neg)' : (hasLosses ? 'var(--live)' : 'var(--pos)');
+  const payload = { ...b, missionName: missionName || b.vs };
+  const encoded = encodeURIComponent(JSON.stringify(payload));
+
+  return `<div class="btl-card ${cls} combat-hover" data-combat="${encoded}">
+    <span class="btl-name">${missionName || b.vs}</span>
+    <span class="btl-state" style="color:${color};">${label}</span>
+  </div>`;
+}
+
+function renderBattleFooter(m) {
+  const isDefeat = m.battles?.some(b => b.outcome === 'DEFEAT');
+  if (isDefeat) {
+    return `<span style="color:var(--neg);">Defeat · -${fmt(m.losses)} Losses</span>`;
+  }
+  if (m.losses > 0) {
+    return `<span style="color:var(--live);">-${fmt(m.losses)} Losses</span>`;
+  }
+  return m.cat === 'Combat'
+    ? `<span style="color:var(--pos);">Flawless</span>`
+    : `<span style="color:var(--ink-3);font-weight:500;">No battle</span>`;
+}
+
+function renderOption1(list) {
+  const totalPages = Math.max(1, Math.ceil(list.length / state.pageSize));
+  if (state.page > totalPages) state.page = totalPages;
+  if (state.page < 1) state.page = 1;
+  const startIdx = (state.page - 1) * state.pageSize;
+  const pageList = list.slice(startIdx, startIdx + state.pageSize);
+  const showingFrom = list.length ? startIdx + 1 : 0;
+  const showingTo = Math.min(list.length, startIdx + pageList.length);
+
+  const pageSizeCtrl = `
+    <div class="seg" role="group" aria-label="Rows per page" title="Missions per page">
+      ${[10, 25, 50].map(sz => `<button type="button" class="${state.pageSize===sz?'active':''}" data-psize="${sz}">${sz}</button>`).join('')}
+    </div>`;
+
+  return `
+    <div class="ledger-shell">
+      ${renderToolbar('Missions', list, pageSizeCtrl)}
+      <div style="overflow-x:auto;">
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th style="width:28px;"></th>
+              <th style="width:44px;"></th>
+              <th class="sortable" data-sort="ts">Mission ${sortIndicator('ts')}</th>
+              <th>Loot</th>
+              <th class="sortable" data-sort="totalWaves">Waves ${sortIndicator('totalWaves')}</th>
+              <th class="r sortable" data-sort="gross">Loot MSU ${sortIndicator('gross')}</th>
+              <th class="r sortable" data-sort="losses">Losses ${sortIndicator('losses')}</th>
+              <th class="r sortable" data-sort="net">Profit ${sortIndicator('net')}</th>
+              <th class="r sortable" data-sort="lithium"><span style="display:inline-flex;align-items:center;gap:4px;">${LITHIUM_ICO} Lithium ${sortIndicator('lithium')}</span></th>
+              <th class="r sortable" data-sort="yield">Yield ${sortIndicator('yield')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${pageList.length ? pageList.map(m => {
+              const isOpen = state.openId === m.id;
+              const beats = m.yield >= ESTAR;
+              const uniqueShipTypes = new Set(m.waves.flatMap(w => Object.keys(w.ships || {}))).size;
+              const totalShipsMap = {};
+              m.waves.forEach(w => {
+                Object.entries(w.ships || {}).forEach(([sn, sc]) => {
+                  totalShipsMap[sn] = (totalShipsMap[sn] || 0) + sc;
+                });
+              });
+              const totalShipEntries = Object.entries(totalShipsMap).sort((a, b) => b[1] - a[1]);
+              const sortedTotalShips = Object.fromEntries(totalShipEntries);
+              const totalTrayOpen = !!state.expandedShipWaves[`${m.id}:total`];
+              return `
+                <tr class="mrow ${isOpen ? 'open' : ''}" data-open="${m.id}">
+                  <td style="padding-right:4px;width:28px;"><span class="chev">${svgIcon('chev', 13)}</span></td>
+                  <td style="padding:0 5px;width:44px;text-align:center;">
+                    <img class="anom-ico ${m.env === 'PvP' ? 'pvp' : 'pve'}" src="${ICON}/misc/anomaly-medium.png" alt="${m.env} Anomaly" title="${m.env} Anomaly"/>
+                  </td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:9px;">
+                      <span class="status-dot ${m.status==='live'?'live':(m.net<0?'loss':'done')}" title="${m.status==='live'?'Ongoing':(m.net<0?'Loss':'Completed')}"></span>
+                      <div>
+                        <div style="font-weight:700;color:var(--ink);">${m.name}</div>
+                        <div class="micro-meta">
+                          <span class="mono">${m.coords}</span><span class="dot-sep">·</span>
+                          <span class="mono">Lv ${m.level}</span><span class="dot-sep">·</span>
+                          <span>${m.env} ${m.cat}</span><span class="dot-sep">·</span>
+                          <span>${m.status==='live' ? `<span style="color:var(--live);font-weight:600;">${m.endsIn} left</span>` : m.date}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    ${lootCompositionBar(m, 92)}
+                    <div style="font-size:10.5px;color:var(--ink-3);margin-top:4px;">
+                      ${m.xp > 0 ? `<span style="color:var(--xp);">+${fmt(m.xp)} XP</span>` : (m.debris > 0 ? `+${fmt(m.debris)} Debris` : (m.gross > 0 ? `${m.totM && !m.totC ? 'Metal only' : (!m.totM && m.totC ? 'Crystal only' : 'Mixed loot')}` : (m.losses>0?'Defeat':'In transit')))}
+                      ${m.artifacts > 0 ? ` · <span style="color:var(--ships);">+${m.artifacts} Art</span>` : ''}
+                    </div>
+                  </td>
+                  <td class="mono" style="color:var(--ink-2);font-weight:600;">${m.curWave}/${m.totalWaves}</td>
+                  <td class="r mono" style="color:var(--ink-2);">${m.gross > 0 ? '+' + fmt(m.gross) : '—'}</td>
+                  <td class="r mono" style="color:${m.losses > 0 ? 'var(--neg)' : 'var(--ink-3)'};">${m.losses > 0 ? '-' + fmt(m.losses) : '—'}</td>
+                  <td class="r mono" style="font-weight:700;font-size:13px;color:${m.net > 0 ? 'var(--pos)' : m.net < 0 ? 'var(--neg)' : 'var(--ink-3)'};">
+                    ${m.net === 0 ? '—' : (m.net > 0 ? '+' : '') + fmt(m.net)}
+                  </td>
+                  <td class="r mono" style="color:var(--ink-2);">
+                    <div>${m.lithium > 0 ? fmt(Math.max(0, m.lithium - m.cashback)) : '—'}</div>
+                    ${m.cashback > 0 ? `<div style="font-size:10px;color:var(--pos);">-${fmt(m.cashback)} back</div>` : ''}
+                  </td>
+                  <td class="r mono" style="font-weight:700;">
+                    ${m.yield > 0
+                      ? `<span style="display:inline-flex;align-items:center;gap:6px;">
+                           <span style="width:6px;height:6px;border-radius:50%;background:${beats ? 'var(--pos)' : 'var(--ink-3)'};"></span>
+                           <span style="color:${beats ? 'var(--ink)' : 'var(--ink-2)'};">${m.yield.toFixed(1)}x</span>
+                         </span>`
+                      : '<span style="color:var(--ink-3);">—</span>'}
+                  </td>
+                </tr>
+                ${isOpen ? `
+                  <tr><td colspan="10" style="padding:0;border-bottom:none;">
+                    <div class="o1-tear">
+                      <!-- Left Zone: Mission Total Loot -->
+                      <div class="o1-zone">
+                        <div class="zone-kicker">
+                          <span>Total Loot</span>
+                          <span class="mono" style="color:${beats?'var(--pos)':'var(--ink)'};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</span>
+                        </div>
+                        <div style="font-size:23px;font-weight:800;font-family:var(--font-mono);color:${m.net>=0?'var(--pos)':'var(--neg)'};margin-bottom:8px;">
+                          ${m.net>=0?'+':''}${fmt(m.net)} <span style="font-size:10.5px;color:var(--ink-3);font-weight:600;">MSU profit</span>
+                        </div>
+                        ${lootCompositionBar(m, 196)}
+                        <div style="margin-top:11px;">
+                          ${m.totM>0?`<div class="receipt-line"><span class="name">${METAL_ICO}Metal</span><strong class="mono">${fmt(m.totM)}</strong></div>`:''}
+                          ${m.totC>0?`<div class="receipt-line"><span class="name">${CRYSTAL_ICO}Crystal</span><strong class="mono">${fmt(m.totC)}</strong></div>`:''}
+                          ${m.totD>0?`<div class="receipt-line"><span class="name">${DEUT_ICO}Deuterium</span><strong class="mono">${fmt(m.totD)}</strong></div>`:''}
+                          ${m.shipMsu>0?`<div class="receipt-line"><span class="name">${SHIPS_ICO}Ships (${uniqueShipTypes})</span><strong class="mono" style="color:var(--ships);">+${fmt(m.shipMsu)}</strong></div>`:''}
+                          ${m.debris>0?`<div class="receipt-line"><span class="name"><img src="${shipUrl('Recycler')}" alt="Debris" onerror="this.style.display='none'"/>Debris</span><strong class="mono" style="color:var(--info);">+${fmt(m.debris)}</strong></div>`:''}
+                          ${m.xp>0?`<div class="receipt-line"><span class="name"><img src="${ICON}/resources/lifeform-icon-medium.jpg" alt="XP" onerror="this.style.display='none'"/>Lifeform XP</span><strong class="mono" style="color:var(--xp);">+${m.xp.toLocaleString()}</strong></div>`:''}
+                          ${m.artifacts>0?`<div class="receipt-line"><span class="name"><img src="${ICON}/lifeforms/artifact-icon-large.png" alt="Artifacts" onerror="this.style.display='none'"/>Artifacts</span><strong class="mono" style="color:var(--ships);">+${m.artifacts.toLocaleString()}</strong></div>`:''}
+                          ${m.lithium>0?`<div class="receipt-line"><span class="name">${LITHIUM_ICO}Lithium spent</span><strong class="mono" style="color:var(--info);">${fmt(Math.max(0,m.lithium-m.cashback))}</strong></div>`:''}
+                          ${m.cashback>0?`<div class="receipt-line"><span class="name">Cashback</span><strong class="mono" style="color:var(--pos);">-${fmt(m.cashback)}</strong></div>`:''}
+                          ${m.losses>0?`<div class="receipt-line"><span class="name">Ship losses</span><strong class="mono" style="color:var(--neg);">-${fmt(m.losses)}</strong></div>`:''}
+                        </div>
+                      </div>
+
+                      <!-- Right Unified Zone: Waves & Battles -->
+                      <div class="o1-zone o1-wave-zone scrl">
+                        <div class="zone-kicker">
+                          <span>Waves & Battles (${m.curWave}/${m.totalWaves})</span>
+                          <span style="color:var(--ink-2);text-transform:none;letter-spacing:0;font-weight:500;">Hover ships or battles for details · click <strong style="color:var(--ink);">+N</strong> to see all ships</span>
+                        </div>
+                        ${m.waves.length ? `
+                          <table class="wave-grid-tbl">
+                            <thead>
+                              <tr>
+                                <th>Wave</th>
+                                <th><span class="th-ico">${LITHIUM_ICO} Lithium</span></th>
+                                <th><span class="th-ico">${METAL_ICO} Metal</span></th>
+                                <th><span class="th-ico">${CRYSTAL_ICO} Crystal</span></th>
+                                <th><span class="th-ico">${DEUT_ICO} Deut</span></th>
+                                <th><span class="th-ico">${SHIPS_ICO} Ships Found</span></th>
+                                <th>MSU</th>
+                                <th class="l">Battle</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              ${m.waves.map(w => {
+                                const shipEntries = Object.entries(w.ships || {});
+                                const trayOpen = !!state.expandedShipWaves[`${m.id}:${w.n}`];
+                                return `
+                                  <tr>
+                                    <td class="mono" style="font-weight:700;color:${w.msu>0?'var(--ink)':'var(--live)'};">
+                                      <span style="display:inline-flex;align-items:center;gap:5px;">
+                                        <span class="status-dot ${w.msu>0?'done':'live'}" style="width:6px;height:6px;"></span>
+                                        W${w.n}
+                                      </span>
+                                    </td>
+                                    <td class="mono" style="color:${w.li>0?'var(--info)':'var(--ink-3)'};">${w.li>0?fmt(w.li):'—'}</td>
+                                    <td class="mono" style="color:${w.m>0?'var(--ink)':'var(--ink-3)'};">${w.m>0?fmt(w.m):'—'}</td>
+                                    <td class="mono" style="color:${w.c>0?'var(--ink)':'var(--ink-3)'};">${w.c>0?fmt(w.c):'—'}</td>
+                                    <td class="mono" style="color:${w.d>0?'var(--ink)':'var(--ink-3)'};">${w.d>0?fmt(w.d):'—'}</td>
+                                    <td>${renderShipCluster(m.id, w, w.ships)}</td>
+                                    <td class="mono" style="font-weight:700;color:${w.msu>0?'var(--ink)':'var(--ink-3)'};">${w.msu>0?'+'+fmt(w.msu):'Pending'}</td>
+                                    <td class="l">${renderWaveCombatCell(w.combat, m.name)}</td>
+                                  </tr>
+                                  ${trayOpen && shipEntries.length > 0 ? `
+                                    <tr class="ship-tray-row">
+                                      <td colspan="8">
+                                        <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-3);margin-bottom:7px;">
+                                          Wave ${w.n} Ships Found — ${shipEntries.length} Types (${shipEntries.reduce((s,[,c])=>s+c,0).toLocaleString()} total)
+                                        </div>
+                                        <div class="ship-tray-grid">
+                                          ${shipEntries.map(([sn, sc]) => `
+                                            <div class="ship-tray-item">
+                                              <img src="${shipUrl(sn)}" alt="${sn}" onerror="this.style.display='none'"/>
+                                              <span style="flex:1;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${sn}</span>
+                                              <strong class="mono" style="color:var(--ships);">${sc.toLocaleString()}</strong>
+                                            </div>
+                                          `).join('')}
+                                        </div>
+                                      </td>
+                                    </tr>` : ''}`;
+                              }).join('')}
+                              ${m.debris > 0 ? `
+                                <tr class="df-row">
+                                  <td class="mono" style="font-weight:700;color:var(--info);">Collected Debris</td>
+                                  <td class="mono" style="color:var(--ink-3);">—</td>
+                                  <td class="mono" style="color:var(--ink-3);">—</td>
+                                  <td class="mono" style="color:var(--ink-3);">—</td>
+                                  <td class="mono" style="color:var(--ink-3);">—</td>
+                                  <td class="mono" style="color:var(--ink-3);">—</td>
+                                  <td class="mono" style="font-weight:700;color:var(--info);">+${fmt(m.debris)}</td>
+                                  <td class="l"></td>
+                                </tr>` : ''}
+                              <tr class="sigma-sub">
+                                <td class="mono">Total</td>
+                                <td class="mono" style="color:var(--info);">${m.lithium>0?fmt(Math.max(0,m.lithium-m.cashback)):'—'}</td>
+                                <td class="mono" style="color:var(--ink);">${m.totM>0?fmt(m.totM):'—'}</td>
+                                <td class="mono" style="color:var(--ink);">${m.totC>0?fmt(m.totC):'—'}</td>
+                                <td class="mono" style="color:var(--ink);">${m.totD>0?fmt(m.totD):'—'}</td>
+                                <td>${renderShipCluster(m.id, { n: 'total' }, sortedTotalShips)}</td>
+                                <td class="mono" style="color:var(--pos);">${m.gross>0?'+'+fmt(m.gross):'—'}</td>
+                                <td class="l mono">${renderBattleFooter(m)}</td>
+                              </tr>
+                              ${totalTrayOpen && totalShipEntries.length > 0 ? `
+                                <tr class="ship-tray-row">
+                                  <td colspan="8">
+                                    <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-3);margin-bottom:7px;">
+                                      Total Ships Found — ${totalShipEntries.length} Types (${totalShipEntries.reduce((s,[,c])=>s+c,0).toLocaleString()} total)
+                                    </div>
+                                    <div class="ship-tray-grid">
+                                      ${totalShipEntries.map(([sn, sc]) => `
+                                        <div class="ship-tray-item">
+                                          <img src="${shipUrl(sn)}" alt="${sn}" onerror="this.style.display='none'"/>
+                                          <span style="flex:1;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${sn}</span>
+                                          <strong class="mono" style="color:var(--ships);">${sc.toLocaleString()}</strong>
+                                        </div>
+                                      `).join('')}
+                                    </div>
+                                  </td>
+                                </tr>` : ''}
+                            </tbody>
+                          </table>
+                          ${m.totalWaves > m.waves.length ? `<div style="margin-top:8px;font-size:11px;color:var(--ink-3);">Showing ${m.waves.length} waves (${m.totalWaves - m.waves.length} more waves included in totals).</div>` : ''}
+                        ` : `
+                          <div style="padding:14px 4px;">
+                            <div style="font-size:12.5px;color:var(--ink-2);margin-bottom:10px;">Fleet was wiped out before any rewards.</div>
+                            ${m.battles.map(b => renderWaveCombatCell(b, m.name)).join('')}
+                          </div>`}
+                      </div>
+                    </div>
+                  </td></tr>` : ''}`;
+            }).join('') : `<tr><td colspan="10" style="text-align:center;padding:28px;color:var(--ink-3);">No missions match your filters.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      <div class="pager-bar">
+        <span class="mono">Showing ${showingFrom}–${showingTo} of ${list.length}</span>
+        <div class="pager-btns">
+          <button type="button" class="pager-btn" data-page="${state.page - 1}" ${state.page <= 1 ? 'disabled' : ''}>Prev</button>
+          ${Array.from({ length: totalPages }, (_, i) => i + 1).map(p => `
+            <button type="button" class="pager-btn ${p === state.page ? 'active' : ''}" data-page="${p}">${p}</button>
+          `).join('')}
+          <button type="button" class="pager-btn" data-page="${state.page + 1}" ${state.page >= totalPages ? 'disabled' : ''}>Next</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ==================== OPTION 2: E* BULLET & DAY GROUPS ==================== */
+function renderOption2(list) {
+  const days = [...new Set(list.map(m => m.day))];
+  const maxYield = 26;
+
+  return `
+    <div class="ledger-shell">
+      ${renderToolbar('Mission Efficiency Ledger', list)}
+      <div style="display:grid;grid-template-columns:minmax(220px,1.5fr) 180px 100px 115px 95px;padding:8px 16px;font-size:10.5px;font-weight:700;color:var(--ink-3);text-transform:uppercase;letter-spacing:0.06em;background:var(--surface-inset);border-bottom:1px solid var(--line);">
+        <span>Mission</span>
+        <span>Yield vs ${ESTAR}x E*</span>
+        <span style="text-align:center;">Waves</span>
+        <span style="text-align:right;">Net Profit</span>
+        <span style="text-align:right;">Net Li</span>
+      </div>
+      <div>
+        ${days.map(day => {
+          const group = list.filter(m => m.day === day);
+          const dNet = group.reduce((s, m) => s + m.net, 0);
+          const dLi = group.reduce((s, m) => s + Math.max(0, m.lithium - m.cashback), 0);
+          const dGross = group.reduce((s, m) => s + m.gross, 0);
+          return `
+            <div class="day-banner">
+              <span>${day} · ${group.length} missions</span>
+              <span class="mono" style="text-transform:none;letter-spacing:0;color:var(--ink-2);">
+                Net <strong style="color:${dNet>=0?'var(--pos)':'var(--neg)'};">+${fmt(dNet)}</strong>
+                · ${fmt(dLi)} Li
+                ${dLi>0?`· <strong style="color:var(--ink);">${(dGross/dLi).toFixed(1)}x avg</strong>`:''}
+              </span>
+            </div>
+            ${group.map(m => {
+              const isOpen = state.openId === m.id;
+              const pct = Math.min(100, (m.yield / maxYield) * 100);
+              const refPct = (ESTAR / maxYield) * 100;
+              const beats = m.yield >= ESTAR;
+              return `
+                <div class="mrow ${isOpen?'open':''}" data-open="${m.id}" style="display:grid;grid-template-columns:minmax(220px,1.5fr) 180px 100px 115px 95px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);cursor:pointer;background:${isOpen?'var(--surface-2)':'transparent'};">
+                  <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                    <span class="chev" style="${isOpen?'transform:rotate(90deg);color:var(--ink);':''}">${svgIcon('chev', 13)}</span>
+                    <span class="status-dot ${m.status==='live'?'live':(m.net<0?'loss':'done')}"></span>
+                    <div style="min-width:0;">
+                      <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${m.name}</div>
+                      <div class="micro-meta"><span class="mono">${m.coords}</span>·<span class="mono">Lv ${m.level}</span>·<span>${m.env} ${m.cat}</span></div>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <div class="bullet-wrap">
+                      <div class="bullet-track">
+                        ${m.yield > 0 ? `<div class="bullet-fill" style="width:${pct.toFixed(1)}%;background:${beats?'var(--pos)':'#64748b'};"></div>` : ''}
+                        <div class="bullet-ref" style="left:${refPct.toFixed(1)}%;" title="E* Optimal Cutoff: ${ESTAR}x"></div>
+                      </div>
+                    </div>
+                    <span class="mono" style="font-size:12px;font-weight:700;min-width:38px;color:${m.yield===0?'var(--ink-3)':(beats?'var(--pos)':'var(--ink-2)')};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</span>
+                  </div>
+                  <div class="mono" style="text-align:center;color:var(--ink-2);font-size:12px;">${m.curWave}/${m.totalWaves}</div>
+                  <div class="mono" style="text-align:right;font-weight:700;color:${m.net>0?'var(--pos)':m.net<0?'var(--neg)':'var(--ink-3)'};">${m.net===0?'—':(m.net>0?'+':'')+fmt(m.net)}</div>
+                  <div class="mono" style="text-align:right;color:var(--ink-2);font-size:12px;">${m.lithium>0?fmt(Math.max(0,m.lithium-m.cashback)):'—'}</div>
+                </div>
+                ${isOpen ? `
+                  <div class="o2-expand">
+                    <div class="o2-tabs">
+                      <div class="o2-tab-list">
+                        <button type="button" class="o2-tab ${state.o2Tab==='waves'?'active':''}" data-o2tab="waves">Wave Value Chart (${m.waves.length})</button>
+                        <button type="button" class="o2-tab ${state.o2Tab==='totals'?'active':''}" data-o2tab="totals">Aggregate Loot & Fuel</button>
+                        <button type="button" class="o2-tab ${state.o2Tab==='combat'?'active':''}" data-o2tab="combat">Combat Log (${m.battles.length})</button>
+                      </div>
+                      <span class="mono" style="font-size:11px;color:var(--ink-3);padding-bottom:10px;">Target [${m.coords}] · Lv ${m.level}</span>
+                    </div>
+                    ${state.o2Tab === 'waves' ? (m.waves.length ? (() => {
+                      const maxW = Math.max(1, ...m.waves.map(w => w.msu));
+                      return `<div style="display:flex;flex-direction:column;gap:8px;">
+                        ${m.waves.map(w => `
+                          <div style="display:grid;grid-template-columns:60px minmax(180px,1fr) 260px 90px;align-items:center;gap:14px;">
+                            <span class="mono" style="font-weight:700;font-size:12px;">Wave ${w.n}</span>
+                            <div style="height:20px;background:var(--surface-2);border-radius:4px;overflow:hidden;border:1px solid var(--line);display:flex;align-items:center;">
+                              <div style="width:${(w.msu/maxW*100).toFixed(1)}%;height:100%;background:rgba(255,255,255,0.16);border-right:2px solid var(--ink);"></div>
+                            </div>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                              ${w.m>0?`<span class="loot-inline"><img src="${ICON}/resources/metal-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(w.m)}</span>`:''}
+                              ${w.c>0?`<span class="loot-inline"><img src="${ICON}/resources/crystal-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(w.c)}</span>`:''}
+                              ${w.d>0?`<span class="loot-inline"><img src="${ICON}/resources/deuterium-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(w.d)}</span>`:''}
+                              ${Object.entries(w.ships||{}).map(([s,c]) => `<span class="loot-chip ship"><img src="${shipUrl(s)}" alt="" onerror="this.style.display='none'"/>${c}</span>`).join('')}
+                            </div>
+                            <span class="mono" style="text-align:right;font-weight:700;">${w.msu>0?'+'+fmt(w.msu):'Pending'}</span>
+                          </div>`).join('')}
+                      </div>`;
+                    })() : `<div style="font-size:12.5px;color:var(--ink-3);">No waves collected.</div>`)
+                    : state.o2Tab === 'totals' ? `
+                      <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;">
+                        <div><div class="zone-kicker">Metal Total</div><div class="mono" style="font-size:17px;font-weight:700;color:var(--metal);">${fmt(m.totM)}</div></div>
+                        <div><div class="zone-kicker">Crystal Total</div><div class="mono" style="font-size:17px;font-weight:700;color:var(--crystal);">${fmt(m.totC)}</div></div>
+                        <div><div class="zone-kicker">Deuterium Total</div><div class="mono" style="font-size:17px;font-weight:700;color:var(--deut);">${fmt(m.totD)}</div></div>
+                        <div><div class="zone-kicker">Debris / Special</div><div class="mono" style="font-size:17px;font-weight:700;color:var(--info);">+${fmt(m.debris)}</div><div style="font-size:11px;color:var(--xp);margin-top:3px;">${m.xp>0?`+${fmt(m.xp)} XP`:''}${m.artifacts>0?` · +${m.artifacts} Art`:''}</div></div>
+                        <div><div class="zone-kicker">Fuel ROI</div><div class="mono" style="font-size:17px;font-weight:700;color:${m.yield>=ESTAR?'var(--pos)':'var(--ink)'};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</div><div class="mono" style="font-size:11px;color:var(--ink-2);margin-top:3px;">${m.lithium?`${fmt(Math.max(0,m.lithium-m.cashback))} net Li`:'No fuel'}${m.cashback>0?` (-${fmt(m.cashback)})`:''}</div></div>
+                      </div>`
+                    : (m.battles.length ? m.battles.map(b => `
+                        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);">
+                          <div><strong style="color:${b.outcome==='DEFEAT'?'var(--neg)':'var(--ink)'};">${b.outcome}</strong> · ${b.vs} <span class="mono" style="color:var(--info);font-size:11.5px;margin-left:8px;">+${fmt(b.enemy)} killed</span></div>
+                          <div style="display:flex;align-items:center;gap:8px;">
+                            ${Object.entries(b.lostShips||{}).map(([s,c]) => `<span class="loot-chip loss"><img src="${shipUrl(s)}" alt="" onerror="this.style.display='none'"/>-${c} ${s}</span>`).join('')}
+                            <span class="mono" style="font-weight:700;color:${b.lost>0?'var(--neg)':'var(--pos)'};">${b.lost>0?'-'+fmt(b.lost):'0 lost'}</span>
+                          </div>
+                        </div>`).join('') : `<div style="font-size:12.5px;color:var(--ink-3);">Non-combat delivery run.</div>`)}
+                  </div>` : ''}`;
+            }).join('')}`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+/* ==================== OPTION 3: MASTER–DETAIL SPLIT ==================== */
+function renderOption3(list) {
+  const active = list.find(m => m.id === state.o3Id) || list[0] || MISSIONS[1];
+  const beats = active.yield >= ESTAR;
+  return `
+    <div class="ledger-shell">
+      ${renderToolbar('Mission Stream', list, `<span class="mono" style="font-size:11px;color:var(--ink-3);">↑↓ Navigate</span>`)}
+      <div class="o3-split">
+        <div class="o3-list scrl">
+          ${list.map(m => {
+            const isSel = m.id === active.id;
+            const retPct = m.gross > 0 ? Math.max(0, (m.gross - m.losses) / m.gross * 100) : 0;
+            return `
+              <div class="o3-row ${isSel?'active':''}" data-o3="${m.id}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                    <span class="status-dot ${m.status==='live'?'live':(m.net<0?'loss':'done')}"></span>
+                    <strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${m.name}</strong>
+                  </div>
+                  <span class="mono" style="font-size:13px;font-weight:700;color:${m.net>0?'var(--pos)':m.net<0?'var(--neg)':'var(--ink-3)'};">${m.net===0?'—':(m.net>0?'+':'')+fmt(m.net)}</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px;font-size:11px;color:var(--ink-2);">
+                  <span class="mono">${m.coords} · Lv ${m.level} · ${m.curWave}/${m.totalWaves}W ${m.status==='live'?`· <span style="color:var(--live);">${m.endsIn}</span>`:''}</span>
+                  <span class="mono" style="color:${m.yield>=ESTAR?'var(--pos)':'var(--ink-2)'};font-weight:700;">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</span>
+                </div>
+                ${m.gross > 0 ? `<div style="height:2px;background:var(--surface-3);margin-top:8px;border-radius:99px;overflow:hidden;display:flex;">
+                  <i style="width:${retPct.toFixed(1)}%;background:rgba(52,211,153,0.45);"></i>
+                  <i style="width:${(100-retPct).toFixed(1)}%;background:var(--neg);"></i>
+                </div>` : ''}
+              </div>`;
+          }).join('')}
+        </div>
+
+        <div class="o3-detail scrl">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding-bottom:16px;border-bottom:1px solid var(--line);">
+            <div>
+              <h2 style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:700;">${active.name}</h2>
+              <div class="micro-meta" style="margin-top:5px;">
+                <span class="mono" style="color:var(--info);">[${active.coords}]</span><span>·</span>
+                <span class="mono">Lv ${active.level}</span><span>·</span>
+                <span>${active.env} ${active.cat}</span><span>·</span>
+                <span>${active.date}</span>
+                ${active.status==='live'?`<span>·</span><span style="color:var(--live);font-weight:700;">Active · ${active.endsIn}</span>`:''}
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div class="mono" style="font-size:24px;font-weight:800;color:${active.net>=0?'var(--pos)':'var(--neg)'};">${active.net===0?'Pending':(active.net>0?'+':'')+fmt(active.net)}</div>
+              <div class="mono" style="font-size:11.5px;color:${beats?'var(--pos)':'var(--ink-2)'};">${active.yield>0?`${active.yield.toFixed(1)}x yield (${beats?'+':''}${(active.yield-ESTAR).toFixed(1)}x vs E*)`:'No fuel spent'}</div>
+            </div>
+          </div>
+
+          <!-- Aggregate strip -->
+          <div style="display:flex;flex-wrap:wrap;gap:10px;padding:14px 0;border-bottom:1px solid var(--line);">
+            ${lootPreviewChips(active)}
+          </div>
+
+          <!-- Aligned Waves Table -->
+          <div style="margin-top:18px;">
+            <div class="zone-kicker"><span>Wave Receipts (${active.curWave}/${active.totalWaves})</span><span>Total Gross +${fmt(active.gross)} MSU</span></div>
+            ${active.waves.length ? `
+              <table class="wave-grid-tbl">
+                <thead><tr><th>Wave</th><th>Metal</th><th>Crystal</th><th>Deut</th><th>Ships</th><th>MSU</th></tr></thead>
+                <tbody>
+                  ${active.waves.map(w => `
+                    <tr>
+                      <td class="mono" style="font-weight:700;">W${w.n}</td>
+                      <td class="mono" style="color:${w.m>0?'var(--ink)':'var(--ink-3)'};">${w.m>0?fmt(w.m):'—'}</td>
+                      <td class="mono" style="color:${w.c>0?'var(--ink)':'var(--ink-3)'};">${w.c>0?fmt(w.c):'—'}</td>
+                      <td class="mono" style="color:${w.d>0?'var(--ink)':'var(--ink-3)'};">${w.d>0?fmt(w.d):'—'}</td>
+                      <td>${Object.entries(w.ships||{}).map(([s,c]) => `<span class="loot-chip ship"><img src="${shipUrl(s)}" alt="" onerror="this.style.display='none'"/>${c}× ${s}</span>`).join(' ') || '<span style="color:var(--ink-3);">—</span>'}</td>
+                      <td class="mono" style="font-weight:700;">${w.msu>0?'+'+fmt(w.msu):'Pending'}</td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+              ${active.totalWaves > active.waves.length ? `<div style="margin-top:8px;font-size:11px;color:var(--ink-3);">+${active.totalWaves - active.waves.length} additional wave receipts aggregated into mission totals.</div>` : ''}` : `<div style="font-size:12.5px;color:var(--ink-3);">No waves collected.</div>`}
+          </div>
+
+          <!-- Combat -->
+          <div style="margin-top:22px;">
+            <div class="zone-kicker"><span>Combat Encounters (${active.battles.length})</span><span style="color:${active.losses>0?'var(--neg)':'var(--pos)'};">${active.losses>0?'-'+fmt(active.losses)+' lost':'0 losses'}</span></div>
+            ${active.battles.length ? active.battles.map(b => `
+              <div style="padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:8px;margin-bottom:8px;">
+                <div style="display:flex;justify-content:space-between;font-size:12.5px;">
+                  <strong><span style="color:${b.outcome==='DEFEAT'?'var(--neg)':'var(--pos)'};margin-right:6px;">${b.outcome}</span>${b.vs}</strong>
+                  <span class="mono" style="color:${b.lost>0?'var(--neg)':'var(--pos)'};font-weight:700;">${b.lost>0?'-'+fmt(b.lost)+' MSU':'Flawless'}</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;flex-wrap:wrap;gap:6px;">
+                  <span class="mono" style="font-size:11.5px;color:var(--info);">+${fmt(b.enemy)} enemy destroyed</span>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    ${Object.entries(b.lostShips||{}).map(([s,c]) => `<span class="loot-chip loss"><img src="${shipUrl(s)}" alt="" onerror="this.style.display='none'"/>-${c} ${s}</span>`).join('')}
+                  </div>
+                </div>
+              </div>`).join('') : `<div style="font-size:12.5px;color:var(--ink-3);">Unarmed cargo delivery — zero combat encounters.</div>`}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ==================== OPTION 4: ACTIVITY CARDS & SWIMLANE ==================== */
+function renderOption4(list) {
+  return `
+    <div class="ledger-shell">
+      ${renderToolbar('Mission Feed & Wave Swimlanes', list)}
+      <div class="o4-feed">
+        ${list.map(m => {
+          const isOpen = state.openId === m.id;
+          return `
+            <article class="o4-card ${isOpen?'open':''}">
+              <div class="o4-head" data-open="${m.id}">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="status-dot ${m.status==='live'?'live':(m.net<0?'loss':'done')}"></span>
+                    <strong style="font-size:14px;">${m.name}</strong>
+                    <span class="mono" style="font-size:11px;color:var(--ink-3);">Lv ${m.level}</span>
+                  </div>
+                  <div class="micro-meta"><span class="mono">${m.coords}</span>·<span>${m.env} ${m.cat}</span>·<span>${m.curWave}/${m.totalWaves} waves</span>·<span>${m.status==='live'?`<span style="color:var(--live);">${m.endsIn} left</span>`:m.date}</span></div>
+                </div>
+
+                <div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;">
+                  ${lootPreviewChips(m)}
+                </div>
+
+                <div style="text-align:right;">
+                  <div class="mono" style="font-size:15px;font-weight:800;color:${m.net>0?'var(--pos)':m.net<0?'var(--neg)':'var(--ink-3)'};">${m.net===0?'Pending':(m.net>0?'+':'')+fmt(m.net)}</div>
+                  <div class="mono" style="font-size:11px;color:var(--ink-2);">${m.losses>0?`<span style="color:var(--neg);">-${fmt(m.losses)} loss</span>`:(m.cashback>0?`<span style="color:var(--pos);">-${fmt(m.cashback)} back</span>`:'MSU net')}</div>
+                </div>
+
+                <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;">
+                  <span class="mono" style="font-size:13.5px;font-weight:700;color:${m.yield>=ESTAR?'var(--pos)':'var(--ink-2)'};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</span>
+                  <span class="chev" style="${isOpen?'transform:rotate(90deg);color:var(--ink);':''}">${svgIcon('chev', 14)}</span>
+                </div>
+              </div>
+
+              ${isOpen ? `
+                <div class="o4-lane-wrap">
+                  <div class="zone-kicker"><span>Horizontal Wave Itinerary</span><span>${m.lithium>0?`${fmt(Math.max(0,m.lithium-m.cashback))} Net Li spent`:'No fuel logged'}</span></div>
+                  <div class="o4-swimlane scrl">
+                    ${m.waves.length ? m.waves.map((w, i) => `
+                      ${i>0?`<div class="o4-connector">→</div>`:''}
+                      <div class="o4-wave-card">
+                        <div style="display:flex;justify-content:space-between;align-items:center;">
+                          <span class="mono" style="font-weight:700;font-size:11.5px;">WAVE ${w.n}</span>
+                          <span class="mono" style="font-weight:700;font-size:12px;color:${w.msu>0?'var(--ink)':'var(--live)'};">${w.msu>0?'+'+fmt(w.msu):w.state}</span>
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:4px;">
+                          ${w.m>0?`<span class="loot-inline"><img src="${ICON}/resources/metal-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(w.m)} Metal</span>`:''}
+                          ${w.c>0?`<span class="loot-inline"><img src="${ICON}/resources/crystal-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(w.c)} Crystal</span>`:''}
+                          ${w.d>0?`<span class="loot-inline"><img src="${ICON}/resources/deuterium-icon-medium.jpg" alt="" onerror="this.style.display='none'"/>${fmt(w.d)} Deut</span>`:''}
+                          ${Object.entries(w.ships||{}).map(([s,c]) => `<span class="loot-chip ship"><img src="${shipUrl(s)}" alt="" onerror="this.style.display='none'"/>${c}× ${s}</span>`).join('')}
+                        </div>
+                        <div class="mono o4-wave-foot" style="font-size:10.5px;color:var(--ink-3);">${w.li>0?fmt(w.li)+' Li fuel':'Pending'}</div>
+                      </div>
+                    `).join('') : `<div style="font-size:12px;color:var(--ink-3);">No waves rewarded.</div>`}
+                    ${m.debris>0?`
+                      <div class="o4-connector">+</div>
+                      <div class="o4-wave-card" style="border-color:rgba(125,211,252,0.3);">
+                        <div style="display:flex;justify-content:space-between;"><span class="mono" style="font-weight:700;font-size:11.5px;color:var(--info);">DEBRIS</span><span class="mono" style="font-weight:700;font-size:12px;color:var(--info);">+${fmt(m.debris)}</span></div>
+                        <span class="loot-inline"><img src="${shipUrl('Recycler')}" alt="" onerror="this.style.display='none'"/>Recycler Harvest</span>
+                        <div class="mono o4-wave-foot" style="font-size:10.5px;color:var(--ink-3);">Bonus MSU</div>
+                      </div>`:''}
+                  </div>
+                  ${m.battles.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);">
+                    ${m.battles.map(b => `<div class="loot-chip ${b.lost>0?'loss':''}">
+                      <strong>${b.outcome}</strong><span>${b.vs}</span>·<span>+${fmt(b.enemy)} killed</span>·<span>${b.lost>0?'-'+fmt(b.lost)+' lost':'0 lost'}</span>
+                    </div>`).join('')}
+                  </div>` : ''}
+                </div>` : ''}
+            </article>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+/* ==================== OPTION 5: ANALYST WORKBENCH ==================== */
+function renderOption5(list) {
+  const maxNet = Math.max(1, ...list.map(m => Math.abs(m.net)));
+  const maxLi = Math.max(1, ...list.map(m => m.lithium));
+  return `
+    <div class="ledger-shell">
+      ${renderToolbar('Analyst Workbench', list, `<span class="mono" style="font-size:11px;color:var(--ink-3);">Check rows to compare</span>`)}
+      <div style="overflow-x:auto;">
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th class="c" style="width:36px;"></th>
+              <th class="sortable" data-sort="ts">Mission ${sortIndicator('ts')}</th>
+              <th class="c sortable" data-sort="level">Lv ${sortIndicator('level')}</th>
+              <th class="r sortable" data-sort="ppw">Profit / Wave ${sortIndicator('ppw')}</th>
+              <th class="r sortable" data-sort="net">Net Profit ${sortIndicator('net')}</th>
+              <th class="r sortable" data-sort="lithium">Net Li ${sortIndicator('lithium')}</th>
+              <th class="r sortable" data-sort="yield">Yield ${sortIndicator('yield')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map(m => {
+              const checked = state.o5Selected.includes(m.id);
+              const isOpen = state.openId === m.id;
+              const ppw = m.net / Math.max(1, m.totalWaves);
+              return `
+                <tr class="mrow ${isOpen?'open':''}" data-open="${m.id}">
+                  <td class="c" onclick="event.stopPropagation()">
+                    <input type="checkbox" class="cmp-chk" data-cid="${m.id}" ${checked?'checked':''} aria-label="Compare ${m.name}" style="accent-color:#f4f5f7;cursor:pointer;" />
+                  </td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <span class="chev">${svgIcon('chev', 12)}</span>
+                      <span class="status-dot ${m.status==='live'?'live':(m.net<0?'loss':'done')}"></span>
+                      <div>
+                        <strong style="font-size:12.5px;">${m.name}</strong>
+                        <div class="micro-meta"><span class="mono">${m.coords}</span>·<span>${m.env} ${m.cat}</span>·<span>${m.curWave}/${m.totalWaves}W</span></div>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="c mono" style="color:var(--ink-2);">${m.level}</td>
+                  <td class="r mono" style="color:var(--ink-2);">${ppw===0?'—':(ppw>0?'+':'')+fmt(ppw)}</td>
+                  <td class="r">
+                    <div class="mag-cell">
+                      <span class="mono" style="font-weight:700;color:${m.net>0?'var(--pos)':m.net<0?'var(--neg)':'var(--ink-3)'};">${m.net===0?'—':(m.net>0?'+':'')+fmt(m.net)}</span>
+                      <span class="mag-bar"><i style="width:${(Math.abs(m.net)/maxNet*100).toFixed(1)}%;background:${m.net>=0?'var(--pos)':'var(--neg)'};"></i></span>
+                    </div>
+                  </td>
+                  <td class="r">
+                    <div class="mag-cell">
+                      <span class="mono" style="color:var(--ink-2);">${m.lithium>0?fmt(Math.max(0,m.lithium-m.cashback)):'—'}</span>
+                      <span class="mag-bar"><i style="width:${(m.lithium/maxLi*100).toFixed(1)}%;background:var(--info);"></i></span>
+                    </div>
+                  </td>
+                  <td class="r mono" style="font-weight:700;color:${m.yield>=ESTAR?'var(--pos)':'var(--ink-2)'};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</td>
+                </tr>
+                ${isOpen ? `
+                  <tr><td colspan="7" style="padding:0;border-bottom:none;">
+                    <div class="o1-tear" style="grid-template-columns:300px minmax(0,1fr);">
+                      <div class="o1-zone">
+                        <div class="zone-kicker"><span>Profit Waterfall</span><span>MSU</span></div>
+                        ${renderWaterfallSvg(m)}
+                      </div>
+                      <div class="o1-zone">
+                        <div class="zone-kicker"><span>Unified Accounting Table</span><span>All Rows Sum Exact</span></div>
+                        <table class="wave-grid-tbl">
+                          <thead><tr><th>Line Item</th><th>Metal</th><th>Crystal</th><th>Deut</th><th>MSU</th><th>Li</th></tr></thead>
+                          <tbody>
+                            ${m.waves.map(w => `<tr>
+                              <td class="mono">Wave ${w.n}</td>
+                              <td class="mono">${w.m?fmt(w.m):'—'}</td>
+                              <td class="mono">${w.c?fmt(w.c):'—'}</td>
+                              <td class="mono">${w.d?fmt(w.d):'—'}</td>
+                              <td class="mono" style="font-weight:700;">+${fmt(w.msu)}</td>
+                              <td class="mono" style="color:var(--ink-3);">${w.li?fmt(w.li):'—'}</td>
+                            </tr>`).join('')}
+                            ${m.debris>0?`<tr><td class="mono" style="color:var(--info);">Debris Harvest</td><td>—</td><td>—</td><td>—</td><td class="mono" style="color:var(--info);font-weight:700;">+${fmt(m.debris)}</td><td>—</td></tr>`:''}
+                            ${m.losses>0?`<tr><td class="mono" style="color:var(--neg);">Fleet Casualties</td><td>—</td><td>—</td><td>—</td><td class="mono" style="color:var(--neg);font-weight:700;">-${fmt(m.losses)}</td><td>—</td></tr>`:''}
+                            <tr style="border-top:1px solid var(--line-strong);font-weight:800;">
+                              <td class="mono">TOTAL</td>
+                              <td class="mono">${m.totM?fmt(m.totM):'—'}</td>
+                              <td class="mono">${m.totC?fmt(m.totC):'—'}</td>
+                              <td class="mono">${m.totD?fmt(m.totD):'—'}</td>
+                              <td class="mono" style="color:${m.net>=0?'var(--pos)':'var(--neg)'};">${m.net>=0?'+':''}${fmt(m.net)}</td>
+                              <td class="mono">${m.lithium?fmt(Math.max(0,m.lithium-m.cashback)):'—'}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </td></tr>` : ''}`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+/* ==================== OPTION 6: GRADE GRID & PEEK SHEET ==================== */
+function renderOption6(list) {
+  const viewToggle = `
+    <div class="seg">
+      <button type="button" class="${state.o6View==='cards'?'active':''}" data-o6view="cards" title="Card Grid">${svgIcon('grid', 13)}</button>
+      <button type="button" class="${state.o6View==='table'?'active':''}" data-o6view="table" title="Minimal Table">${svgIcon('list', 13)}</button>
+    </div>`;
+
+  const body = state.o6View === 'cards' ? `
+    <div class="o6-cards">
+      ${list.map(m => {
+        const gr = gradeOf(m);
+        const isAct = state.o6PeekId === m.id;
+        return `
+          <div class="o6-card ${isAct?'active':''}" data-peek="${m.id}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="status-dot ${m.status==='live'?'live':(m.net<0?'loss':'done')}"></span>
+                  <strong style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${m.name}</strong>
+                </div>
+                <div class="micro-meta"><span class="mono">${m.coords}</span>·<span>Lv ${m.level}</span>·<span>${m.env} ${m.cat}</span></div>
+              </div>
+              <div class="grade-badge grade-${gr.g}" title="Mission Grade: ${gr.label}">${gr.g}</div>
+            </div>
+
+            ${lootCompositionBar(m, 100).replace('width:100px', 'width:100%')}
+
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;">
+              <div>
+                <div style="font-size:10.5px;color:var(--ink-3);text-transform:uppercase;font-weight:700;">Net Profit</div>
+                <div class="mono" style="font-size:18px;font-weight:800;color:${m.net>0?'var(--pos)':m.net<0?'var(--neg)':'var(--ink-3)'};">${m.net===0?'Live':(m.net>0?'+':'')+fmt(m.net)}</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-size:10.5px;color:var(--ink-3);text-transform:uppercase;font-weight:700;">Yield</div>
+                <div class="mono" style="font-size:15px;font-weight:700;color:${m.yield>=ESTAR?'var(--ink)':'var(--ink-2)'};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</div>
+              </div>
+            </div>
+          </div>`;
+      }).join('')}
+    </div>` : `
+    <div style="overflow-x:auto;">
+      <table class="clean-table">
+        <thead><tr><th class="c" style="width:52px;">Grade</th><th>Mission</th><th class="c">Waves</th><th class="r">Net Profit</th><th class="r">Net Li</th><th class="r">Yield</th></tr></thead>
+        <tbody>
+          ${list.map(m => {
+            const gr = gradeOf(m);
+            return `<tr class="mrow ${state.o6PeekId===m.id?'open':''}" data-peek="${m.id}">
+              <td class="c"><div class="grade-badge grade-${gr.g}" style="margin:0 auto;">${gr.g}</div></td>
+              <td><strong>${m.name}</strong><div class="micro-meta"><span class="mono">${m.coords}</span>·<span>Lv ${m.level}</span>·<span>${m.env} ${m.cat}</span></div></td>
+              <td class="c mono" style="color:var(--ink-2);">${m.curWave}/${m.totalWaves}</td>
+              <td class="r mono" style="font-weight:700;color:${m.net>0?'var(--pos)':m.net<0?'var(--neg)':'var(--ink-3)'};">${m.net===0?'—':(m.net>0?'+':'')+fmt(m.net)}</td>
+              <td class="r mono" style="color:var(--ink-2);">${m.lithium?fmt(Math.max(0,m.lithium-m.cashback)):'—'}</td>
+              <td class="r mono" style="font-weight:700;">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  return `<div class="ledger-shell">${renderToolbar('Graded Mission Overview', list, viewToggle)}${body}</div>`;
+}
+
+/* ==================== FLOATING OVERLAYS (DOCK & PEEK) ==================== */
+function renderOverlays() {
+  const wrapEl = document.querySelector('.wrap');
+  if (wrapEl) {
+    wrapEl.classList.toggle('dock-pad', state.opt === 'analyst' && state.o5Selected.length >= 2);
+    wrapEl.classList.toggle('peek-pad', state.opt === 'gallery' && !!state.o6PeekId);
+  }
+
+  const dock = document.getElementById('compareDock');
+  if (state.opt === 'analyst' && state.o5Selected.length >= 2) {
+    const sel = MISSIONS.filter(m => state.o5Selected.includes(m.id));
+    const sumNet = sel.reduce((s, m) => s + m.net, 0);
+    const sumLi = sel.reduce((s, m) => s + Math.max(0, m.lithium - m.cashback), 0);
+    const sumGross = sel.reduce((s, m) => s + m.gross, 0);
+    const sumLoss = sel.reduce((s, m) => s + m.losses, 0);
+    dock.innerHTML = `
+      <span class="mono" style="font-size:12px;font-weight:700;color:var(--ink);">${sel.length} selected</span>
+      <span class="dot-sep">|</span>
+      <span style="font-size:12px;color:var(--ink-2);">Combined Net <strong class="mono" style="color:var(--pos);">+${fmt(sumNet)}</strong></span>
+      <span style="font-size:12px;color:var(--ink-2);">Losses <strong class="mono" style="color:var(--neg);">-${fmt(sumLoss)}</strong></span>
+      <span style="font-size:12px;color:var(--ink-2);">Blended Yield <strong class="mono" style="color:var(--info);">${sumLi>0?(sumGross/sumLi).toFixed(1)+'x':'—'}</strong></span>
+      <button type="button" class="ghost-btn" id="clearCmp">Clear</button>`;
+    dock.classList.add('open');
+    dock.querySelector('#clearCmp').onclick = () => { state.o5Selected = []; renderAll(); };
+  } else {
+    dock.classList.remove('open');
+  }
+
+  const peek = document.getElementById('peekDrawer');
+  if (state.opt === 'gallery' && state.o6PeekId) {
+    const m = MISSIONS.find(x => x.id === state.o6PeekId);
+    if (m) {
+      const gr = gradeOf(m);
+      peek.innerHTML = `
+        <div class="peek-head">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="grade-badge grade-${gr.g}" style="width:36px;height:36px;font-size:15px;">${gr.g}</div>
+            <div>
+              <h3 style="margin:0;font-size:16px;font-weight:700;">${m.name}</h3>
+              <div class="micro-meta"><span class="mono">${m.coords}</span>·<span>Lv ${m.level}</span>·<span>${m.env} ${m.cat}</span></div>
+            </div>
+          </div>
+          <button type="button" class="ghost-btn" id="closePeek" aria-label="Close drawer">${svgIcon('close', 14)}</button>
+        </div>
+        <div class="peek-body scrl">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--line);">
+            <div><div class="zone-kicker">Net Profit</div><div class="mono" style="font-size:22px;font-weight:800;color:${m.net>=0?'var(--pos)':'var(--neg)'};">${m.net===0?'Pending':(m.net>0?'+':'')+fmt(m.net)}</div></div>
+            <div style="text-align:right;"><div class="zone-kicker" style="justify-content:flex-end;">Yield vs E*</div><div class="mono" style="font-size:22px;font-weight:800;color:${m.yield>=ESTAR?'var(--info)':'var(--ink-2)'};">${m.yield>0?m.yield.toFixed(1)+'x':'—'}</div></div>
+          </div>
+
+          <div class="zone-kicker"><span>Loot Composition</span><span>MSU Share</span></div>
+          <div style="margin-bottom:22px;">${renderLootDonut(m)}</div>
+
+          <div class="zone-kicker"><span>Waves (${m.curWave}/${m.totalWaves})</span><span>${m.lithium?fmt(Math.max(0,m.lithium-m.cashback))+' Net Li':''}</span></div>
+          <div style="margin-bottom:22px;">
+            ${m.waves.length ? m.waves.map(w => `
+              <div class="receipt-line">
+                <span class="name"><strong class="mono" style="color:var(--ink);">W${w.n}</strong> ${w.m?fmt(w.m)+' M':''} ${w.c?fmt(w.c)+' C':''} ${w.d?fmt(w.d)+' D':''}</span>
+                <strong class="mono" style="color:var(--ink);">${w.msu>0?'+'+fmt(w.msu):'Pending'}</strong>
+              </div>`).join('') : `<div style="font-size:12px;color:var(--ink-3);">No waves collected.</div>`}
+          </div>
+
+          <div class="zone-kicker"><span>Combat Log</span><span style="color:${m.losses>0?'var(--neg)':'var(--pos)'};">${m.losses>0?'-'+fmt(m.losses):'Flawless'}</span></div>
+          ${m.battles.length ? m.battles.map(b => `
+            <div style="padding:10px 12px;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;margin-bottom:8px;font-size:12px;">
+              <div style="display:flex;justify-content:space-between;"><strong>${b.vs}</strong><span class="mono" style="color:${b.lost>0?'var(--neg)':'var(--pos)'};">${b.lost>0?'-'+fmt(b.lost):'0 lost'}</span></div>
+              <div class="mono" style="font-size:11px;color:var(--info);margin-top:4px;">+${fmt(b.enemy)} killed</div>
+            </div>`).join('') : `<div style="font-size:12px;color:var(--ink-3);">Unarmed delivery run.</div>`}
+        </div>`;
+      peek.classList.add('open');
+      peek.querySelector('#closePeek').onclick = () => { state.o6PeekId = null; renderAll(); };
+      return;
+    }
+  }
+  peek.classList.remove('open');
+}
+
+/* ==================== RENDER & EVENTS ==================== */
+function renderNav() {
+  const nav = document.getElementById('optNav');
+  nav.innerHTML = OPTIONS.map(o => `
+    <button type="button" class="opt-btn ${state.opt===o.id?'active':''}" data-opt="${o.id}">
+      <span>${o.name}</span><span class="opt-key">${o.key}</span>
+    </button>`).join('');
+  const cur = OPTIONS.find(o => o.id === state.opt);
+  document.getElementById('ratTitle').textContent = `${cur.key}. ${cur.name}`;
+  document.getElementById('ratSummary').textContent = cur.summary;
+  document.getElementById('ratBullets').innerHTML = cur.bullets.map(b => `<li>${b}</li>`).join('');
+}
+
+function renderAll() {
+  renderNav();
+  const list = getFiltered();
+  const mount = document.getElementById('ledgerMount');
+  if (state.opt === 'editorial') mount.innerHTML = renderOption1(list);
+  else if (state.opt === 'bullet') mount.innerHTML = renderOption2(list);
+  else if (state.opt === 'split') mount.innerHTML = renderOption3(list);
+  else if (state.opt === 'swimlane') mount.innerHTML = renderOption4(list);
+  else if (state.opt === 'analyst') mount.innerHTML = renderOption5(list);
+  else mount.innerHTML = renderOption6(list);
+
+  // Bind toolbar & rows
+  mount.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { state.cat = b.dataset.cat; state.page = 1; renderAll(); });
+  mount.querySelectorAll('[data-env]').forEach(b => b.onclick = () => { state.env = b.dataset.env; state.page = 1; renderAll(); });
+  const est = mount.querySelector('#toggleEStar');
+  if (est) est.onclick = () => { state.onlyEStar = !state.onlyEStar; state.page = 1; renderAll(); };
+  const clr = mount.querySelector('#clearFilters');
+  if (clr) clr.onclick = () => { state.cat='all'; state.env='all'; state.status='all'; state.onlyEStar=false; state.search=''; state.page = 1; renderAll(); };
+
+  const srch = mount.querySelector('#qSearch');
+  if (srch) srch.oninput = e => {
+    const p = e.target.selectionStart; state.search = e.target.value; state.page = 1; renderAll();
+    const n = document.getElementById('qSearch'); if (n) { n.focus(); n.setSelectionRange(p, p); }
+  };
+
+  mount.querySelectorAll('[data-psize]').forEach(b => b.onclick = () => {
+    state.pageSize = Number(b.dataset.psize);
+    state.page = 1;
+    renderAll();
+  });
+  mount.querySelectorAll('[data-page]').forEach(b => b.onclick = () => {
+    if (b.disabled) return;
+    state.page = Number(b.dataset.page);
+    renderAll();
+  });
+
+  mount.querySelectorAll('[data-sort]').forEach(th => th.onclick = () => {
+    const k = th.dataset.sort;
+    if (state.sortKey === k) state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+    else { state.sortKey = k; state.sortDir = 'desc'; }
+    renderAll();
+  });
+
+  mount.querySelectorAll('[data-open]').forEach(el => el.onclick = () => {
+    const id = el.dataset.open; state.openId = state.openId === id ? null : id; renderAll();
+  });
+  mount.querySelectorAll('[data-o2tab]').forEach(b => b.onclick = e => { e.stopPropagation(); state.o2Tab = b.dataset.o2tab; renderAll(); });
+  mount.querySelectorAll('[data-o3]').forEach(el => el.onclick = () => { state.o3Id = el.dataset.o3; renderAll(); });
+  mount.querySelectorAll('.cmp-chk').forEach(chk => chk.onchange = () => {
+    const id = chk.dataset.cid;
+    if (chk.checked && !state.o5Selected.includes(id)) state.o5Selected.push(id);
+    if (!chk.checked) state.o5Selected = state.o5Selected.filter(x => x !== id);
+    renderOverlays();
+  });
+  mount.querySelectorAll('[data-o6view]').forEach(b => b.onclick = () => { state.o6View = b.dataset.o6view; renderAll(); });
+  mount.querySelectorAll('[data-peek]').forEach(el => el.onclick = () => { state.o6PeekId = el.dataset.peek; renderAll(); });
+
+  // Multi-ship inline tray toggle
+  mount.querySelectorAll('[data-shipkey]').forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    const k = btn.dataset.shipkey;
+    state.expandedShipWaves[k] = !state.expandedShipWaves[k];
+    renderAll();
+  });
+
+  // Hover tooltips for multi-ship cells and aligned combat cells
+  const tip = document.getElementById('labTip');
+  mount.querySelectorAll('.ship-hover').forEach(el => {
+    el.onmousemove = e => {
+      const entries = JSON.parse(decodeURIComponent(el.dataset.ships));
+      if (!entries.length) return;
+      tip.innerHTML = `<div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--ink-3);letter-spacing:0.06em;margin-bottom:7px;">${el.dataset.wave} · ${entries.length} Ship Type${entries.length>1?'s':''}</div>
+        <div style="display:flex;flex-direction:column;gap:4px;">
+          ${entries.map(([sn, sc]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);"><img src="${shipUrl(sn)}" alt="" onerror="this.style.display='none'" style="width:15px;height:15px;border-radius:3px;object-fit:cover;"/>${sn}</span>
+            <strong class="mono" style="color:var(--ships);">${sc.toLocaleString()}</strong>
+          </div>`).join('')}
+        </div>`;
+      tip.style.display = 'block';
+      tip.style.left = Math.min(window.innerWidth - 270, e.clientX + 14) + 'px';
+      tip.style.top = Math.max(60, Math.min(window.innerHeight - 240, e.clientY - 10)) + 'px';
+    };
+    el.onmouseleave = () => { tip.style.display = 'none'; };
+  });
+
+  mount.querySelectorAll('.combat-hover').forEach(el => {
+    el.onmousemove = e => {
+      const b = JSON.parse(decodeURIComponent(el.dataset.combat));
+      const lostEntries = Object.entries(b.lostShips || {});
+      const isDefeat = b.outcome === 'DEFEAT';
+      const statusLabel = isDefeat ? 'Defeat' : 'Victory';
+      const statusColor = isDefeat ? 'var(--neg)' : 'var(--pos)';
+      const rightLabel = isDefeat || b.lost > 0 ? `-${fmt(b.lost)} Losses` : 'Flawless';
+      const rightColor = isDefeat ? 'var(--neg)' : (b.lost > 0 ? 'var(--live)' : 'var(--pos)');
+      tip.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:7px;padding-bottom:6px;border-bottom:1px solid var(--line);">
+          <strong style="color:${statusColor};">${statusLabel}</strong>
+          <span class="mono" style="color:${rightColor};font-weight:700;">${rightLabel}</span>
+        </div>
+        <div style="font-weight:700;margin-bottom:6px;">${b.missionName || b.vs}</div>
+        <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--ink-2);">Enemy killed</span><strong style="color:var(--info);">${fmt(b.enemy)} MSU</strong></div>
+        <div class="mono" style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:${lostEntries.length?'7px':'0'};"><span style="color:var(--ink-2);">Ships lost</span><strong style="color:${isDefeat?'var(--neg)':(b.lost>0?'var(--live)':'var(--pos)')};">${b.lost>0?'-'+fmt(b.lost)+' MSU':'0 MSU'}</strong></div>
+        ${lostEntries.length ? `<div style="border-top:1px solid var(--line);padding-top:6px;display:flex;flex-direction:column;gap:4px;">
+          ${lostEntries.map(([sn, sc]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);"><img src="${shipUrl(sn)}" alt="" onerror="this.style.display='none'" style="width:14px;height:14px;border-radius:3px;object-fit:cover;"/>${sn}</span>
+            <strong class="mono" style="color:var(--neg);">-${sc.toLocaleString()}</strong>
+          </div>`).join('')}
+        </div>` : ''}`;
+      tip.style.display = 'block';
+      tip.style.left = Math.min(window.innerWidth - 280, Math.max(12, e.clientX - 240)) + 'px';
+      tip.style.top = Math.max(60, Math.min(window.innerHeight - 200, e.clientY + 14)) + 'px';
+    };
+    el.onmouseleave = () => { tip.style.display = 'none'; };
+  });
+
+  renderOverlays();
+}
+
+document.getElementById('optNav').onclick = e => {
+  const b = e.target.closest('[data-opt]'); if (!b) return;
+  state.opt = b.dataset.opt;
+  renderAll();
+  document.getElementById('stage').scrollTop = 0;
+};
+document.getElementById('whyBtn').onclick = () => {
+  state.whyOpen = !state.whyOpen;
+  document.getElementById('rationaleBox').classList.toggle('open', state.whyOpen);
+  document.getElementById('whyBtn').classList.toggle('active', state.whyOpen);
+  document.getElementById('whyBtn').setAttribute('aria-expanded', String(state.whyOpen));
+};
+
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const n = Number(e.key);
+  if (n >= 1 && n <= OPTIONS.length) {
+    state.opt = OPTIONS[n - 1].id;
+    renderAll(); return;
+  }
+  if (state.opt === 'split' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault();
+    const list = getFiltered();
+    const idx = Math.max(0, list.findIndex(m => m.id === state.o3Id));
+    const next = list[e.key === 'ArrowDown' ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1)];
+    if (next) { state.o3Id = next.id; renderAll(); }
+  }
+  if (e.key === 'Escape' && state.o6PeekId) { state.o6PeekId = null; renderAll(); }
+});
+
+renderAll();
+</script>
+</body>
+</html>

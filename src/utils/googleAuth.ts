@@ -1,4 +1,5 @@
 import { fetchExternal } from './networkGuard';
+import { clearLocalVmk } from './cloudSyncCrypto';
 
 export const CLOUD_WORKER_URL = 'https://nexus-sync-worker.nexus-overwatch.workers.dev';
 export const GOOGLE_CLIENT_ID = '827037596104-kfqenf6ediif1p2dc5erta847hdmn5ep.apps.googleusercontent.com';
@@ -19,6 +20,9 @@ export interface GoogleAccount {
   name: string;
   picture: string;
   consentVersion?: string;
+  encryptionVersion?: number;
+  vaultEpoch?: number;
+  wrappedVmk?: string | null;
 }
 
 export interface CloudSessionDevice {
@@ -135,20 +139,36 @@ async function saveStoredCloudAuth(payload: {
   expiresInSec?: number;
   refreshToken: string;
   sessionId: string;
-  user: { userId: string; email: string; name: string; picture: string; consentVersion?: string };
+  user: {
+    userId: string;
+    email: string;
+    name: string;
+    picture: string;
+    consentVersion?: string;
+    encryptionVersion?: number;
+    vaultEpoch?: number;
+    wrappedVmk?: string | null;
+  };
 }): Promise<GoogleAccount> {
   const { browser, deviceLabel } = await detectDeviceInfoAsync();
   const prevStored = await readStoredCloudAuth();
-  if (prevStored?.user?.userId && prevStored.user.userId !== payload.user.userId) {
+  const isSameUser = Boolean(prevStored?.user?.userId && prevStored.user.userId === payload.user.userId);
+  if (prevStored?.user?.userId && !isSameUser) {
     await clearLocalSyncMetadata();
+    await clearLocalVmk(prevStored.user.userId);
   }
+  // Server no longer persists Google email/name/picture in D1, so preserve locally cached profile for the same user
+  const incomingName = payload.user.name && payload.user.name !== 'Nexus Cloud' ? payload.user.name : '';
   const normalizedUser: GoogleAccount = {
     id: payload.user.userId,
     userId: payload.user.userId,
-    email: payload.user.email,
-    name: payload.user.name,
-    picture: payload.user.picture,
+    email: payload.user.email || (isSameUser ? prevStored?.user?.email || '' : ''),
+    name: incomingName || (isSameUser ? prevStored?.user?.name || '' : '') || payload.user.name || 'Nexus Cloud',
+    picture: payload.user.picture || (isSameUser ? prevStored?.user?.picture || '' : ''),
     consentVersion: payload.user.consentVersion || CLOUD_CONSENT_VERSION,
+    encryptionVersion: payload.user.encryptionVersion ?? (isSameUser ? prevStored?.user?.encryptionVersion ?? 0 : 0),
+    vaultEpoch: payload.user.vaultEpoch ?? (isSameUser ? prevStored?.user?.vaultEpoch ?? 1 : 1),
+    wrappedVmk: payload.user.wrappedVmk !== undefined ? payload.user.wrappedVmk : (isSameUser ? prevStored?.user?.wrappedVmk ?? null : null),
   };
 
   // Compute expiry relative to local Date.now() when expiresInSec is provided so client PC clock skew
@@ -178,6 +198,8 @@ async function saveStoredCloudAuth(payload: {
 }
 
 async function clearLocalCloudAuth(resetSyncMetadata = false) {
+  const prev = await readStoredCloudAuth();
+  await clearLocalVmk(prev?.user?.userId);
   if (typeof chrome !== 'undefined' && chrome.storage?.local) {
     await chrome.storage.local.remove([
       CLOUD_AUTH_STORAGE_KEY,
@@ -292,7 +314,10 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
     const { browser, deviceLabel } = await detectDeviceInfoAsync();
     const res = await fetchExternal(`${CLOUD_WORKER_URL}/api/v2/auth/google/exchange`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Nexus-E2ee-Client': '1',
+      },
       body: JSON.stringify({
         mode: 'pkce',
         code,
@@ -335,7 +360,10 @@ export async function completeFallbackSignIn(
     const { browser, deviceLabel } = await detectDeviceInfoAsync();
     const res = await fetchExternal(`${CLOUD_WORKER_URL}/api/v2/auth/google/exchange`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Nexus-E2ee-Client': '1',
+      },
       body: JSON.stringify({
         mode: 'fallback_code',
         loginCode: clean,
@@ -408,7 +436,10 @@ export async function getValidAccessToken(forceRefresh = false): Promise<string 
     try {
       const res = await fetchExternal(`${CLOUD_WORKER_URL}/api/v2/auth/refresh`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Nexus-E2ee-Client': '1',
+        },
         body: JSON.stringify({ refreshToken: current.refreshToken }),
       });
 
@@ -454,14 +485,20 @@ export async function fetchCloudSessionInfo(): Promise<{
   if (!token) return null;
 
   let res = await fetchExternal(`${CLOUD_WORKER_URL}/api/v2/auth/me`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'X-Nexus-E2ee-Client': '1',
+    },
   });
 
   if (res.status === 401) {
     token = await getValidAccessToken(true);
     if (!token) return null;
     res = await fetchExternal(`${CLOUD_WORKER_URL}/api/v2/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-Nexus-E2ee-Client': '1',
+      },
     });
   }
 
@@ -476,29 +513,26 @@ export async function fetchCloudSessionInfo(): Promise<{
 
   const data: any = await res.json();
   const stored = await readStoredCloudAuth();
+  const incomingName = data.user.name && data.user.name !== 'Nexus Cloud' ? data.user.name : '';
+  const updatedUser: GoogleAccount = {
+    id: data.user.userId,
+    userId: data.user.userId,
+    email: data.user.email || stored?.user?.email || '',
+    name: incomingName || stored?.user?.name || data.user.name || 'Nexus Cloud',
+    picture: data.user.picture || stored?.user?.picture || '',
+    consentVersion: data.user.consentVersion,
+    encryptionVersion: data.user.encryptionVersion ?? stored?.user?.encryptionVersion ?? 0,
+    vaultEpoch: data.user.vaultEpoch ?? stored?.user?.vaultEpoch ?? 1,
+    wrappedVmk: data.user.wrappedVmk !== undefined ? data.user.wrappedVmk : (stored?.user?.wrappedVmk ?? null),
+  };
   if (stored && data?.user) {
-    const updatedUser: GoogleAccount = {
-      id: data.user.userId,
-      userId: data.user.userId,
-      email: data.user.email,
-      name: data.user.name,
-      picture: data.user.picture,
-      consentVersion: data.user.consentVersion,
-    };
     await chrome.storage.local.set({
       [CLOUD_AUTH_STORAGE_KEY]: { ...stored, user: updatedUser },
     });
   }
 
   return {
-    user: {
-      id: data.user.userId,
-      userId: data.user.userId,
-      email: data.user.email,
-      name: data.user.name,
-      picture: data.user.picture,
-      consentVersion: data.user.consentVersion,
-    },
+    user: updatedUser,
     currentSessionId: data.currentSessionId,
     sessions: data.sessions || [],
   };

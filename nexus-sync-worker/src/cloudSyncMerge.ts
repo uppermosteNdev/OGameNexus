@@ -302,6 +302,7 @@ export interface SyncAnomalyMission {
   currentWave: number;
   spawnedTimestamp: number;
   despawnTimestamp?: number;
+  waveArrivalTimes?: Record<number, number>;
   totalLithiumBudget: number;
   completionLithiumCost?: number;
   status: 'in_progress' | 'completed' | 'expired' | 'abandoned';
@@ -587,6 +588,21 @@ export function sanitizeAnomalyMission(raw: any, playerId: string, universeId: s
     ? Array.from(new Set<string>(raw.combatReportIds.slice(0, 100).map((x: any) => clampStr(String(x), 64)).filter(Boolean)))
     : [];
 
+  let waveArrivalTimes: Record<number, number> | undefined;
+  if (raw.waveArrivalTimes && typeof raw.waveArrivalTimes === 'object' && !Array.isArray(raw.waveArrivalTimes)) {
+    const cleanArrivals: Record<number, number> = {};
+    for (const [k, v] of Object.entries(raw.waveArrivalTimes).slice(0, 50)) {
+      const waveNum = parseInt(k, 10);
+      const ts = nonNegNum(v, 0);
+      if (waveNum >= 1 && waveNum <= 50 && ts > 0) {
+        cleanArrivals[waveNum] = ts;
+      }
+    }
+    if (Object.keys(cleanArrivals).length > 0) {
+      waveArrivalTimes = cleanArrivals;
+    }
+  }
+
   const out: SyncAnomalyMission = {
     id,
     playerId,
@@ -605,6 +621,7 @@ export function sanitizeAnomalyMission(raw: any, playerId: string, universeId: s
     createdAt: nonNegNum(raw.createdAt, 0),
     updatedAt: nonNegNum(raw.updatedAt, 0),
     waves,
+    ...(waveArrivalTimes ? { waveArrivalTimes } : {}),
     totalClaimedLithium: nonNegNum(raw.totalClaimedLithium, 0),
     totalClaimedMsu: nonNegNum(raw.totalClaimedMsu, 0),
     combatReportIds,
@@ -1098,6 +1115,9 @@ export function mergeAnomalyMission(a: SyncAnomalyMission, b: SyncAnomalyMission
         ? 0
         : Math.min(a.spawnedTimestamp || Infinity, b.spawnedTimestamp || Infinity),
     despawnTimestamp: Math.max(a.despawnTimestamp || 0, b.despawnTimestamp || 0) || undefined,
+    ...(Object.keys({ ...(older.waveArrivalTimes || {}), ...(newer.waveArrivalTimes || {}) }).length > 0
+      ? { waveArrivalTimes: { ...(older.waveArrivalTimes || {}), ...(newer.waveArrivalTimes || {}) } }
+      : {}),
     totalLithiumBudget: Math.max(a.totalLithiumBudget || 0, b.totalLithiumBudget || 0),
     ...(completionLithiumCost ? { completionLithiumCost } : {}),
     status,

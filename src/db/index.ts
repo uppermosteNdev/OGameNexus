@@ -15,6 +15,7 @@ export interface Account {
     avatarUrl?: string;
     serverUrl?: string;
     playerClass?: number; // 1: Collector, 2: Warrior, 3: Discoverer
+    sandboxPlayerClass?: number; // 1: Collector, 2: General, 3: Discoverer (sandbox override)
     allianceClass?: number; // 0: None/Other, 1: Trader, 2: Researcher, 3: Warrior
     hasAnomalies?: boolean; // Whether the universe supports Project Orion / Anomaly update
     hasCommander?: boolean;
@@ -59,6 +60,7 @@ export interface Account {
 
     // Server Data from /api/serverData.xml
     universeSpeed?: number;
+    serverDataUpdatedAt?: number;
     topScore?: number;
     speedFleetPeaceful?: number;
     speedFleetWar?: number;
@@ -71,6 +73,9 @@ export interface Account {
     cargoHyperspaceTechMultiplier?: number;
     researchDurationDivisor?: number;
     explorerBonusIncreasedResearchSpeed?: number;
+    debrisFactor?: number;
+    debrisInDeuterium?: boolean;
+    globalDeuteriumSaveFactor?: number;
 
     lastApiUpdate?: number;
     researches?: { id: number, level: number }[];
@@ -217,6 +222,7 @@ export interface Planet {
         crawlers?: number;
     };
     lifeformId?: number; // 1-4
+    sandboxLifeformId?: number; // 1-4 (sandbox override)
     sandboxSetup?: { slotNumber: number, selectedTechId: number | null, level: number }[];
     lifeformSetup?: { slotNumber: number, selectedTechId: number | null, level: number }[];
     lifeformBuildings?: { id: number, name?: string, level: number }[];
@@ -383,6 +389,7 @@ export interface AnomalyMission {
     currentWave: number;
     spawnedTimestamp: number;
     despawnTimestamp?: number;
+    waveArrivalTimes?: Record<number, number>; // Map of waveNumber -> server-local hit timestamp (seconds)
     totalLithiumBudget: number;
     completionLithiumCost?: number;
     status: 'in_progress' | 'completed' | 'expired' | 'abandoned';
@@ -452,6 +459,13 @@ export interface ScannedAnomalyRecord {
     hasExperience: boolean;
     experienceAmount?: string;
     items?: string;
+    economySpeed?: number;
+    playerClass?: string;
+    generalT18BonusPct?: number;
+    metalBonusPct?: number;
+    crystalBonusPct?: number;
+    deutBonusPct?: number;
+    shipsBonusPct?: number;
 }
 
 export interface OrionScanLog {
@@ -1293,7 +1307,14 @@ export async function saveScannedAnomalyToDB(record: ScannedAnomalyRecord): Prom
                 (existing.shipsMsu || 0) === (cleanedRecord.shipsMsu || 0) &&
                 (existing.originCoords || '') === (cleanedRecord.originCoords || '') &&
                 (existing.playerId || '') === (cleanedRecord.playerId || '') &&
-                (existing.items?.length || 0) === (cleanedRecord.items?.length || 0);
+                (existing.items?.length || 0) === (cleanedRecord.items?.length || 0) &&
+                (existing.economySpeed ?? '') === (cleanedRecord.economySpeed ?? '') &&
+                (existing.playerClass || '') === (cleanedRecord.playerClass || '') &&
+                (existing.generalT18BonusPct ?? '') === (cleanedRecord.generalT18BonusPct ?? '') &&
+                (existing.metalBonusPct ?? '') === (cleanedRecord.metalBonusPct ?? '') &&
+                (existing.crystalBonusPct ?? '') === (cleanedRecord.crystalBonusPct ?? '') &&
+                (existing.deutBonusPct ?? '') === (cleanedRecord.deutBonusPct ?? '') &&
+                (existing.shipsBonusPct ?? '') === (cleanedRecord.shipsBonusPct ?? '');
 
             if (sameCore && Math.abs((existing.scannedAt || 0) - (cleanedRecord.scannedAt || 0)) < 300_000) {
                 return false;
@@ -1511,7 +1532,9 @@ export async function exportScannedAnomaliesAsCsv(universe?: string): Promise<st
         'metal', 'crystal', 'deuterium', 'totalPossibleMsu', 'yieldRatio',
         'hourlyMsu', 'hourlyLithium',
         'isPureResource', 'hasShips', 'shipsText', 'shipsMsu',
-        'hasArtifacts', 'artifactsAmount', 'hasExperience', 'experienceAmount', 'items'
+        'hasArtifacts', 'artifactsAmount', 'hasExperience', 'experienceAmount', 'items',
+        'economySpeed', 'playerClass', 'generalT18BonusPct',
+        'metalBonusPct', 'crystalBonusPct', 'deutBonusPct', 'shipsBonusPct'
     ];
     const rows = list.map(r => {
         const hasDrops = Boolean(
@@ -1565,7 +1588,14 @@ export async function exportScannedAnomaliesAsCsv(universe?: string): Promise<st
             `"${cleanRewardString(r.artifactsAmount).replace(/"/g, '""')}"`,
             r.hasExperience ? 1 : 0,
             `"${cleanRewardString(r.experienceAmount).replace(/"/g, '""')}"`,
-            `"${cleanRewardString(r.items).replace(/"/g, '""')}"`
+            `"${cleanRewardString(r.items).replace(/"/g, '""')}"`,
+            r.economySpeed ?? '',
+            `"${(r.playerClass || '').replace(/"/g, '""')}"`,
+            r.generalT18BonusPct ?? '',
+            r.metalBonusPct ?? '',
+            r.crystalBonusPct ?? '',
+            r.deutBonusPct ?? '',
+            r.shipsBonusPct ?? ''
         ].join(',');
     });
     // Prepend UTF-8 BOM so Microsoft Excel automatically recognizes UTF-8 encoding

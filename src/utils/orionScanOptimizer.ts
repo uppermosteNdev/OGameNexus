@@ -72,6 +72,7 @@ export interface OrionScanCutoffOptions {
   currentMaxLevel?: number;
   outlierCutoff?: number;
   minSampleSize?: number;
+  economySpeed?: number;
 }
 
 export interface OrionScanCutoffResult {
@@ -111,7 +112,7 @@ export interface ConcurrentSlotsEstimate {
   avgLiHoursPerMission: number;
 }
 
-export type MissionVerdictKind = 'strong_take' | 'worth_it' | 'skip' | 'filtered' | 'learning';
+export type MissionVerdictKind = 'strong_take' | 'worth_it' | 'skip' | 'filtered' | 'learning' | 'utility' | 'premium_item';
 
 export interface MissionVerdict {
   kind: MissionVerdictKind;
@@ -201,16 +202,18 @@ function buildNormalizedPool(
   options: OrionScanCutoffOptions
 ): { entries: NormalizedPoolEntry[]; matchingCount: number } {
   const filterMode = options.filterMode || 'all';
-  const outlierCutoff = options.outlierCutoff ?? 150;
+  const ecoSpeed = Math.max(1, Number(options.economySpeed) || 1);
+  const minYieldFloor = 0.05 * ecoSpeed;
+  const outlierCutoff = options.outlierCutoff ?? (15 * ecoSpeed);
   const minSampleSize = options.minSampleSize ?? 30;
 
-  // Filter to structurally valid records (sanity floor >= 0.5x & cap <= outlierCutoff)
+  // Filter to structurally valid records (eco-scaled sanity floor & outlier cap)
   const valid = records.filter((r) => {
     const li = Number(r.lithiumCost) || 0;
     const msu = Number(r.totalPossibleMsu) || 0;
     if (li <= 0 || msu <= 0) return false;
     const y = msu / li;
-    return isFinite(y) && y >= 0.5 && y <= outlierCutoff;
+    return isFinite(y) && y >= minYieldFloor && y <= outlierCutoff;
   });
 
   if (valid.length === 0) return { entries: [], matchingCount: 0 };
@@ -433,32 +436,68 @@ export function classifyMissionVerdict(
   yieldRatio: number,
   matchesFilter: boolean,
   cutoffResult: OrionScanCutoffResult | null,
-  fallbackPastYield: number = 0
+  fallbackPastYield: number = 0,
+  flags?: { hasPremiumItem?: boolean; isUtility?: boolean }
 ): MissionVerdict {
   const sampleSize = cutoffResult?.sampleSize || 0;
   const minSampleSize = cutoffResult?.minSampleSize || 30;
+  const useFallback = !cutoffResult?.ready;
+  const cutoff = useFallback ? fallbackPastYield : cutoffResult!.eStar;
+
+  if (flags?.hasPremiumItem) {
+    return {
+      kind: 'premium_item',
+      label: 'PREMIUM ITEM',
+      cutoffUsed: cutoff,
+      isFallbackCutoff: useFallback,
+      deltaPct: cutoff > 0 && yieldRatio > 0 ? ((yieldRatio / cutoff) - 1) * 100 : null,
+      sampleSize,
+      minSampleSize,
+    };
+  }
 
   if (!matchesFilter) {
     return {
       kind: 'filtered',
       label: 'FILTERED',
-      cutoffUsed: cutoffResult?.ready ? cutoffResult.eStar : fallbackPastYield,
-      isFallbackCutoff: !cutoffResult?.ready,
+      cutoffUsed: cutoff,
+      isFallbackCutoff: useFallback,
       deltaPct: null,
       sampleSize,
       minSampleSize,
     };
   }
 
-  const useFallback = !cutoffResult?.ready;
-  const cutoff = useFallback ? fallbackPastYield : cutoffResult!.eStar;
+  if (flags?.isUtility && (!yieldRatio || yieldRatio <= 0)) {
+    return {
+      kind: 'utility',
+      label: 'UTILITY',
+      cutoffUsed: cutoff,
+      isFallbackCutoff: useFallback,
+      deltaPct: null,
+      sampleSize,
+      minSampleSize,
+    };
+  }
 
-  if (!cutoff || cutoff <= 0 || !yieldRatio || yieldRatio <= 0) {
+  if (!cutoff || cutoff <= 0) {
     return {
       kind: 'learning',
       label: `LEARNING (${sampleSize}/${minSampleSize})`,
       cutoffUsed: 0,
       isFallbackCutoff: true,
+      deltaPct: null,
+      sampleSize,
+      minSampleSize,
+    };
+  }
+
+  if (!yieldRatio || yieldRatio <= 0) {
+    return {
+      kind: 'utility',
+      label: 'UTILITY',
+      cutoffUsed: cutoff,
+      isFallbackCutoff: useFallback,
       deltaPct: null,
       sampleSize,
       minSampleSize,
@@ -508,8 +547,12 @@ export function classifyMissionVerdict(
 export function aggregateNormalizedMissionTypes(
   records: ScannedPoolItem[],
   minTrustedCount: number = 5,
-  outlierCutoff: number = 150
+  outlierCutoff?: number,
+  economySpeed: number = 1
 ): NormalizedMissionTypeStat[] {
+  const ecoSpeed = Math.max(1, Number(economySpeed) || 1);
+  const minYieldFloor = 0.05 * ecoSpeed;
+  const maxYieldCap = outlierCutoff ?? (15 * ecoSpeed);
   const byName = new Map<
     string,
     {
@@ -529,7 +572,7 @@ export function aggregateNormalizedMissionTypes(
     const msu = Number(r.totalPossibleMsu) || 0;
     if (!name || li <= 0 || msu <= 0) continue;
     const y = msu / li;
-    if (!isFinite(y) || y < 0.5 || y > outlierCutoff) continue;
+    if (!isFinite(y) || y < minYieldFloor || y > maxYieldCap) continue;
 
     const waves = Math.max(1, Number(r.waves) || 1);
     const wf = getWaveScalingFactor(waves);

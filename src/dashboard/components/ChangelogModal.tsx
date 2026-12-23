@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, ShieldCheck, Database, ArrowRight, Ship, Dna, Activity, Eye, Zap, LayoutGrid, Orbit, Calculator, Clock, SlidersHorizontal, Radio, Users, Bell, TrendingUp, ChevronDown, Check, Globe, ShoppingCart, RefreshCw, NotebookPen } from 'lucide-react';
+import { Sparkles, ShieldCheck, Lock, Database, ArrowRight, Ship, Dna, Activity, Eye, Zap, LayoutGrid, Orbit, Calculator, Clock, SlidersHorizontal, Radio, Users, Bell, TrendingUp, ChevronDown, Check, Globe, ShoppingCart, RefreshCw, NotebookPen } from 'lucide-react';
 import { useTranslation, FlagIcon, SUPPORTED_LANGUAGES, SupportedLanguage } from '../../i18n';
 
 interface ChangelogModalProps {
@@ -29,29 +29,34 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
 
     const changes = [
         {
-            icon: <RefreshCw size={22} color="#00f2ff" />,
-            title: t('changelog.features.v135CloudSyncTitle', "Nexus Cloud Sync (Multi-Device)"),
-            desc: t('changelog.features.v135CloudSyncDesc', "Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and pick which accounts to sync — completely free and opt-in.")
+            icon: <Lock size={22} color="#00f2ff" />,
+            title: t('changelog.features.v136CloudE2eeTitle', "Cloud Sync Security & Improvements"),
+            desc: t('changelog.features.v136CloudE2eeDesc', "Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.")
         },
         {
             icon: <Orbit size={22} color="#a855f7" />,
-            title: t('changelog.features.v135OrionCashbackHoldTitle', "Orion Lithium Cashback & Smart Hold Time"),
-            desc: t('changelog.features.v135OrionCashbackHoldDesc', "Lithium cashback rewards from claiming anomaly waves are now tracked automatically. Sending a fleet from the Orion Combat Simulator also picks the right holding time for you based on your ship speed and selected waves.")
+            title: t('changelog.features.v136AnomaliesSimTitle', "Anomalies & Orion Combat Simulator Redesign"),
+            desc: t('changelog.features.v136AnomaliesSimDesc', "Both the Anomalies page and Orion Combat Simulator got a fresh redesign. The combat sim now calculates deuterium fuel cost too, and wrong holding times are fixed for both Combat and Delivery anomalies.")
         },
         {
-            icon: <LayoutGrid size={22} color="#38bdf8" />,
-            title: t('changelog.features.v135TerminalAtAGlanceTitle', "Nexus Terminal & At-A-Glance Improvements"),
-            desc: t('changelog.features.v135TerminalAtAGlanceDesc', "Polished the Nexus Terminal and At-A-Glance views, fixed stacked Expedition Slot booster icons (+1/+2/+3), and separated Resource MSU from Ships MSU in the Anomalies dashboard.")
+            icon: <Calculator size={22} color="#38bdf8" />,
+            title: t('changelog.features.v136OrionCalcTitle', "Orion Scanner, Wave Timing & Math"),
+            desc: t('changelog.features.v136OrionCalcDesc', "Made it clearer how Eco speed affects the Orion Scanner, tightened up Orion calculations, and cleaned up wave chronology so mission timelines are easier to read.")
         },
         {
-            icon: <SlidersHorizontal size={22} color="#f59e0b" />,
-            title: t('changelog.features.v135OverseerFixesTitle', "Overseer Crawlers & Import/Export Fixes"),
-            desc: t('changelog.features.v135OverseerFixesDesc', "Fixed crawler and solar satellite tracking, repaired Overseer Import/Export issues, and made officer expiry detection work reliably across all OGame languages.")
+            icon: <Dna size={22} color="#f59e0b" />,
+            title: t('changelog.features.v136LfSandboxTitle', "Editable Lifeform Sandbox"),
+            desc: t('changelog.features.v136LfSandboxDesc', "You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test different setups freely.")
+        },
+        {
+            icon: <LayoutGrid size={22} color="#22d3ee" />,
+            title: t('changelog.features.v136SidebarNavTitle', "Hideable Sidebar & Dashboard QoL"),
+            desc: t('changelog.features.v136SidebarNavDesc', "Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.")
         },
         {
             icon: <ShieldCheck size={22} color="#10b981" />,
-            title: t('changelog.features.v135CommunityFixesTitle', "Community-Reported Bugfixes"),
-            desc: t('changelog.features.v135CommunityFixesDesc', "Fixed enemy attacks inflating Delivery anomaly cargo estimates, repaired local JSON backup restores so they merge cleanly instead of failing, and fixed sidebar hover jitter in Low Animation mode.")
+            title: t('changelog.features.v136BugfixesTitle', "Planet & Multi-Account Fixes"),
+            desc: t('changelog.features.v136BugfixesDesc', "Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.")
         }
     ];
 
@@ -155,7 +160,7 @@ const ChangelogModal: React.FC<ChangelogModalProps> = ({ onAcknowledge, onDismis
                                     letterSpacing: '1px',
                                     display: 'inline-block'
                                 }}>
-                                    {t('changelog.versionBadge', 'v1.3.5')}
+                                    {t('changelog.versionBadge', 'v1.3.6')}
                                 </span>
                             </div>
                             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', letterSpacing: '0.5px', marginTop: '2px' }}>

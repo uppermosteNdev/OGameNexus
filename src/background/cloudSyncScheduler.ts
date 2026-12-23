@@ -12,6 +12,7 @@ import {
   accountSyncKey,
   fetchCloudSyncStatus,
   getCloudSyncConfig,
+  isE2eeVaultUnlocked,
   pullAccountChanges,
   pushAccountData,
   syncAllOptedInAccounts,
@@ -54,6 +55,13 @@ type DirtyQueueMap = Record<string, DirtyQueueEntry>;
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let isFlushingOrPulling = false;
+let dirtyQueueChain: Promise<unknown> = Promise.resolve();
+
+function withDirtyQueueLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = dirtyQueueChain.then(fn, fn);
+  dirtyQueueChain = next.catch(() => {});
+  return next;
+}
 
 async function readDirtyQueue(): Promise<DirtyQueueMap> {
   if (typeof chrome === 'undefined' || !chrome.storage?.local) return {};
@@ -116,6 +124,7 @@ export async function markCloudSyncDirty(params: {
   orionTimestamps?: number[];
   full?: boolean;
   includeAnomaliesExtras?: boolean;
+  skipSchedule?: boolean;
 }): Promise<void> {
   try {
     const cleanUni = cleanUniverseIdStrict(params.universe);
@@ -172,88 +181,94 @@ export async function markCloudSyncDirty(params: {
       return;
     }
 
-    const queue = await readDirtyQueue();
-    const cur: DirtyQueueEntry = queue[key] || {
-      universeId: cleanUni,
-      playerId: pid,
-      expeditionIds: [],
-      discoveryIds: [],
-      missionIds: [],
-      scannedAnomalyIds: [],
-      orionScanTimestamps: [],
-      combatIds: [],
-      debrisKeys: [],
-      dirtyGen: 0,
-      nextRetryAt: 0,
-      retryCount: 0,
-    };
-    if (!Array.isArray(cur.scannedAnomalyIds)) cur.scannedAnomalyIds = [];
-    if (!Array.isArray(cur.orionScanTimestamps)) cur.orionScanTimestamps = [];
-    if (!Array.isArray(cur.combatIds)) cur.combatIds = [];
-    if (!Array.isArray(cur.debrisKeys)) cur.debrisKeys = [];
+    let hasActivePause = false;
+    let pauseRemainingMs = 0;
+    await withDirtyQueueLock(async () => {
+      const queue = await readDirtyQueue();
+      const cur: DirtyQueueEntry = queue[key] || {
+        universeId: cleanUni,
+        playerId: pid,
+        expeditionIds: [],
+        discoveryIds: [],
+        missionIds: [],
+        scannedAnomalyIds: [],
+        orionScanTimestamps: [],
+        combatIds: [],
+        debrisKeys: [],
+        dirtyGen: 0,
+        nextRetryAt: 0,
+        retryCount: 0,
+      };
+      if (!Array.isArray(cur.scannedAnomalyIds)) cur.scannedAnomalyIds = [];
+      if (!Array.isArray(cur.orionScanTimestamps)) cur.orionScanTimestamps = [];
+      if (!Array.isArray(cur.combatIds)) cur.combatIds = [];
+      if (!Array.isArray(cur.debrisKeys)) cur.debrisKeys = [];
 
-    const incomingIds = (params.ids || []).map((x) => String(x).trim()).filter(Boolean);
-    const incomingScanned = (params.scannedIds || []).map((x) => String(x).trim()).filter(Boolean);
-    const incomingOrion = (params.orionTimestamps || []).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0);
+      const incomingIds = (params.ids || []).map((x) => String(x).trim()).filter(Boolean);
+      const incomingScanned = (params.scannedIds || []).map((x) => String(x).trim()).filter(Boolean);
+      const incomingOrion = (params.orionTimestamps || []).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0);
 
-    if (params.category === 'expeditions') {
-      if (params.full) {
-        cur.fullExpeditions = true;
-      } else if (incomingIds.length > 0 && !cur.fullExpeditions) {
-        cur.expeditionIds = Array.from(new Set([...cur.expeditionIds, ...incomingIds])).slice(-2000);
+      if (params.category === 'expeditions') {
+        if (params.full) {
+          cur.fullExpeditions = true;
+        } else if (incomingIds.length > 0 && !cur.fullExpeditions) {
+          cur.expeditionIds = Array.from(new Set([...cur.expeditionIds, ...incomingIds])).slice(-2000);
+        }
+      } else if (params.category === 'discoveries') {
+        if (params.full) {
+          cur.fullDiscoveries = true;
+        } else if (incomingIds.length > 0 && !cur.fullDiscoveries) {
+          cur.discoveryIds = Array.from(new Set([...cur.discoveryIds, ...incomingIds])).slice(-2000);
+        }
+      } else if (params.category === 'anomalies') {
+        if (params.full) {
+          cur.fullAnomalies = true;
+        } else {
+          if (incomingIds.length > 0 && !cur.fullAnomalies) {
+            cur.missionIds = Array.from(new Set([...cur.missionIds, ...incomingIds])).slice(-1000);
+          }
+          if (incomingScanned.length > 0 && !cur.fullAnomalies) {
+            cur.scannedAnomalyIds = Array.from(new Set([...cur.scannedAnomalyIds, ...incomingScanned])).slice(-5000);
+          }
+          if (incomingOrion.length > 0 && !cur.fullAnomalies) {
+            cur.orionScanTimestamps = Array.from(new Set([...cur.orionScanTimestamps, ...incomingOrion])).slice(-5000);
+          }
+        }
+        if (params.includeAnomaliesExtras) {
+          cur.includeAnomaliesExtras = true;
+        }
+      } else if (params.category === 'combats') {
+        if (params.full) {
+          cur.fullCombats = true;
+        } else if (incomingIds.length > 0 && !cur.fullCombats) {
+          cur.combatIds = Array.from(new Set([...cur.combatIds, ...incomingIds])).slice(-2000);
+        }
+      } else if (params.category === 'debris') {
+        if (params.full) {
+          cur.fullDebris = true;
+        } else if (incomingIds.length > 0 && !cur.fullDebris) {
+          cur.debrisKeys = Array.from(new Set([...cur.debrisKeys, ...incomingIds])).slice(-3000);
+        }
       }
-    } else if (params.category === 'discoveries') {
-      if (params.full) {
-        cur.fullDiscoveries = true;
-      } else if (incomingIds.length > 0 && !cur.fullDiscoveries) {
-        cur.discoveryIds = Array.from(new Set([...cur.discoveryIds, ...incomingIds])).slice(-2000);
-      }
-    } else if (params.category === 'anomalies') {
-      if (params.full) {
-        cur.fullAnomalies = true;
+
+      const now = Date.now();
+      cur.dirtyGen = (cur.dirtyGen || 0) + 1;
+      // Preserve active backoffs / hard quota pauses so new game events don't trigger failing loops
+      hasActivePause = Boolean(cur.nextRetryAt && cur.nextRetryAt > now);
+      if (!hasActivePause) {
+        cur.nextRetryAt = 0;
       } else {
-        if (incomingIds.length > 0 && !cur.fullAnomalies) {
-          cur.missionIds = Array.from(new Set([...cur.missionIds, ...incomingIds])).slice(-1000);
-        }
-        if (incomingScanned.length > 0 && !cur.fullAnomalies) {
-          cur.scannedAnomalyIds = Array.from(new Set([...cur.scannedAnomalyIds, ...incomingScanned])).slice(-5000);
-        }
-        if (incomingOrion.length > 0 && !cur.fullAnomalies) {
-          cur.orionScanTimestamps = Array.from(new Set([...cur.orionScanTimestamps, ...incomingOrion])).slice(-5000);
-        }
+        pauseRemainingMs = cur.nextRetryAt - now;
       }
-      if (params.includeAnomaliesExtras) {
-        cur.includeAnomaliesExtras = true;
-      }
-    } else if (params.category === 'combats') {
-      if (params.full) {
-        cur.fullCombats = true;
-      } else if (incomingIds.length > 0 && !cur.fullCombats) {
-        cur.combatIds = Array.from(new Set([...cur.combatIds, ...incomingIds])).slice(-2000);
-      }
-    } else if (params.category === 'debris') {
-      if (params.full) {
-        cur.fullDebris = true;
-      } else if (incomingIds.length > 0 && !cur.fullDebris) {
-        cur.debrisKeys = Array.from(new Set([...cur.debrisKeys, ...incomingIds])).slice(-3000);
-      }
-    }
+      queue[key] = cur;
+      await writeDirtyQueue(queue);
+    });
 
-    const now = Date.now();
-    cur.dirtyGen = (cur.dirtyGen || 0) + 1;
-    // Preserve active backoffs / hard quota pauses so new game events don't trigger failing loops
-    const hasActivePause = Boolean(cur.nextRetryAt && cur.nextRetryAt > now);
-    if (!hasActivePause) {
-      cur.nextRetryAt = 0;
-    }
-    queue[key] = cur;
-    await writeDirtyQueue(queue);
-
-    if (cfg.mode === 'auto') {
+    if (cfg.mode === 'auto' && !params.skipSchedule) {
       if (!hasActivePause) {
         scheduleTrailingFlush(withJitter(DEBOUNCE_MS));
-      } else if (cur.nextRetryAt - now <= 60_000) {
-        scheduleTrailingFlush(withJitter(cur.nextRetryAt - now));
+      } else if (pauseRemainingMs <= 60_000) {
+        scheduleTrailingFlush(withJitter(pauseRemainingMs));
       }
     }
   } catch (err) {
@@ -280,13 +295,16 @@ export async function flushDirtySyncQueue(forceIgnoreRetry = false): Promise<voi
       const now = Date.now();
       let shortestRescheduleMs: number | null = null;
       let hasMidFlightLeftovers = false;
+      let firstPushError: string | null = null;
 
       for (const [key, entry] of entries) {
         if (!forceIgnoreRetry && entry.nextRetryAt > now) continue;
         if (cfg.accounts[key] && !cfg.accounts[key].enabled) {
-          const freshQ = await readDirtyQueue();
-          delete freshQ[key];
-          await writeDirtyQueue(freshQ);
+          await withDirtyQueueLock(async () => {
+            const freshQ = await readDirtyQueue();
+            delete freshQ[key];
+            await writeDirtyQueue(freshQ);
+          });
           continue;
         }
 
@@ -326,11 +344,13 @@ export async function flushDirtySyncQueue(forceIgnoreRetry = false): Promise<voi
         }
 
         if (onlyCategories.length === 0) {
-          const freshQ = await readDirtyQueue();
-          if ((freshQ[key]?.dirtyGen || 0) === sentGen) {
-            delete freshQ[key];
-            await writeDirtyQueue(freshQ);
-          }
+          await withDirtyQueueLock(async () => {
+            const freshQ = await readDirtyQueue();
+            if ((freshQ[key]?.dirtyGen || 0) === sentGen) {
+              delete freshQ[key];
+              await writeDirtyQueue(freshQ);
+            }
+          });
           continue;
         }
 
@@ -353,10 +373,11 @@ export async function flushDirtySyncQueue(forceIgnoreRetry = false): Promise<voi
             await pullAccountChanges(entry.universeId, entry.playerId, [...SYNC_CATEGORIES]);
           }
 
-          // Re-read storage after push so records arriving mid-flight are NEVER dropped
-          const latestQ = await readDirtyQueue();
-          const cur = latestQ[key];
-          if (cur) {
+          // Re-read storage after push under queue lock so records arriving mid-flight are NEVER dropped
+          await withDirtyQueueLock(async () => {
+            const latestQ = await readDirtyQueue();
+            const cur = latestQ[key];
+            if (!cur) return;
             cur.expeditionIds = (cur.expeditionIds || []).filter((id) => !sentExpoSet.has(id));
             cur.discoveryIds = (cur.discoveryIds || []).filter((id) => !sentDiscSet.has(id));
             cur.missionIds = (cur.missionIds || []).filter((id) => !sentMissionSet.has(id));
@@ -397,55 +418,66 @@ export async function flushDirtySyncQueue(forceIgnoreRetry = false): Promise<voi
               delete latestQ[key];
             }
             await writeDirtyQueue(latestQ);
-          }
+          });
         } catch (err: any) {
-          const latestQ = await readDirtyQueue();
-          const cur = latestQ[key] || entry;
-          if (err?.isDailyQuota) {
-            const waitMs = withJitter(Math.max(60_000, Number(err.retryAfterSec || 3600) * 1000), 0.1);
-            cur.nextRetryAt = Date.now() + waitMs;
-            latestQ[key] = cur;
-            await writeDirtyQueue(latestQ);
-            await updateCloudSyncConfig((prev) => ({
-              ...prev,
-              lastSyncError: err?.message || 'Daily push quota reached. Will resume after UTC midnight.',
-            }));
-          } else if (err?.isRateLimited) {
-            const waitMs = withJitter(Math.max(5_000, (Number(err.retryAfterSec) + 2) * 1000), 0.2);
-            cur.nextRetryAt = Date.now() + waitMs;
-            latestQ[key] = cur;
-            await writeDirtyQueue(latestQ);
-            if (waitMs <= 45_000) {
-              shortestRescheduleMs = shortestRescheduleMs === null ? waitMs : Math.min(shortestRescheduleMs, waitMs);
+          if (!firstPushError) {
+            firstPushError = err?.message || 'Push failed';
+          }
+          let syncErrMsg: string | null = null;
+          await withDirtyQueueLock(async () => {
+            const latestQ = await readDirtyQueue();
+            const cur = latestQ[key] || entry;
+            if (
+              err?.isLocked ||
+              err?.errorCode === 'E2EE_LOCKED' ||
+              err?.errorCode === 'E2EE_REQUIRED_REFRESH' ||
+              err?.errorCode === 'VAULT_EPOCH_MISMATCH'
+            ) {
+              cur.nextRetryAt = Date.now() + 6 * 3_600_000;
+              latestQ[key] = cur;
+              await writeDirtyQueue(latestQ);
+              syncErrMsg = err?.message || 'Cloud Sync vault is locked. Enter your NX- recovery key in Settings.';
+            } else if (err?.isDailyQuota) {
+              const waitMs = withJitter(Math.max(60_000, Number(err.retryAfterSec || 3600) * 1000), 0.1);
+              cur.nextRetryAt = Date.now() + waitMs;
+              latestQ[key] = cur;
+              await writeDirtyQueue(latestQ);
+              syncErrMsg = err?.message || 'Daily push quota reached. Will resume after UTC midnight.';
+            } else if (err?.isRateLimited) {
+              const waitMs = withJitter(Math.max(5_000, (Number(err.retryAfterSec) + 2) * 1000), 0.2);
+              cur.nextRetryAt = Date.now() + waitMs;
+              latestQ[key] = cur;
+              await writeDirtyQueue(latestQ);
+              if (waitMs <= 45_000) {
+                shortestRescheduleMs = shortestRescheduleMs === null ? waitMs : Math.min(shortestRescheduleMs, waitMs);
+              }
+            } else if (err?.isHardQuota) {
+              cur.nextRetryAt = Date.now() + 6 * 3_600_000;
+              latestQ[key] = cur;
+              await writeDirtyQueue(latestQ);
+              syncErrMsg = err?.message || 'Cloud quota limit reached. Free space or check Settings.';
+            } else if (err?.isServiceUnavailable) {
+              cur.nextRetryAt = Date.now() + withJitter(10 * 60_000, 0.2);
+              latestQ[key] = cur;
+              await writeDirtyQueue(latestQ);
+              syncErrMsg = err?.message || 'Cloud Sync is temporarily offline for maintenance.';
+            } else {
+              const step = withJitter(
+                BACKOFF_STEPS_MS[Math.min(cur.retryCount || 0, BACKOFF_STEPS_MS.length - 1)],
+                0.2
+              );
+              cur.retryCount = (cur.retryCount || 0) + 1;
+              cur.nextRetryAt = Date.now() + step;
+              latestQ[key] = cur;
+              await writeDirtyQueue(latestQ);
+              syncErrMsg = err?.message || 'Cloud sync paused (will retry automatically)';
             }
-          } else if (err?.isHardQuota) {
-            cur.nextRetryAt = Date.now() + 6 * 3_600_000;
-            latestQ[key] = cur;
-            await writeDirtyQueue(latestQ);
+          });
+          if (syncErrMsg) {
+            const msg = syncErrMsg;
             await updateCloudSyncConfig((prev) => ({
               ...prev,
-              lastSyncError: err?.message || 'Cloud quota limit reached. Free space or check Settings.',
-            }));
-          } else if (err?.isServiceUnavailable) {
-            cur.nextRetryAt = Date.now() + withJitter(10 * 60_000, 0.2);
-            latestQ[key] = cur;
-            await writeDirtyQueue(latestQ);
-            await updateCloudSyncConfig((prev) => ({
-              ...prev,
-              lastSyncError: err?.message || 'Cloud Sync is temporarily offline for maintenance.',
-            }));
-          } else {
-            const step = withJitter(
-              BACKOFF_STEPS_MS[Math.min(cur.retryCount || 0, BACKOFF_STEPS_MS.length - 1)],
-              0.2
-            );
-            cur.retryCount = (cur.retryCount || 0) + 1;
-            cur.nextRetryAt = Date.now() + step;
-            latestQ[key] = cur;
-            await writeDirtyQueue(latestQ);
-            await updateCloudSyncConfig((prev) => ({
-              ...prev,
-              lastSyncError: err?.message || 'Cloud sync paused (will retry automatically)',
+              lastSyncError: msg,
             }));
           }
         }
@@ -453,6 +485,9 @@ export async function flushDirtySyncQueue(forceIgnoreRetry = false): Promise<voi
 
       if ((shortestRescheduleMs !== null || hasMidFlightLeftovers) && cfg.mode === 'auto') {
         scheduleTrailingFlush(shortestRescheduleMs ?? withJitter(DEBOUNCE_MS));
+      }
+      if (forceIgnoreRetry && firstPushError) {
+        throw new Error(firstPushError);
       }
     } finally {
       isFlushingOrPulling = false;
@@ -504,7 +539,17 @@ export async function triggerAutoCloudSyncEntryCheck(
       const status = await fetchCloudSyncStatus(false);
       if (!status || status.notModified) return;
 
-      const latestCfg = await getCloudSyncConfig();
+      if (status.e2ee?.encryptionVersion === 1) {
+      if (!(await isE2eeVaultUnlocked())) {
+        await updateCloudSyncConfig((prev) => ({
+          ...prev,
+          lastSyncError: 'Cloud Sync vault is locked. Enter your NX- recovery key in Settings.',
+        }));
+        return;
+      }
+    }
+
+    const latestCfg = await getCloudSyncConfig();
       const enabledCats = SYNC_CATEGORIES.filter((c) => latestCfg.categories[c]);
       if (enabledCats.length === 0) return;
 
@@ -556,7 +601,78 @@ export async function resumePendingCloudSyncOnStartup(): Promise<void> {
   } catch {}
 }
 
+export async function queueStrandedAnomaliesForManualSync(): Promise<void> {
+  try {
+    const linked = await getLinkedAccount();
+    if (!linked) return;
+    const cfg = await getCloudSyncConfig();
+    if (!cfg.enabled || !cfg.categories.anomalies) return;
+
+    const now = Date.now();
+    for (const [key, cursor] of Object.entries(cfg.accounts)) {
+      if (!cursor?.enabled || !cursor?.bootstrapped?.anomalies) continue;
+      const sepIdx = key.lastIndexOf(':');
+      if (sepIdx <= 0) continue;
+      const cleanUni = cleanUniverseIdStrict(key.slice(0, sepIdx));
+      const pid = key.slice(sepIdx + 1).trim();
+      if (!cleanUni || !isValidPlayerId(pid)) continue;
+
+      // On first v1.3.6 manual sync (lastPushedAt unset), inspect the last 48h to rescue pre-update stranded claims
+      const sinceMs =
+        cursor.lastPushedAt && cursor.lastPushedAt > 0
+          ? cursor.lastPushedAt - 60_000
+          : (cursor.lastSyncedAt || now) - 48 * 60 * 60 * 1000;
+
+      const rows = await db.anomalyMissions.where('playerId').equals(pid).toArray();
+      const stranded = rows
+        .filter((r) => {
+          if (r.universe && !isSameUniverse(r.universe, cleanUni)) return false;
+          const ts = r.updatedAt || r.createdAt || 0;
+          if (ts <= sinceMs) return false;
+          return (
+            (r.waves?.length || 0) > 0 ||
+            (r.totalClaimedMsu || 0) > 0 ||
+            (r.totalClaimedLithium || 0) > 0 ||
+            (r.fleetLossesMsu || 0) > 0 ||
+            (r.combatReportIds?.length || 0) > 0
+          );
+        })
+        .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+        .slice(0, 200);
+
+      if (stranded.length > 0) {
+        await markCloudSyncDirty({
+          universe: cleanUni,
+          playerId: pid,
+          category: 'anomalies',
+          ids: stranded.map((m) => String(m.id)),
+          skipSchedule: true,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[CloudSync] queueStrandedAnomaliesForManualSync error:', err);
+  }
+}
+
 export async function runManualCloudSyncAll(): Promise<{ syncedCount: number; errors: string[] }> {
-  await flushDirtySyncQueue(true).catch(() => {});
-  return syncAllOptedInAccounts();
+  await queueStrandedAnomaliesForManualSync();
+
+  let flushError: string | null = null;
+  try {
+    await flushDirtySyncQueue(true);
+  } catch (err: any) {
+    flushError = err?.message || 'Failed to push local changes';
+  }
+
+  const res = await syncAllOptedInAccounts();
+  if (flushError) {
+    const errors = [flushError, ...res.errors];
+    await updateCloudSyncConfig((prev) => ({
+      ...prev,
+      lastSyncError: errors[0],
+    }));
+    return { syncedCount: res.syncedCount, errors };
+  }
+  return res;
 }

@@ -1,0 +1,1950 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OGame Nexus — Orion Combat Simulator Modal · Obsidian Carbon Redesign</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --oc-canvas: #090a0d;
+    --oc-surface: #111317;
+    --oc-surface-2: #16181e;
+    --oc-surface-3: #1d2028;
+    --oc-inset: #0c0e13;
+    --oc-border: rgba(255, 255, 255, 0.08);
+    --oc-border-strong: rgba(255, 255, 255, 0.16);
+    --oc-text: #f4f5f7;
+    --oc-text-2: #a3aab8;
+    --oc-text-3: #838b9b;
+    --oc-pos: #34d399;
+    --oc-pos-dim: rgba(52, 211, 153, 0.12);
+    --oc-pos-border: rgba(52, 211, 153, 0.28);
+    --oc-neg: #f87171;
+    --oc-neg-dim: rgba(248, 113, 113, 0.12);
+    --oc-neg-border: rgba(248, 113, 113, 0.28);
+    --oc-accent: #fbbf24;
+    --oc-accent-dim: rgba(251, 191, 36, 0.12);
+    --oc-accent-border: rgba(251, 191, 36, 0.34);
+    --oc-info: #7dd3fc;
+    --oc-info-dim: rgba(125, 211, 252, 0.11);
+    --oc-info-border: rgba(125, 211, 252, 0.28);
+    --oc-xp: #c084fc;
+    --oc-xp-dim: rgba(192, 132, 252, 0.12);
+    --oc-radius: 10px;
+    --oc-radius-sm: 6px;
+    --oc-font-sans: 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --oc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--oc-canvas);
+    color: var(--oc-text);
+    font-family: var(--oc-font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection { background: rgba(251, 191, 36, 0.24); color: #fff; }
+  button, input, select { font-family: inherit; }
+  button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--oc-accent);
+    outline-offset: 2px;
+  }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
+  .mono { font-family: var(--oc-font-mono); font-variant-numeric: tabular-nums; }
+
+  /* ==================== DEMO TOP BAR ==================== */
+  .demo-bar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: #0c0e12;
+    border-bottom: 1px solid var(--oc-border);
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .demo-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--oc-text);
+  }
+  .demo-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border-strong);
+    color: var(--oc-text-2);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .demo-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--oc-inset);
+    border: 1px solid var(--oc-border);
+  }
+  .demo-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--oc-text-2);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .demo-tab:hover { color: var(--oc-text); background: rgba(255, 255, 255, 0.04); }
+  .demo-tab.active {
+    background: var(--oc-surface-3);
+    color: var(--oc-text);
+    border-color: var(--oc-border-strong);
+  }
+  .demo-tab .kbd {
+    font-family: var(--oc-font-mono);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--oc-text-3);
+  }
+  .demo-tab.active .kbd { color: var(--oc-accent); background: var(--oc-accent-dim); }
+  .demo-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .demo-chip-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--oc-border);
+    background: var(--oc-surface-2);
+    color: var(--oc-text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .demo-chip-btn:hover { color: var(--oc-text); border-color: var(--oc-border-strong); background: var(--oc-surface-3); }
+  .demo-chip-btn.active { color: var(--oc-accent); border-color: var(--oc-accent-border); background: var(--oc-accent-dim); }
+
+  /* ==================== STAGE ==================== */
+  .stage {
+    min-height: calc(100vh - 54px);
+    padding: 24px 20px 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background:
+      radial-gradient(circle at 50% 0%, rgba(251, 191, 36, 0.035), transparent 50%),
+      var(--oc-canvas);
+  }
+  .option-caption {
+    width: 100%;
+    max-width: 1140px;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--oc-surface);
+    border: 1px solid var(--oc-border);
+  }
+  .option-caption-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--oc-text);
+  }
+  .option-caption-desc {
+    font-size: 12px;
+    color: var(--oc-text-2);
+  }
+
+  /* ==================== SHARED MODAL SHELL ==================== */
+  .oc-modal {
+    width: 100%;
+    max-width: 1040px;
+    background: var(--oc-surface);
+    border: 1px solid var(--oc-border-strong);
+    border-radius: 12px;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), 0 4px 16px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .oc-modal.wide { max-width: 1140px; }
+  .oc-modal.compact { max-width: 980px; }
+
+  .oc-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 18px;
+    background: var(--oc-inset);
+    border-bottom: 1px solid var(--oc-border);
+    flex-wrap: wrap;
+  }
+  .oc-title-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .oc-emblem {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border-strong);
+    display: grid;
+    place-items: center;
+    color: var(--oc-accent);
+    flex-shrink: 0;
+  }
+  .oc-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .oc-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--oc-text);
+  }
+  .oc-sub {
+    font-size: 11.5px;
+    color: var(--oc-text-3);
+    margin-top: 1px;
+  }
+  .oc-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .oc-pill.lvl { background: var(--oc-surface-2); border: 1px solid var(--oc-border-strong); color: var(--oc-text); }
+  .oc-pill.pve { background: var(--oc-pos-dim); border: 1px solid var(--oc-pos-border); color: var(--oc-pos); }
+  .oc-pill.pvp { background: var(--oc-neg-dim); border: 1px solid var(--oc-neg-border); color: var(--oc-neg); }
+  .oc-pill.lf { background: var(--oc-xp-dim); border: 1px solid rgba(192, 132, 252, 0.3); color: var(--oc-xp); font-size: 9.5px; padding: 1px 5px; cursor: help; }
+  .oc-pill.star { color: var(--oc-accent); padding: 0 2px; }
+  .oc-pill.moon { background: var(--oc-info-dim); border: 1px solid var(--oc-info-border); color: var(--oc-info); font-size: 9.5px; padding: 1px 5px; }
+  .oc-pill.planet { background: var(--oc-surface-3); border: 1px solid var(--oc-border); color: var(--oc-text-2); font-size: 9.5px; padding: 1px 5px; }
+
+  .oc-header-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .iter-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--oc-surface);
+    border: 1px solid var(--oc-border);
+  }
+  .iter-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--oc-text-3);
+    padding: 0 7px 0 8px;
+  }
+  .iter-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--oc-text-2);
+    font-family: var(--oc-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .iter-btn:hover { color: var(--oc-text); }
+  .iter-btn.active {
+    background: var(--oc-surface-3);
+    color: var(--oc-text);
+    border-color: var(--oc-border-strong);
+  }
+  .oc-close {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    border: 1px solid var(--oc-border);
+    background: var(--oc-surface);
+    color: var(--oc-text-2);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .oc-close:hover { background: var(--oc-surface-3); color: var(--oc-text); border-color: var(--oc-border-strong); }
+
+  /* ==================== ORIGIN + TECH COMMAND STRIP ==================== */
+  .cmd-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 18px;
+    background: var(--oc-surface);
+    border-bottom: 1px solid var(--oc-border);
+    flex-wrap: wrap;
+  }
+  .origin-picker-wrap { position: relative; }
+  .origin-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 11px 6px 8px;
+    border-radius: 8px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border-strong);
+    color: var(--oc-text);
+    cursor: pointer;
+    transition: border-color 130ms ease, background 130ms ease;
+  }
+  .origin-trigger:hover { background: var(--oc-surface-3); border-color: rgba(255, 255, 255, 0.24); }
+  .origin-orb {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 800;
+  }
+  .origin-orb.moon {
+    background: radial-gradient(circle at 32% 30%, #94a3b8 0%, #334155 58%, #0f172a 100%);
+    color: #e2e8f0;
+  }
+  .origin-orb.planet {
+    background: radial-gradient(circle at 30% 30%, #38bdf8 0%, #1e40af 55%, #0c1424 100%);
+    color: #e0f2fe;
+  }
+  .origin-meta { text-align: left; line-height: 1.25; }
+  .origin-name-row { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
+  .origin-coords { font-size: 11px; color: var(--oc-text-3); }
+  .origin-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 60;
+    width: 390px;
+    max-width: calc(100vw - 40px);
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border-strong);
+    border-radius: 10px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.7);
+    padding: 6px;
+    display: none;
+  }
+  .origin-menu.open { display: block; }
+  .origin-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    margin-bottom: 4px;
+  }
+  .origin-pair:last-child { margin-bottom: 0; }
+  .origin-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: var(--oc-surface);
+    color: var(--oc-text);
+    cursor: pointer;
+    text-align: left;
+    transition: all 120ms ease;
+  }
+  .origin-opt:hover { background: var(--oc-surface-3); border-color: var(--oc-border-strong); }
+  .origin-opt.selected { border-color: var(--oc-accent-border); background: var(--oc-accent-dim); }
+  .origin-opt-empty {
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    border: 1px dashed var(--oc-border);
+    color: var(--oc-text-3);
+    font-size: 11px;
+  }
+
+  /* Tech Matchup Strip */
+  .tech-strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: var(--oc-inset);
+    border: 1px solid var(--oc-border);
+    flex-wrap: wrap;
+  }
+  .tech-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tech-side-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding-right: 3px;
+  }
+  .tech-side-tag.you { color: var(--oc-pos); }
+  .tech-side-tag.enemy { color: var(--oc-neg); }
+  .tech-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border);
+    border-radius: 5px;
+    padding: 2px 5px;
+  }
+  .tech-field span { font-size: 10px; font-weight: 700; color: var(--oc-text-3); }
+  .tech-input {
+    width: 30px;
+    border: none;
+    background: transparent;
+    color: var(--oc-text);
+    font-family: var(--oc-font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+    padding: 2px 0;
+  }
+  .tech-input:focus { outline: none; color: var(--oc-accent); }
+  .tech-input::-webkit-inner-spin-button,
+  .tech-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .tech-vs {
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--oc-text-3);
+    letter-spacing: 0.06em;
+  }
+  .tech-deltas {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 8px;
+    border-left: 1px solid var(--oc-border);
+  }
+  .delta-chip {
+    font-family: var(--oc-font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .delta-chip.neg { background: var(--oc-neg-dim); color: var(--oc-neg); }
+  .delta-chip.pos { background: var(--oc-pos-dim); color: var(--oc-pos); }
+  .delta-chip.zero { background: var(--oc-surface-2); color: var(--oc-text-3); }
+
+  /* ==================== BUTTONS ==================== */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--oc-border);
+    background: var(--oc-surface-2);
+    color: var(--oc-text-2);
+    padding: 6px 11px;
+    transition: all 130ms ease;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--oc-surface-3); color: var(--oc-text); border-color: var(--oc-border-strong); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-sm { padding: 4px 8px; font-size: 11px; border-radius: 5px; }
+  .btn-xs { padding: 2px 6px; font-size: 10.5px; border-radius: 4px; }
+  .btn-primary {
+    background: var(--oc-accent);
+    border-color: var(--oc-accent);
+    color: #090a0d;
+    font-weight: 700;
+    padding: 8px 16px;
+  }
+  .btn-primary:hover:not(:disabled) { background: #fcd34d; border-color: #fcd34d; color: #090a0d; }
+  .btn-send {
+    background: var(--oc-pos-dim);
+    border-color: var(--oc-pos-border);
+    color: var(--oc-pos);
+    font-weight: 700;
+    padding: 8px 15px;
+  }
+  .btn-send:hover:not(:disabled) { background: rgba(52, 211, 153, 0.22); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.48); }
+  .btn-ghost { background: transparent; border-color: var(--oc-border); color: var(--oc-text-2); padding: 8px 14px; }
+
+  /* ==================== SHIP INPUTS & GLYPHS ==================== */
+  .ship-glyph {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    background: var(--oc-inset);
+    border: 1px solid var(--oc-border);
+    display: grid;
+    place-items: center;
+    color: var(--oc-text-2);
+    font-family: var(--oc-font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .ship-glyph.active {
+    background: var(--oc-accent-dim);
+    border-color: var(--oc-accent-border);
+    color: var(--oc-accent);
+  }
+  .ship-num-input {
+    width: 78px;
+    padding: 4px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--oc-border);
+    background: var(--oc-inset);
+    color: var(--oc-text);
+    font-family: var(--oc-font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: right;
+    transition: border-color 120ms ease;
+  }
+  .ship-num-input:focus { border-color: var(--oc-accent); outline: none; }
+  .ship-num-input.nonzero { border-color: var(--oc-accent-border); color: var(--oc-text); background: rgba(251, 191, 36, 0.05); }
+  .ship-num-input::-webkit-inner-spin-button,
+  .ship-num-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+  .avail-btn {
+    border: none;
+    background: transparent;
+    color: var(--oc-info);
+    font-family: var(--oc-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 5px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .avail-btn:hover { background: var(--oc-info-dim); color: #bae6fd; }
+  .avail-btn.zero { color: var(--oc-text-3); cursor: default; }
+  .avail-btn.zero:hover { background: transparent; color: var(--oc-text-3); }
+
+  /* ==================== SECTION HEADERS ==================== */
+  .sec-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .sec-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .sec-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--oc-text);
+  }
+  .fleet-stats-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--oc-inset);
+    border: 1px solid var(--oc-border);
+    font-family: var(--oc-font-mono);
+    font-size: 11px;
+    color: var(--oc-text-2);
+  }
+  .fleet-stats-pill strong { color: var(--oc-text); }
+
+  /* ==================== CHECKBOX ==================== */
+  .wave-cb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid var(--oc-border-strong);
+    background: var(--oc-inset);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 120ms ease;
+  }
+  .wave-cb:checked {
+    background: var(--oc-accent);
+    border-color: var(--oc-accent);
+  }
+  .wave-cb:checked::after {
+    content: '';
+    width: 8px;
+    height: 5px;
+    border-left: 2px solid #090a0d;
+    border-bottom: 2px solid #090a0d;
+    transform: rotate(-45deg) translate(0.5px, -0.5px);
+  }
+
+  /* ==================== OUTCOME BADGES & LOSS PILLS ==================== */
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .status-pill.ready { background: var(--oc-surface-2); border: 1px solid var(--oc-border); color: var(--oc-text-2); }
+  .status-pill.skipped { background: transparent; border: 1px dashed var(--oc-border); color: var(--oc-text-3); }
+  .status-pill.engaging { background: var(--oc-accent-dim); border: 1px solid var(--oc-accent-border); color: var(--oc-accent); }
+  .status-pill.victory { background: var(--oc-pos-dim); border: 1px solid var(--oc-pos-border); color: var(--oc-pos); }
+  .status-pill.defeat { background: var(--oc-neg-dim); border: 1px solid var(--oc-neg-border); color: var(--oc-neg); }
+  .status-pill.unreached { background: var(--oc-surface-2); border: 1px solid var(--oc-border); color: var(--oc-text-3); }
+
+  .loss-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--oc-neg-dim);
+    border: 1px solid var(--oc-neg-border);
+    font-family: var(--oc-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--oc-neg);
+  }
+  .enemy-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border);
+    font-size: 11.5px;
+    color: var(--oc-text-2);
+  }
+  .enemy-chip strong { color: var(--oc-text); font-family: var(--oc-font-mono); }
+
+  /* ==================== SUMMARY KPI STRIP ==================== */
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border: 1px solid var(--oc-border);
+    border-radius: 8px;
+    background: var(--oc-inset);
+    overflow: hidden;
+    margin-bottom: 12px;
+  }
+  .kpi-cell {
+    padding: 10px 12px;
+    border-right: 1px solid var(--oc-border);
+  }
+  .kpi-cell:last-child { border-right: none; }
+  .kpi-lbl { font-size: 11px; font-weight: 600; color: var(--oc-text-3); }
+  .kpi-val {
+    font-family: var(--oc-font-mono);
+    font-size: 16px;
+    font-weight: 700;
+    margin-top: 2px;
+    letter-spacing: -0.02em;
+  }
+  .kpi-val.pos { color: var(--oc-pos); }
+  .kpi-val.neg { color: var(--oc-neg); }
+  .kpi-val.accent { color: var(--oc-accent); }
+  .kpi-val.info { color: var(--oc-info); }
+  .kpi-val.muted { color: var(--oc-text-3); }
+
+  /* ==================== OPTION 1: UNIFIED TACTICAL LEDGER ==================== */
+  .opt1-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 18px; }
+  .fleet-matrix {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
+  .fleet-row {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 54px 80px auto;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border);
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+  .fleet-row:hover { border-color: var(--oc-border-strong); }
+  .fleet-row.active { border-color: var(--oc-accent-border); background: rgba(251, 191, 36, 0.04); }
+  .fleet-row-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--oc-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fleet-row-quick { display: inline-flex; gap: 3px; }
+
+  /* Unified Wave Ledger Table */
+  .wave-table {
+    border: 1px solid var(--oc-border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--oc-inset);
+  }
+  .wave-row-wrap { border-bottom: 1px solid var(--oc-border); }
+  .wave-row-wrap:last-child { border-bottom: none; }
+  .wave-row {
+    display: grid;
+    grid-template-columns: 28px 115px 175px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    background: var(--oc-surface);
+    transition: background 120ms ease;
+  }
+  .wave-row:hover { background: var(--oc-surface-2); }
+  .wave-row.skipped { opacity: 0.48; }
+  .wave-row.engaging { background: rgba(251, 191, 36, 0.07); }
+  .wave-expand {
+    padding: 10px 14px 12px 46px;
+    background: var(--oc-inset);
+    border-top: 1px solid var(--oc-border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .wave-outcome-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  /* ==================== OPTION 2: SPLIT COMMAND DECK ==================== */
+  .opt2-grid {
+    display: grid;
+    grid-template-columns: 455px minmax(0, 1fr);
+    min-height: 540px;
+  }
+  .opt2-left {
+    padding: 14px 16px;
+    border-right: 1px solid var(--oc-border);
+    background: var(--oc-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .opt2-right {
+    padding: 14px 18px;
+    background: var(--oc-inset);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .opt2-fleet-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .opt2-wave-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    overflow-y: auto;
+    max-height: 430px;
+    padding-right: 2px;
+  }
+  .opt2-wave-card {
+    border-radius: 8px;
+    background: var(--oc-surface);
+    border: 1px solid var(--oc-border);
+    overflow: hidden;
+    transition: border-color 120ms ease;
+  }
+  .opt2-wave-card:hover { border-color: var(--oc-border-strong); }
+  .opt2-wave-card.engaging { border-color: var(--oc-accent-border); }
+  .opt2-wave-card.skipped { opacity: 0.45; }
+  .opt2-wave-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+  }
+  .opt2-wave-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px 9px 38px;
+    border-top: 1px solid var(--oc-border);
+    background: rgba(255, 255, 255, 0.015);
+    flex-wrap: wrap;
+  }
+
+  /* ==================== OPTION 3: STREAMLINED HUD + WAVE RAIL ==================== */
+  .opt3-body { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .opt3-chips {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 8px;
+  }
+  .hull-chip {
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    transition: border-color 120ms ease;
+  }
+  .hull-chip.active { border-color: var(--oc-accent-border); background: rgba(251, 191, 36, 0.045); }
+  .hull-chip-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .hull-bar {
+    height: 3px;
+    border-radius: 99px;
+    background: var(--oc-surface-3);
+    overflow: hidden;
+  }
+  .hull-bar-fill { height: 100%; background: var(--oc-accent); border-radius: 99px; transition: width 160ms ease; }
+  .opt3-split {
+    display: grid;
+    grid-template-columns: 310px minmax(0, 1fr);
+    gap: 12px;
+    min-height: 290px;
+  }
+  .wave-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border);
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .rail-item:hover { background: var(--oc-surface-3); }
+  .rail-item.selected { border-color: var(--oc-accent-border); background: var(--oc-accent-dim); }
+  .rail-item.skipped { opacity: 0.45; }
+  .inspector-pane {
+    border-radius: 8px;
+    background: var(--oc-inset);
+    border: 1px solid var(--oc-border);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* ==================== FOOTER ==================== */
+  .oc-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 18px;
+    background: var(--oc-inset);
+    border-top: 1px solid var(--oc-border);
+    flex-wrap: wrap;
+  }
+  .oc-footer-note {
+    font-size: 11.5px;
+    color: var(--oc-text-3);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .oc-footer-warn {
+    color: var(--oc-accent);
+    font-weight: 600;
+  }
+  .oc-footer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* ==================== LF TOOLTIP ==================== */
+  .lf-popover {
+    position: fixed;
+    z-index: 200;
+    width: 220px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--oc-surface-2);
+    border: 1px solid var(--oc-border-strong);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+    display: none;
+  }
+  .lf-popover.show { display: block; }
+  .lf-popover-title { font-size: 12px; font-weight: 700; color: var(--oc-text); margin-bottom: 6px; }
+  .lf-popover-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--oc-text-2); padding: 2px 0; }
+  .lf-popover-row strong { color: var(--oc-pos); font-family: var(--oc-font-mono); }
+
+  /* Active simulation spinner */
+  .sim-spin {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(251, 191, 36, 0.25);
+    border-top-color: var(--oc-accent);
+    display: inline-block;
+    animation: spin 650ms linear infinite;
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  @media (max-width: 960px) {
+    .fleet-matrix, .opt2-grid, .opt3-split { grid-template-columns: 1fr; }
+    .opt2-left { border-right: none; border-bottom: 1px solid var(--oc-border); }
+    .wave-row { grid-template-columns: 24px 100px 1fr; }
+    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+  <header class="demo-bar">
+    <div class="demo-brand">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline>
+        <line x1="13" y1="19" x2="19" y2="13"></line>
+        <line x1="16" y1="16" x2="20" y2="20"></line>
+        <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"></polyline>
+        <line x1="5" y1="14" x2="9" y2="18"></line>
+      </svg>
+      <span>Orion Combat Sim Modal</span>
+      <span class="demo-badge">Obsidian Carbon</span>
+    </div>
+
+    <nav class="demo-tabs" aria-label="Layout options">
+      <button class="demo-tab active" data-opt="1"><span class="kbd">1</span> Unified Tactical Ledger</button>
+      <button class="demo-tab" data-opt="2"><span class="kbd">2</span> Split Command Deck</button>
+      <button class="demo-tab" data-opt="3"><span class="kbd">3</span> Streamlined HUD + Rail</button>
+    </nav>
+
+    <div class="demo-controls">
+      <button class="demo-chip-btn" id="toggle-state-btn" title="Toggle between Standby and Simulated results">
+        Preview Simulated Results
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="option-caption" id="option-caption"></div>
+    <section id="modal-mount" style="width: 100%; display: flex; justify-content: center;"></section>
+  </main>
+
+  <div class="lf-popover" id="lf-popover"></div>
+
+<script>
+(() => {
+  const SHIPS = [
+    { id: 204, code: 'LF', name: 'Light Fighter', msu: 5500, cargo: 50, lf: { atk: 18.4, shd: 14.2, arm: 16.0 } },
+    { id: 205, code: 'HF', name: 'Heavy Fighter', msu: 12000, cargo: 100, lf: { atk: 12.0, shd: 10.5, arm: 11.2 } },
+    { id: 206, code: 'CR', name: 'Cruiser', msu: 36500, cargo: 800, lf: null },
+    { id: 207, code: 'BS', name: 'Battleship', msu: 67500, cargo: 1500, lf: null },
+    { id: 215, code: 'BC', name: 'Battlecruiser', msu: 135000, cargo: 750, lf: { atk: 24.6, shd: 21.0, arm: 22.8 } },
+    { id: 211, code: 'BM', name: 'Bomber', msu: 132500, cargo: 500, lf: null },
+    { id: 213, code: 'DS', name: 'Destroyer', msu: 180000, cargo: 2000, lf: { atk: 29.4, shd: 26.8, arm: 28.0 } },
+    { id: 214, code: 'RIP', name: 'Deathstar', msu: 14000000, cargo: 1000000, lf: null },
+    { id: 218, code: 'RP', name: 'Reaper', msu: 227500, cargo: 10000, lf: null },
+    { id: 219, code: 'PF', name: 'Pathfinder', msu: 54500, cargo: 10000, lf: null }
+  ];
+
+  const PLANETS = [
+    {
+      id: 'm1', name: 'KETTAMA', coords: '5:416:8', type: 'moon', isCurrent: true,
+      ships: { 204: 26800, 205: 11600, 206: 4147, 207: 1657, 215: 4770, 211: 5335, 213: 19100, 214: 37, 218: 2500, 219: 5059 }
+    },
+    {
+      id: 'p1', name: 'KETTAMA', coords: '5:416:8', type: 'planet', isCurrent: false,
+      ships: { 204: 4200, 205: 800, 206: 320, 207: 0, 215: 150, 211: 0, 213: 0, 214: 0, 218: 0, 219: 940 }
+    },
+    {
+      id: 'm2', name: 'HYPERION', coords: '5:412:4', type: 'moon', isCurrent: false,
+      ships: { 204: 18400, 205: 5200, 206: 3100, 207: 980, 215: 6200, 211: 1200, 213: 8400, 214: 12, 218: 1100, 219: 2100 }
+    },
+    {
+      id: 'p2', name: 'HYPERION', coords: '5:412:4', type: 'planet', isCurrent: false,
+      ships: { 204: 0, 205: 0, 206: 0, 207: 0, 215: 0, 211: 0, 213: 0, 214: 0, 218: 0, 219: 400 }
+    }
+  ];
+
+  const WAVES = [
+    { num: 1, eta: '20m 2s', hostiles: 2021, msu: 23700000, ships: { 204: 1420, 206: 380, 207: 141, 215: 80 } },
+    { num: 2, eta: '35m 19s', hostiles: 712, msu: 23900000, ships: { 205: 310, 206: 212, 207: 110, 213: 80 } },
+    { num: 3, eta: '49m 40s', hostiles: 967, msu: 23800000, ships: { 204: 540, 206: 245, 215: 122, 218: 60 } },
+    { num: 4, eta: '1h 6m', hostiles: 692, msu: 24100000, ships: { 205: 290, 207: 192, 215: 130, 213: 80 } },
+    { num: 5, eta: '1h 21m', hostiles: 380, msu: 24100000, ships: { 207: 140, 215: 115, 213: 95, 218: 30 } },
+    { num: 6, eta: '1h 36m', hostiles: 2015, msu: 23700000, ships: { 204: 1380, 205: 320, 206: 215, 215: 100 } }
+  ];
+
+  const CAPTIONS = {
+    1: {
+      title: 'Option 1 — Unified Tactical Ledger',
+      desc: 'Eliminates the duplicate 2×5 ship grids (available stock is clickable inline per ship) and merges Hostile Waves + Fleet Losses into one scannable table with inline hostile expansion.'
+    },
+    2: {
+      title: 'Option 2 — Split Command Deck',
+      desc: 'Two-column workbench with zero vertical backtracking: force staging & available stock on the left, live KPIs and wave-by-wave engagement cards on the right.'
+    },
+    3: {
+      title: 'Option 3 — Streamlined HUD + Wave Rail',
+      desc: 'Compact overlay-native layout: hides zero-count hulls by default (1-click expand), uses a master-detail wave rail so enemy composition and casualties sit side-by-side without hover tooltips.'
+    }
+  };
+
+  const state = {
+    option: 1,
+    activePlanetId: 'm1',
+    dropdownOpen: false,
+    iterations: 100,
+    playerTech: { w: 22, s: 22, a: 22 },
+    enemyTech: { w: 28, s: 28, a: 26 },
+    fleet: { 204: 0, 205: 0, 206: 0, 207: 0, 215: 0, 211: 0, 213: 15000, 214: 0, 218: 0, 219: 0 },
+    selectedWaves: new Set([1, 2, 3, 4, 5, 6]),
+    expandedWave: null,
+    inspectedWave: 1,
+    showAllHulls: false,
+    isSimulating: false,
+    engagingWave: null,
+    results: null
+  };
+
+  const fmt = (n) => {
+    if (n >= 1e9) return (n / 1e9).toFixed(2).replace(/\.00$/, '') + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+    return Math.round(n).toLocaleString();
+  };
+
+  const getPlanet = () => PLANETS.find((p) => p.id === state.activePlanetId) || PLANETS[0];
+
+  const getFleetStats = () => {
+    let ships = 0, msu = 0, cargo = 0;
+    for (const s of SHIPS) {
+      const c = state.fleet[s.id] || 0;
+      ships += c;
+      msu += c * s.msu;
+      cargo += c * s.cargo * 2.16; // Hyperspace Tech 23 approx
+    }
+    return { ships, msu, cargo };
+  };
+
+  const getPlanetTotal = (p) => Object.values(p.ships).reduce((a, b) => a + b, 0);
+
+  const computeSimForWave = (wave, currentFleet) => {
+    const totalShips = Object.values(currentFleet).reduce((a, b) => a + b, 0);
+    if (totalShips <= 0) {
+      return { waveNum: wave.num, outcome: 'unreached', winRate: 0, rounds: 0, lossMsu: 0, defLossMsu: 0, lostShips: {}, remaining: 0 };
+    }
+    let atkPower = 0;
+    for (const s of SHIPS) {
+      const c = currentFleet[s.id] || 0;
+      atkPower += c * s.msu * (1 + state.playerTech.w * 0.1 + (s.lf ? 0.2 : 0));
+    }
+    const defPower = wave.msu * (1 + state.enemyTech.w * 0.1) * 1.15;
+    const ratio = atkPower / Math.max(1, defPower);
+
+    if (ratio < 0.7) {
+      const lostShips = {};
+      let lossMsu = 0;
+      for (const s of SHIPS) {
+        const c = currentFleet[s.id] || 0;
+        if (c > 0) {
+          lostShips[s.id] = c;
+          lossMsu += c * s.msu;
+          currentFleet[s.id] = 0;
+        }
+      }
+      return { waveNum: wave.num, outcome: 'defeat', winRate: Math.round(ratio * 35), rounds: 5.4, lossMsu, defLossMsu: wave.msu * ratio, lostShips, remaining: 0 };
+    }
+
+    const lossFactor = Math.min(0.18, Math.max(0.0002, 0.24 / Math.pow(ratio, 1.35)));
+    const lostShips = {};
+    let lossMsu = 0;
+    let remaining = 0;
+    for (const s of SHIPS) {
+      const c = currentFleet[s.id] || 0;
+      if (c > 0) {
+        const lost = Math.min(c, Math.round(c * lossFactor * (0.85 + (wave.num % 3) * 0.12)));
+        if (lost > 0) {
+          lostShips[s.id] = lost;
+          lossMsu += lost * s.msu;
+        }
+        currentFleet[s.id] = c - lost;
+        remaining += currentFleet[s.id];
+      }
+    }
+    const rounds = Math.max(1.1, Math.min(5.2, +(1.3 + 1.8 / Math.sqrt(ratio)).toFixed(1)));
+    return {
+      waveNum: wave.num,
+      outcome: 'victory',
+      winRate: ratio > 1.8 ? 100 : Math.min(99, Math.round(75 + ratio * 14)),
+      rounds,
+      lossMsu,
+      defLossMsu: wave.msu,
+      lostShips,
+      remaining
+    };
+  };
+
+  const runInstantSim = () => {
+    const cur = { ...state.fleet };
+    const map = {};
+    let totLoss = 0, totDef = 0, cleared = 0;
+    for (const w of WAVES) {
+      if (!state.selectedWaves.has(w.num)) continue;
+      const r = computeSimForWave(w, cur);
+      map[w.num] = r;
+      totLoss += r.lossMsu;
+      totDef += r.defLossMsu;
+      if (r.outcome === 'victory') cleared++;
+    }
+    const surviving = Object.values(cur).reduce((a, b) => a + b, 0);
+    state.results = { byWave: map, totLoss, totDef, cleared, totalSelected: state.selectedWaves.size, surviving };
+    updateStateBtn();
+    render();
+  };
+
+  const runAnimatedSim = async () => {
+    const stats = getFleetStats();
+    if (stats.ships === 0 || state.selectedWaves.size === 0 || state.isSimulating) return;
+    state.isSimulating = true;
+    state.results = { byWave: {}, totLoss: 0, totDef: 0, cleared: 0, totalSelected: state.selectedWaves.size, surviving: stats.ships };
+    const cur = { ...state.fleet };
+
+    for (const w of WAVES) {
+      if (!state.selectedWaves.has(w.num)) continue;
+      state.engagingWave = w.num;
+      render();
+      await new Promise((r) => setTimeout(r, 220));
+      const res = computeSimForWave(w, cur);
+      state.results.byWave[w.num] = res;
+      state.results.totLoss += res.lossMsu;
+      state.results.totDef += res.defLossMsu;
+      if (res.outcome === 'victory') state.results.cleared++;
+      state.results.surviving = Object.values(cur).reduce((a, b) => a + b, 0);
+      render();
+    }
+    state.engagingWave = null;
+    state.isSimulating = false;
+    updateStateBtn();
+    render();
+  };
+
+  const updateStateBtn = () => {
+    const btn = document.getElementById('toggle-state-btn');
+    btn.classList.toggle('active', !!state.results);
+    btn.textContent = state.results ? 'Reset to Standby' : 'Preview Simulated Results';
+  };
+
+  const renderDelta = (you, enemy, lbl) => {
+    const d = you - enemy;
+    const cls = d < 0 ? 'neg' : d > 0 ? 'pos' : 'zero';
+    const txt = d > 0 ? `+${d}` : `${d}`;
+    return `<span class="delta-chip ${cls}" title="${lbl} difference">${lbl} ${txt}</span>`;
+  };
+
+  const renderHeader = () => `
+    <div class="oc-header">
+      <div class="oc-title-group">
+        <div class="oc-emblem">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline>
+            <line x1="13" y1="19" x2="19" y2="13"></line>
+            <line x1="16" y1="16" x2="20" y2="20"></line>
+            <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"></polyline>
+            <line x1="5" y1="14" x2="9" y2="18"></line>
+          </svg>
+        </div>
+        <div>
+          <div class="oc-title-row">
+            <h2 class="oc-title">Alien Encounter</h2>
+            <span class="oc-pill lvl mono">Lvl 485</span>
+            <span class="oc-pill star" aria-label="1 star">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+            </span>
+            <span class="oc-pill pve">PVE COMBAT</span>
+          </div>
+          <div class="oc-sub">6 Hostile Waves · [5:416:16] · Sequential Wave Simulator</div>
+        </div>
+      </div>
+
+      <div class="oc-header-right">
+        <div class="iter-seg" role="group" aria-label="Monte Carlo simulation runs">
+          <span class="iter-label">Runs</span>
+          ${[20, 50, 100].map((v) => `
+            <button type="button" class="iter-btn ${state.iterations === v ? 'active' : ''}" data-iter="${v}" ${state.isSimulating ? 'disabled' : ''}>${v}</button>
+          `).join('')}
+        </div>
+        <button type="button" class="oc-close" title="Close (Esc)" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+    </div>
+  `;
+
+  const renderCommandStrip = () => {
+    const p = getPlanet();
+    const pairs = [
+      { p: PLANETS[1], m: PLANETS[0] },
+      { p: PLANETS[3], m: PLANETS[2] }
+    ];
+    return `
+      <div class="cmd-strip">
+        <div class="origin-picker-wrap">
+          <button type="button" class="origin-trigger" id="origin-trigger">
+            <span class="origin-orb ${p.type}">${p.type === 'moon' ? 'M' : 'P'}</span>
+            <span class="origin-meta">
+              <span class="origin-name-row">
+                <span>${p.name}</span>
+                <span class="oc-pill ${p.type}">${p.type.toUpperCase()}</span>
+                ${p.isCurrent ? '<span style="font-size:10px;color:var(--oc-pos);font-weight:600;">Active</span>' : ''}
+              </span>
+              <span class="origin-coords mono">[${p.coords}] · ${getPlanetTotal(p).toLocaleString()} warships</span>
+            </span>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--oc-text-3);margin-left:4px;"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+
+          <div class="origin-menu ${state.dropdownOpen ? 'open' : ''}" id="origin-menu">
+            ${pairs.map((pair) => `
+              <div class="origin-pair">
+                ${[pair.p, pair.m].map((body) => body ? `
+                  <button type="button" class="origin-opt ${body.id === p.id ? 'selected' : ''}" data-planet="${body.id}">
+                    <div>
+                      <div style="font-size:12px;font-weight:700;display:flex;align-items:center;gap:5px;">
+                        ${body.name} <span class="oc-pill ${body.type}">${body.type === 'moon' ? 'M' : 'P'}</span>
+                      </div>
+                      <div class="mono" style="font-size:10.5px;color:var(--oc-text-3);">[${body.coords}] · ${fmt(getPlanetTotal(body))}</div>
+                    </div>
+                    ${body.isCurrent ? '<span style="width:6px;height:6px;border-radius:50%;background:var(--oc-pos);"></span>' : ''}
+                  </button>
+                ` : '<div class="origin-opt-empty">—</div>').join('')}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="tech-strip" aria-label="Combat technology comparison">
+          <div class="tech-group">
+            <span class="tech-side-tag you">You</span>
+            <label class="tech-field" title="Your Weapons Tech"><span>W</span><input class="tech-input" type="number" min="0" max="40" data-side="player" data-k="w" value="${state.playerTech.w}" /></label>
+            <label class="tech-field" title="Your Shielding Tech"><span>S</span><input class="tech-input" type="number" min="0" max="40" data-side="player" data-k="s" value="${state.playerTech.s}" /></label>
+            <label class="tech-field" title="Your Armour Tech"><span>A</span><input class="tech-input" type="number" min="0" max="40" data-side="player" data-k="a" value="${state.playerTech.a}" /></label>
+          </div>
+          <span class="tech-vs">VS</span>
+          <div class="tech-group">
+            <span class="tech-side-tag enemy">Hostile</span>
+            <label class="tech-field" title="Hostile Weapons Tech"><span>W</span><input class="tech-input" type="number" min="0" max="40" data-side="enemy" data-k="w" value="${state.enemyTech.w}" /></label>
+            <label class="tech-field" title="Hostile Shielding Tech"><span>S</span><input class="tech-input" type="number" min="0" max="40" data-side="enemy" data-k="s" value="${state.enemyTech.s}" /></label>
+            <label class="tech-field" title="Hostile Armour Tech"><span>A</span><input class="tech-input" type="number" min="0" max="40" data-side="enemy" data-k="a" value="${state.enemyTech.a}" /></label>
+          </div>
+          <div class="tech-deltas">
+            ${renderDelta(state.playerTech.w, state.enemyTech.w, 'W')}
+            ${renderDelta(state.playerTech.s, state.enemyTech.s, 'S')}
+            ${renderDelta(state.playerTech.a, state.enemyTech.a, 'A')}
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const renderLossPills = (res) => {
+    if (!res) return '<span style="font-size:11.5px;color:var(--oc-text-3);">Awaiting simulation</span>';
+    if (res.outcome === 'unreached') return '<span style="font-size:11.5px;color:var(--oc-text-3);">Fleet wiped in prior wave</span>';
+    const entries = Object.entries(res.lostShips).filter(([, c]) => c > 0);
+    if (entries.length === 0) {
+      return '<span style="font-size:11.5px;color:var(--oc-pos);font-weight:600;">Flawless · 0 losses</span>';
+    }
+    return entries.map(([id, cnt]) => {
+      const s = SHIPS.find((x) => x.id === Number(id));
+      return `<span class="loss-pill">-${cnt.toLocaleString()} ${s ? s.code : id}</span>`;
+    }).join('');
+  };
+
+  const renderWaveStatus = (w) => {
+    if (!state.selectedWaves.has(w.num)) return '<span class="status-pill skipped">Skipped</span>';
+    if (state.engagingWave === w.num) return '<span class="status-pill engaging"><span class="sim-spin"></span> Engaging</span>';
+    const r = state.results?.byWave?.[w.num];
+    if (!r) return '<span class="status-pill ready">Ready</span>';
+    if (r.outcome === 'unreached') return '<span class="status-pill unreached">Unreached</span>';
+    if (r.outcome === 'defeat') return `<span class="status-pill defeat mono">Defeat · ${r.rounds}r</span>`;
+    return `<span class="status-pill victory mono">${r.winRate}% Win · ${r.rounds}r</span>`;
+  };
+
+  const renderKpiStrip = () => {
+    const r = state.results;
+    const stats = getFleetStats();
+    return `
+      <div class="kpi-strip">
+        <div class="kpi-cell">
+          <div class="kpi-lbl">Waves Cleared</div>
+          <div class="kpi-val ${r ? (r.cleared === r.totalSelected ? 'pos' : 'neg') : 'muted'}">${r ? `${r.cleared} / ${r.totalSelected}` : `0 / ${state.selectedWaves.size}`}</div>
+        </div>
+        <div class="kpi-cell">
+          <div class="kpi-lbl">Your Losses</div>
+          <div class="kpi-val ${r ? (r.totLoss === 0 ? 'pos' : 'neg') : 'muted'}">${r ? (r.totLoss === 0 ? '0 MSU' : `-${fmt(r.totLoss)} MSU`) : '—'}</div>
+        </div>
+        <div class="kpi-cell">
+          <div class="kpi-lbl">Enemy Destroyed</div>
+          <div class="kpi-val ${r ? 'accent' : 'muted'}">${r ? `+${fmt(r.totDef)} MSU` : '—'}</div>
+        </div>
+        <div class="kpi-cell">
+          <div class="kpi-lbl">Surviving Ships</div>
+          <div class="kpi-val ${r ? 'info' : 'muted'}">${r ? `${r.surviving.toLocaleString()} / ${stats.ships.toLocaleString()}` : stats.ships.toLocaleString()}</div>
+        </div>
+      </div>
+    `;
+  };
+
+  const renderFooter = () => {
+    const stats = getFleetStats();
+    const p = getPlanet();
+    const selCount = state.selectedWaves.size;
+    const canSend = stats.ships > 0 && !state.isSimulating && p.isCurrent;
+    return `
+      <div class="oc-footer">
+        <div class="oc-footer-note">
+          <span>Surviving ships advance sequentially across checked waves.</span>
+          ${!p.isCurrent ? `<span class="oc-footer-warn">· Switch to ${p.name} in OGame to dispatch</span>` : ''}
+        </div>
+        <div class="oc-footer-actions">
+          <button type="button" class="btn btn-ghost">Close</button>
+          <button type="button" class="btn btn-primary" id="run-sim-btn" ${stats.ships === 0 || selCount === 0 || state.isSimulating ? 'disabled' : ''}>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            <span>${state.isSimulating ? 'Simulating...' : `Simulate ${selCount} Wave${selCount === 1 ? '' : 's'} (${state.iterations} runs)`}</span>
+          </button>
+          <button type="button" class="btn btn-send" id="send-fleet-btn" ${canSend ? '' : 'disabled'} title="${!p.isCurrent ? 'Switch to this planet/moon in OGame first' : 'Send fleet to Anomaly'}">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"></path><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+            <span>Send Fleet to Anomaly</span>
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
+  /* ==================== OPTION 1 ==================== */
+  const renderOption1 = () => {
+    const p = getPlanet();
+    const stats = getFleetStats();
+    const bodyLbl = p.type === 'moon' ? 'Moon' : 'Planet';
+    return `
+      <div class="oc-modal">
+        ${renderHeader()}
+        ${renderCommandStrip()}
+        <div class="opt1-body">
+          <div>
+            <div class="sec-bar">
+              <div class="sec-title-wrap">
+                <h3 class="sec-title">War Fleet</h3>
+                <span class="fleet-stats-pill">
+                  <strong>${stats.ships.toLocaleString()}</strong> Ships
+                  <span>·</span>
+                  <strong>${fmt(stats.msu)}</strong> MSU
+                  <span>·</span>
+                  <strong>${fmt(stats.cargo)}</strong> Cargo
+                </span>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span style="font-size:11px;color:var(--oc-text-3);margin-right:4px;">Click blue stock to fill max</span>
+                <button type="button" class="btn btn-sm" id="load-origin-btn">Load All from ${bodyLbl} (${fmt(getPlanetTotal(p))})</button>
+                <button type="button" class="btn btn-sm" id="clear-fleet-btn">Clear</button>
+              </div>
+            </div>
+
+            <div class="fleet-matrix">
+              ${SHIPS.map((s) => {
+                const count = state.fleet[s.id] || 0;
+                const avail = p.ships[s.id] || 0;
+                return `
+                  <div class="fleet-row ${count > 0 ? 'active' : ''}">
+                    <span class="ship-glyph ${count > 0 ? 'active' : ''}">${s.code}</span>
+                    <div class="fleet-row-name">
+                      <span>${s.name}</span>
+                      ${s.lf ? `<span class="oc-pill lf" data-lf-ship="${s.id}">+LF</span>` : ''}
+                    </div>
+                    <button type="button" class="avail-btn ${avail === 0 ? 'zero' : ''}" data-fill-ship="${s.id}" data-fill-amt="${avail}" title="${avail > 0 ? `Fill ${avail.toLocaleString()} available on ${p.name}` : 'None stationed'}">${fmt(avail)}</button>
+                    <input type="number" min="0" class="ship-num-input ${count > 0 ? 'nonzero' : ''}" data-ship-input="${s.id}" value="${count > 0 ? count : ''}" placeholder="0" ${state.isSimulating ? 'disabled' : ''} />
+                    <div class="fleet-row-quick">
+                      <button type="button" class="btn btn-xs" data-add-ship="${s.id}" data-add-val="100" ${state.isSimulating ? 'disabled' : ''}>+100</button>
+                      <button type="button" class="btn btn-xs" data-add-ship="${s.id}" data-add-val="1000" ${state.isSimulating ? 'disabled' : ''}>+1k</button>
+                      <button type="button" class="btn btn-xs" data-set-ship="${s.id}" data-set-val="0" title="Clear ${s.name}" ${state.isSimulating ? 'disabled' : ''}>0</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div>
+            <div class="sec-bar">
+              <div class="sec-title-wrap">
+                <h3 class="sec-title">Hostile Waves & Combat Forecast</h3>
+                <span style="font-size:11.5px;color:var(--oc-text-3);">Click any wave to inspect enemy fleet</span>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-xs" id="waves-all-btn">All</button>
+                <button type="button" class="btn btn-xs" id="waves-none-btn">None</button>
+              </div>
+            </div>
+
+            ${renderKpiStrip()}
+
+            <div class="wave-table">
+              ${WAVES.map((w) => {
+                const checked = state.selectedWaves.has(w.num);
+                const expanded = state.expandedWave === w.num;
+                const res = state.results?.byWave?.[w.num];
+                return `
+                  <div class="wave-row-wrap">
+                    <div class="wave-row ${!checked ? 'skipped' : ''} ${state.engagingWave === w.num ? 'engaging' : ''}">
+                      <input type="checkbox" class="wave-cb" data-wave-cb="${w.num}" ${checked ? 'checked' : ''} ${state.isSimulating ? 'disabled' : ''} />
+                      <div>
+                        <div style="font-weight:700;font-size:12.5px;">Wave ${w.num}</div>
+                        <div class="mono" style="font-size:11px;color:var(--oc-text-3);">${w.eta}</div>
+                      </div>
+                      <button type="button" class="btn btn-xs" data-toggle-expand="${w.num}" style="justify-content:space-between;">
+                        <span class="mono">${w.hostiles.toLocaleString()} · ${fmt(w.msu)}</span>
+                        <span style="color:var(--oc-info);">${expanded ? 'Hide' : 'Ships'}</span>
+                      </button>
+                      <div class="wave-outcome-inline">
+                        ${renderLossPills(res)}
+                        ${res && res.outcome !== 'unreached' ? `<span class="mono" style="font-size:11px;color:var(--oc-text-3);">→ ${res.remaining.toLocaleString()} left</span>` : ''}
+                      </div>
+                      <div>${renderWaveStatus(w)}</div>
+                    </div>
+                    ${expanded ? `
+                      <div class="wave-expand">
+                        <span style="font-size:11px;font-weight:700;color:var(--oc-text-3);margin-right:4px;">Wave ${w.num} Hostiles:</span>
+                        ${Object.entries(w.ships).map(([sid, cnt]) => {
+                          const s = SHIPS.find((x) => x.id === Number(sid));
+                          return `<span class="enemy-chip"><span>${s ? s.name : sid}</span><strong>${cnt.toLocaleString()}</strong></span>`;
+                        }).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  /* ==================== OPTION 2 ==================== */
+  const renderOption2 = () => {
+    const p = getPlanet();
+    const stats = getFleetStats();
+    const bodyLbl = p.type === 'moon' ? 'Moon' : 'Planet';
+    return `
+      <div class="oc-modal wide">
+        ${renderHeader()}
+        ${renderCommandStrip()}
+        <div class="opt2-grid">
+          <div class="opt2-left">
+            <div class="sec-bar" style="margin-bottom:2px;">
+              <h3 class="sec-title">Force Staging</h3>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="btn btn-xs" id="load-origin-btn">Load ${bodyLbl}</button>
+                <button type="button" class="btn btn-xs" id="clear-fleet-btn">Clear</button>
+              </div>
+            </div>
+            <div class="fleet-stats-pill" style="justify-content:space-between;width:100%;">
+              <span><strong>${stats.ships.toLocaleString()}</strong> Ships</span>
+              <span><strong>${fmt(stats.msu)}</strong> MSU</span>
+              <span><strong>${fmt(stats.cargo)}</strong> Cargo</span>
+            </div>
+
+            <div class="opt2-fleet-list">
+              ${SHIPS.map((s) => {
+                const count = state.fleet[s.id] || 0;
+                const avail = p.ships[s.id] || 0;
+                return `
+                  <div class="fleet-row ${count > 0 ? 'active' : ''}">
+                    <span class="ship-glyph ${count > 0 ? 'active' : ''}">${s.code}</span>
+                    <div class="fleet-row-name">
+                      <span>${s.name}</span>
+                      ${s.lf ? `<span class="oc-pill lf" data-lf-ship="${s.id}">+LF</span>` : ''}
+                    </div>
+                    <button type="button" class="avail-btn ${avail === 0 ? 'zero' : ''}" data-fill-ship="${s.id}" data-fill-amt="${avail}" title="Click to fill max">${fmt(avail)}</button>
+                    <input type="number" min="0" class="ship-num-input ${count > 0 ? 'nonzero' : ''}" data-ship-input="${s.id}" value="${count > 0 ? count : ''}" placeholder="0" ${state.isSimulating ? 'disabled' : ''} />
+                    <div class="fleet-row-quick">
+                      <button type="button" class="btn btn-xs" data-add-ship="${s.id}" data-add-val="1000" ${state.isSimulating ? 'disabled' : ''}>+1k</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="opt2-right">
+            <div class="sec-bar" style="margin-bottom:2px;">
+              <h3 class="sec-title">Engagement & Telemetry (${state.selectedWaves.size}/6 Waves)</h3>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="btn btn-xs" id="waves-all-btn">All</button>
+                <button type="button" class="btn btn-xs" id="waves-none-btn">None</button>
+              </div>
+            </div>
+
+            ${renderKpiStrip()}
+
+            <div class="opt2-wave-list">
+              ${WAVES.map((w) => {
+                const checked = state.selectedWaves.has(w.num);
+                const expanded = state.expandedWave === w.num;
+                const res = state.results?.byWave?.[w.num];
+                return `
+                  <div class="opt2-wave-card ${!checked ? 'skipped' : ''} ${state.engagingWave === w.num ? 'engaging' : ''}">
+                    <div class="opt2-wave-top">
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <input type="checkbox" class="wave-cb" data-wave-cb="${w.num}" ${checked ? 'checked' : ''} ${state.isSimulating ? 'disabled' : ''} />
+                        <span style="font-weight:700;font-size:12.5px;">Wave ${w.num}</span>
+                        <span class="mono" style="font-size:11px;color:var(--oc-text-3);">${w.eta}</span>
+                        <button type="button" class="btn btn-xs" data-toggle-expand="${w.num}">
+                          <span class="mono">${w.hostiles.toLocaleString()} Hostiles (${fmt(w.msu)})</span>
+                        </button>
+                      </div>
+                      ${renderWaveStatus(w)}
+                    </div>
+
+                    ${expanded ? `
+                      <div class="wave-expand" style="padding-left:38px;">
+                        ${Object.entries(w.ships).map(([sid, cnt]) => {
+                          const s = SHIPS.find((x) => x.id === Number(sid));
+                          return `<span class="enemy-chip"><span>${s ? s.name : sid}</span><strong>${cnt.toLocaleString()}</strong></span>`;
+                        }).join('')}
+                      </div>
+                    ` : ''}
+
+                    <div class="opt2-wave-bottom">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${renderLossPills(res)}</div>
+                      ${res && res.outcome !== 'unreached' ? `<span class="mono" style="font-size:11px;color:var(--oc-info);font-weight:600;">${res.remaining.toLocaleString()} surviving</span>` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  /* ==================== OPTION 3 ==================== */
+  const renderOption3 = () => {
+    const p = getPlanet();
+    const stats = getFleetStats();
+    const bodyLbl = p.type === 'moon' ? 'Moon' : 'Planet';
+    const visibleShips = state.showAllHulls
+      ? SHIPS
+      : SHIPS.filter((s) => (state.fleet[s.id] || 0) > 0 || (p.ships[s.id] || 0) > 0);
+    const activeWave = WAVES.find((w) => w.num === state.inspectedWave) || WAVES[0];
+    const activeRes = state.results?.byWave?.[activeWave.num];
+
+    return `
+      <div class="oc-modal compact">
+        ${renderHeader()}
+        ${renderCommandStrip()}
+        <div class="opt3-body">
+          <div>
+            <div class="sec-bar">
+              <div class="sec-title-wrap">
+                <h3 class="sec-title">Active Hulls</h3>
+                <span class="fleet-stats-pill">
+                  <strong>${stats.ships.toLocaleString()}</strong> Ships · <strong>${fmt(stats.msu)}</strong> MSU · <strong>${fmt(stats.cargo)}</strong> Cargo
+                </span>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-xs" id="toggle-hulls-btn">${state.showAllHulls ? 'Active / Stocked Only' : `Show All 10 Hulls`}</button>
+                <button type="button" class="btn btn-xs" id="load-origin-btn">Load ${bodyLbl}</button>
+                <button type="button" class="btn btn-xs" id="clear-fleet-btn">Clear</button>
+              </div>
+            </div>
+
+            <div class="opt3-chips">
+              ${visibleShips.map((s) => {
+                const count = state.fleet[s.id] || 0;
+                const avail = p.ships[s.id] || 0;
+                const pct = avail > 0 ? Math.min(100, Math.round((count / avail) * 100)) : (count > 0 ? 100 : 0);
+                return `
+                  <div class="hull-chip ${count > 0 ? 'active' : ''}">
+                    <div class="hull-chip-top">
+                      <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                        <span class="ship-glyph ${count > 0 ? 'active' : ''}" style="width:20px;height:20px;font-size:9px;">${s.code}</span>
+                        <span style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s.name}</span>
+                        ${s.lf ? `<span class="oc-pill lf" data-lf-ship="${s.id}">+LF</span>` : ''}
+                      </div>
+                      <button type="button" class="avail-btn ${avail === 0 ? 'zero' : ''}" data-fill-ship="${s.id}" data-fill-amt="${avail}" title="Fill max (${avail.toLocaleString()})">/${fmt(avail)}</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:5px;">
+                      <input type="number" min="0" class="ship-num-input ${count > 0 ? 'nonzero' : ''}" style="flex:1;width:100%;" data-ship-input="${s.id}" value="${count > 0 ? count : ''}" placeholder="0" ${state.isSimulating ? 'disabled' : ''} />
+                      <button type="button" class="btn btn-xs" data-add-ship="${s.id}" data-add-val="1000" ${state.isSimulating ? 'disabled' : ''}>+1k</button>
+                      <button type="button" class="btn btn-xs" data-set-ship="${s.id}" data-set-val="0" ${state.isSimulating ? 'disabled' : ''}>0</button>
+                    </div>
+                    <div class="hull-bar"><div class="hull-bar-fill" style="width:${pct}%;"></div></div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div>
+            ${renderKpiStrip()}
+            <div class="opt3-split">
+              <div class="wave-rail">
+                ${WAVES.map((w) => {
+                  const checked = state.selectedWaves.has(w.num);
+                  const sel = state.inspectedWave === w.num;
+                  return `
+                    <div class="rail-item ${sel ? 'selected' : ''} ${!checked ? 'skipped' : ''}" data-inspect-wave="${w.num}">
+                      <div style="display:flex;align-items:center;gap:8px;">
+                        <input type="checkbox" class="wave-cb" data-wave-cb="${w.num}" ${checked ? 'checked' : ''} ${state.isSimulating ? 'disabled' : ''} />
+                        <div>
+                          <div style="font-size:12px;font-weight:700;">Wave ${w.num} <span class="mono" style="font-weight:500;color:var(--oc-text-3);font-size:11px;">· ${w.eta}</span></div>
+                          <div class="mono" style="font-size:10.5px;color:var(--oc-text-2);">${w.hostiles.toLocaleString()} hostiles · ${fmt(w.msu)}</div>
+                        </div>
+                      </div>
+                      ${renderWaveStatus(w)}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+
+              <div class="inspector-pane">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--oc-border);padding-bottom:10px;">
+                  <div>
+                    <div style="font-size:13.5px;font-weight:800;">Wave ${activeWave.num} Dossier</div>
+                    <div class="mono" style="font-size:11px;color:var(--oc-text-3);">Arrival in ${activeWave.eta} · ${activeWave.hostiles.toLocaleString()} Hostiles (${fmt(activeWave.msu)} MSU)</div>
+                  </div>
+                  ${renderWaveStatus(activeWave)}
+                </div>
+
+                <div>
+                  <div style="font-size:11px;font-weight:700;color:var(--oc-text-3);margin-bottom:7px;">Hostile Fleet Composition</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                    ${Object.entries(activeWave.ships).map(([sid, cnt]) => {
+                      const s = SHIPS.find((x) => x.id === Number(sid));
+                      return `<span class="enemy-chip"><span class="ship-glyph" style="width:18px;height:18px;font-size:8.5px;">${s ? s.code : '?'}</span><span>${s ? s.name : sid}</span><strong>${cnt.toLocaleString()}</strong></span>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <div style="border-top:1px solid var(--oc-border);padding-top:11px;">
+                  <div style="font-size:11px;font-weight:700;color:var(--oc-text-3);margin-bottom:7px;">Simulated Casualties (Wave ${activeWave.num})</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                    ${renderLossPills(activeRes)}
+                  </div>
+                  ${activeRes && activeRes.outcome !== 'unreached' ? `
+                    <div style="margin-top:10px;display:flex;gap:14px;font-size:11.5px;color:var(--oc-text-2);" class="mono">
+                      <span>Loss Value: <strong style="color:${activeRes.lossMsu > 0 ? 'var(--oc-neg)' : 'var(--oc-pos)'};">-${fmt(activeRes.lossMsu)} MSU</strong></span>
+                      <span>Surviving: <strong style="color:var(--oc-info);">${activeRes.remaining.toLocaleString()}</strong></span>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${renderFooter()}
+      </div>
+    `;
+  };
+
+  const render = () => {
+    const cap = CAPTIONS[state.option];
+    document.getElementById('option-caption').innerHTML = `
+      <div>
+        <div class="option-caption-title">${cap.title}</div>
+        <div class="option-caption-desc">${cap.desc}</div>
+      </div>
+      <div class="mono" style="font-size:11px;color:var(--oc-text-3);">Keys: 1 / 2 / 3 switch layout · Enter simulate</div>
+    `;
+
+    const mount = document.getElementById('modal-mount');
+    if (state.option === 1) mount.innerHTML = renderOption1();
+    else if (state.option === 2) mount.innerHTML = renderOption2();
+    else mount.innerHTML = renderOption3();
+
+    wireModalEvents();
+  };
+
+  const wireModalEvents = () => {
+    const mount = document.getElementById('modal-mount');
+
+    mount.querySelector('#origin-trigger')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.dropdownOpen = !state.dropdownOpen;
+      render();
+    });
+
+    mount.querySelectorAll('[data-planet]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activePlanetId = btn.dataset.planet;
+        state.dropdownOpen = false;
+        render();
+      });
+    });
+
+    mount.querySelectorAll('[data-iter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.iterations = Number(btn.dataset.iter);
+        render();
+      });
+    });
+
+    mount.querySelectorAll('.tech-input').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const val = Math.max(0, Math.min(40, parseInt(inp.value || '0', 10) || 0));
+        if (inp.dataset.side === 'player') state.playerTech[inp.dataset.k] = val;
+        else state.enemyTech[inp.dataset.k] = val;
+        state.results = null;
+        updateStateBtn();
+        render();
+      });
+    });
+
+    mount.querySelectorAll('[data-ship-input]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const id = Number(inp.dataset.shipInput);
+        state.fleet[id] = Math.max(0, parseInt(inp.value || '0', 10) || 0);
+        state.results = null;
+        updateStateBtn();
+        render();
+      });
+    });
+
+    mount.querySelectorAll('[data-fill-ship]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const amt = Number(btn.dataset.fillAmt);
+        if (amt <= 0) return;
+        state.fleet[Number(btn.dataset.fillShip)] = amt;
+        state.results = null;
+        updateStateBtn();
+        render();
+      });
+    });
+
+    mount.querySelectorAll('[data-add-ship]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.addShip);
+        state.fleet[id] = (state.fleet[id] || 0) + Number(btn.dataset.addVal);
+        state.results = null;
+        updateStateBtn();
+        render();
+      });
+    });
+
+    mount.querySelectorAll('[data-set-ship]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.fleet[Number(btn.dataset.setShip)] = Number(btn.dataset.setVal);
+        state.results = null;
+        updateStateBtn();
+        render();
+      });
+    });
+
+    mount.querySelector('#load-origin-btn')?.addEventListener('click', () => {
+      const p = getPlanet();
+      for (const s of SHIPS) state.fleet[s.id] = p.ships[s.id] || 0;
+      state.results = null;
+      updateStateBtn();
+      render();
+    });
+
+    mount.querySelector('#clear-fleet-btn')?.addEventListener('click', () => {
+      for (const s of SHIPS) state.fleet[s.id] = 0;
+      state.results = null;
+      updateStateBtn();
+      render();
+    });
+
+    mount.querySelector('#toggle-hulls-btn')?.addEventListener('click', () => {
+      state.showAllHulls = !state.showAllHulls;
+      render();
+    });
+
+    mount.querySelectorAll('[data-wave-cb]').forEach((cb) => {
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        const n = Number(cb.dataset.waveCb);
+        if (cb.checked) state.selectedWaves.add(n);
+        else state.selectedWaves.delete(n);
+        state.results = null;
+        updateStateBtn();
+        render();
+      });
+    });
+
+    mount.querySelector('#waves-all-btn')?.addEventListener('click', () => {
+      WAVES.forEach((w) => state.selectedWaves.add(w.num));
+      state.results = null;
+      updateStateBtn();
+      render();
+    });
+
+    mount.querySelector('#waves-none-btn')?.addEventListener('click', () => {
+      state.selectedWaves.clear();
+      state.results = null;
+      updateStateBtn();
+      render();
+    });
+
+    mount.querySelectorAll('[data-toggle-expand]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const n = Number(btn.dataset.toggleExpand);
+        state.expandedWave = state.expandedWave === n ? null : n;
+        render();
+      });
+    });
+
+    mount.querySelectorAll('[data-inspect-wave]').forEach((item) => {
+      item.addEventListener('click', () => {
+        state.inspectedWave = Number(item.dataset.inspectWave);
+        render();
+      });
+    });
+
+    mount.querySelector('#run-sim-btn')?.addEventListener('click', runAnimatedSim);
+
+    // LF Bonus hover popover
+    const pop = document.getElementById('lf-popover');
+    mount.querySelectorAll('[data-lf-ship]').forEach((el) => {
+      el.addEventListener('mouseenter', (e) => {
+        const s = SHIPS.find((x) => x.id === Number(el.dataset.lfShip));
+        if (!s?.lf) return;
+        pop.innerHTML = `
+          <div class="lf-popover-title">${s.name} · Lifeform Techs</div>
+          <div class="lf-popover-row"><span>Attack Bonus</span><strong>+${s.lf.atk}%</strong></div>
+          <div class="lf-popover-row"><span>Shield Bonus</span><strong>+${s.lf.shd}%</strong></div>
+          <div class="lf-popover-row"><span>Armour Bonus</span><strong>+${s.lf.arm}%</strong></div>
+        `;
+        pop.classList.add('show');
+        pop.style.left = `${Math.min(window.innerWidth - 235, e.clientX + 12)}px`;
+        pop.style.top = `${Math.min(window.innerHeight - 120, e.clientY + 12)}px`;
+      });
+      el.addEventListener('mouseleave', () => pop.classList.remove('show'));
+    });
+  };
+
+  // Top demo bar events
+  document.querySelectorAll('.demo-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      state.option = Number(tab.dataset.opt);
+      document.querySelectorAll('.demo-tab').forEach((t) => t.classList.toggle('active', Number(t.dataset.opt) === state.option));
+      render();
+    });
+  });
+
+  document.getElementById('toggle-state-btn').addEventListener('click', () => {
+    if (state.results) {
+      state.results = null;
+      updateStateBtn();
+      render();
+    } else {
+      runInstantSim();
+    }
+  });
+
+  document.addEventListener('click', () => {
+    if (state.dropdownOpen) {
+      state.dropdownOpen = false;
+      render();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      state.option = Number(e.key);
+      document.querySelectorAll('.demo-tab').forEach((t) => t.classList.toggle('active', Number(t.dataset.opt) === state.option));
+      render();
+    } else if (e.key === 'Enter') {
+      runAnimatedSim();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

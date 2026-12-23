@@ -545,7 +545,8 @@ export function getResearchLevel(account: any, techId: number): number {
 export function getLifeformExpLevel(account: any, speciesId?: number): number {
     if (!account || !account.lifeformExperience) return 0;
     if (Array.isArray(account.lifeformExperience)) {
-        const found = account.lifeformExperience.find((e: any) => e && (speciesId ? (e.id === speciesId || e.lifeformId === speciesId) : true));
+        const sId = speciesId !== undefined ? Number(speciesId) : undefined;
+        const found = account.lifeformExperience.find((e: any) => e && (sId ? (Number(e.id) === sId || Number(e.lifeformId) === sId) : true));
         return found ? Number(found.level || 0) : 0;
     }
     if (typeof account.lifeformExperience === 'object') {
@@ -591,12 +592,14 @@ export function getPlanetTechMultiplier(planet: any, account: any): number {
     const lfLevelBonus = lfLevel * 0.001; // 0.1% per level
 
     let buildingBonus = 0;
+    const pLfId = planet?.lifeformId ? Number(planet.lifeformId) : 0;
     const safeBuildings = safeArray(planet?.lifeformBuildings);
     safeBuildings.forEach((b: any) => {
-        const entry = AMORTIZATION_TABLE.find(e => e.id === b.id);
+        const bId = Number(b?.id);
+        const entry = AMORTIZATION_TABLE.find(e => e.id === bId);
         if (entry && entry.effect && (entry.effect as any).type === 'tech_bonus') {
-            if (!planet.lifeformId || entry.lifeformId === planet.lifeformId) {
-                buildingBonus += (b.level || 0) * (entry.effect as any).value;
+            if (!pLfId || entry.lifeformId === pLfId) {
+                buildingBonus += (Number(b.level) || 0) * (entry.effect as any).value;
             }
         }
     });

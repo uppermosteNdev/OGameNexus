@@ -845,7 +845,7 @@ export class NexuSimEngine {
         if (!distance || slowestSpeed <= 0) return 0;
         const warSpeed = Math.max(1, universeWarSpeed || 1);
         const factor = Math.max(0.05, (speedFactor || 100) / 100);
-        return Math.round((10 + (3500 / factor) * Math.sqrt((10 * distance) / slowestSpeed)) / warSpeed);
+        return Math.round(10 + ((3500 / factor) * Math.sqrt((10 * distance) / slowestSpeed)) / warSpeed);
     }
 
     /**
@@ -863,10 +863,8 @@ export class NexuSimEngine {
         const warSpeed = Math.max(1, universeWarSpeed || 1);
         const sp = Math.max(5, Math.min(100, speedPercent || 100));
 
+        const speedFactor = sp / 10;
         let totalFuel = 0;
-        const denominator = (sp / 100) * warSpeed;
-        if (denominator <= 0) return 0;
-        const l = (35000 / (denominator * 10)) * Math.sqrt((10 * distance) / slowestSpeed);
 
         for (const [idStr, count] of Object.entries(party.units)) {
             const id = parseInt(idStr);
@@ -875,11 +873,11 @@ export class NexuSimEngine {
                 if (!base) continue;
                 let shipFuel = base.fuel;
                 if (party.playerClass === 2) {
-                    const fuelRed = (serverSettings.warriorBonusFuelConsumption ?? 25) / 100;
+                    const fuelRed = (serverSettings.warriorBonusFuelConsumption ?? 50) / 100;
                     shipFuel *= (1 - fuelRed);
                 }
                 const baseCost = Math.max(1, Math.round(shipFuel * count));
-                const shipConsumption = Math.round(baseCost * distance / 35000 * ((l / 10 + 1) ** 2));
+                const shipConsumption = Math.round(baseCost * distance / 35000 * ((speedFactor / 10 + 1) ** 2));
                 totalFuel += shipConsumption;
             }
         }

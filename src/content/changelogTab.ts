@@ -17,6 +17,17 @@ export interface ChangelogVersion {
 export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]> = {
   en: [
     {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
+    {
       version: 'v1.3.5',
       items: [
         { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
@@ -174,6 +185,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   ro: [
     {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
+    {
       version: 'v1.3.5',
       items: [
         { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
@@ -316,6 +338,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   de: [
     {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
+    {
       version: 'v1.3.5',
       items: [
         { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
@@ -449,6 +482,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   fr: [
+    {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
     {
       version: 'v1.3.5',
       items: [
@@ -584,6 +628,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ]
 ,
   pl: [
+    {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
     {
       version: 'v1.3.5',
       items: [
@@ -748,6 +803,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   nl: [
     {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
+    {
       version: 'v1.3.5',
       items: [
         { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
@@ -910,6 +976,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   es: [
+    {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
     {
       version: 'v1.3.5',
       items: [
@@ -1074,6 +1151,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   it: [
     {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
+    {
       version: 'v1.3.5',
       items: [
         { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
@@ -1236,6 +1324,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   ru: [
+    {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
     {
       version: 'v1.3.5',
       items: [
@@ -1400,6 +1499,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   tr: [
     {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
+    {
       version: 'v1.3.5',
       items: [
         { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
@@ -1563,6 +1673,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
   ],
   br: [
     {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
+    {
       version: 'v1.3.5',
       items: [
         { type: 'Feature', text: 'Nexus Cloud Sync (Multi-Device): Sync your Expeditions, Lifeform Discoveries, Anomalies, Combats, and Debris across all your browsers and devices. Sign in with Google in Settings and choose which accounts to sync — completely free and opt-in.' },
@@ -1725,6 +1846,17 @@ export const NEXUS_CHANGELOGS_I18N: Record<SupportedLanguage, ChangelogVersion[]
     }
   ],
   pt: [
+    {
+      version: 'v1.3.6',
+      items: [
+        { type: 'Feature', text: 'Cloud Sync Security & Improvements: Added an additional security layer for your synced data and accounts, sped up syncing, and fixed a few anomaly sync quirks.' },
+        { type: 'Feature', text: 'Anomalies & Orion Combat Simulator Redesign: Fresh layouts for both the Anomalies page and the Orion Combat Simulator. Added deuterium fuel consumption to the simulator and fixed wrong holding times for both Combat and Delivery anomalies.' },
+        { type: 'Polishing', text: 'Orion Scanner, Wave Timing & Math: Better transparency for how Eco speed affects the Orion Scanner, cleaner wave chronology, and tighter Orion calculations.' },
+        { type: 'Feature', text: 'Editable Lifeform Sandbox: You can now edit your Class, Lifeforms, and Buildings directly inside the Lifeform Sandbox to test setups freely.' },
+        { type: 'Polishing', text: 'Hideable Sidebar & Dashboard QoL: Added an option to hide the Nexus sidebar menu for extra space on phones and low-res screens, and fixed At-a-glance time interval navigation.' },
+        { type: 'Bugfix', text: 'Planet & Multi-Account Fixes: Deleted planets now disappear properly instead of lingering, fixed a Planet List bug, and fixed a rare issue where expeditions could leak between local accounts.' }
+      ]
+    },
     {
       version: 'v1.3.5',
       items: [
